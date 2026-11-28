@@ -44,7 +44,7 @@ Taken from the full gate at 03ee2a6 on agent-host-1 (`GATE PASS`), the last comm
 - **Parser matrix (`scripts/test-hooks-parser-matrix.sh`), at 03ee2a6 on agent-host-1 (about 74 min):** PARSER MATRIX PASSED, 0 failed in all three configurations: node 7415/0/6, python3-only 7099/0/293 (in band, ~293 +/-20), jq-only 6990/0/401 (in band, ~401 +/-20).
 - **Windows (Git Bash on the PC, a separate worktree at 03ee2a6 with its own server venv):** `bash scripts/test-server.sh` 672 passed, 1 skipped (the same 673 tests as Linux; eight that skip on Linux run there); `python scripts/self-review-count.py --self-test` passed; `bash scripts/verify-template-consistency.sh` ALL CHECKS PASSED (390 PASS lines, 0 FAIL). The hook suite was not run on Windows: `scripts/test-hooks.sh` and every hook are unchanged since v7.0.1.
 - **Review:** `cct:code-reviewer` three times: Task 1 alone (two rule breaks and a design gap, fixed in f81207b), the whole branch (one crash on a damaged manifest value, one skipped step, eleven small points, fixed in dc66d8e and 26b4c3b), and the fix wave (every earlier finding closed; six one-line points, fixed in e2e2556 with the reviewer's inputs as tests and not reviewed again).
-- **Self-review:** `docs/self-review/2026-11-28.md`, a short report for the two days since the last one, on one machine, counted with this release's counter. Nothing in it is applied.
+- **Self-review:** `docs/self-review/2026-11-28.md`, a short report for the two days since the last one, on both machines, counted with this release's counter. Nothing in it is applied.
 
 ## v7.0.1 — 2026-11-27
 
