@@ -67,6 +67,7 @@ CAPABILITIES = (
     "template_verify",
     "deleted_acknowledged",
     "registered_tools",
+    "line_offers",
 )
 # CAPABILITIES mixes three kinds of name -- a FIELD a response carries
 # (local_diff_kind), a BEHAVIOUR (region_splice), and a TOOL that must be
@@ -208,6 +209,8 @@ KNOWN_TOP_LEVEL_V3 = {
     "deletedAcknowledged",
     # v4.3.1 S1: written by finalize, read by template_verify
     "pending_once_notes",
+    # v7.1.0 B-18: skipped line offers, written by finalize
+    "pending_once_lines",
     # v2 keys that migration removes; listed so they are never reported as unknown
     "version",
     # v4 declarations (spec §5 header, Decision 2): the paths are fixed today;
@@ -821,19 +824,87 @@ def find_orphans(project_root: pathlib.Path, rules: OwnershipRules,
     return sorted(found)
 
 
-def notes_hunks(tpl_at_sync: str, tpl_now: str) -> list[str]:
-    """Hunks of the template-side diff that touch no **Key**: line (review §7c)."""
+def _lines_keepends(text: str) -> list[str]:
+    """Lines split on `\\n` only, endings kept -- what line_offers takes a
+    project line to be. `splitlines()` also splits on form feed, U+2028 and
+    others, so the two sides would disagree on what a line is."""
+    return [l for l in re.split(r"(?<=\n)", text) if l]
+
+
+def _diff_hunks(tpl_at_sync: str, tpl_now: str, n: int) -> list[list[str]]:
+    """Unified-diff hunks of the template-side diff, each a list whose first
+    item is the `@@` header, with `n` context lines."""
     from difflib import unified_diff
     lines = list(unified_diff(
-        tpl_at_sync.splitlines(keepends=True), tpl_now.splitlines(keepends=True),
-        fromfile="template@sync", tofile="template@now", n=1,
+        _lines_keepends(tpl_at_sync), _lines_keepends(tpl_now),
+        fromfile="template@sync", tofile="template@now", n=n,
     ))
+    # The `---`/`+++` file headers come before the first `@@`, where no hunk
+    # is open; every line after it is content, even one starting `--`/`++`.
     hunks: list[list[str]] = []
     for line in lines:
         if line.startswith("@@"):
             hunks.append([line])
-        elif hunks and not line.startswith(("---", "+++")):
+        elif hunks:
             hunks[-1].append(line)
+    return hunks
+
+
+def line_pairs(tpl_at_base: str, tpl_now: str) -> list[tuple[str, str]]:
+    """(old, new) template lines, without line endings, in file order.
+
+    Strict pairing (B-18), on a no-context diff: a hunk of exactly one removed
+    and one added line, neither of them a **Key**: line, is a pair; a removed
+    and an added **Key**: line with the same key name, each the only one of
+    that name in the hunk, are a pair. Nothing else pairs -- a key line never
+    pairs by position, only by its name."""
+    pairs: list[tuple[str, str]] = []
+    for h in _diff_hunks(tpl_at_base, tpl_now, 0):
+        removed = [l[1:].rstrip("\r\n") for l in h[1:] if l.startswith("-")]
+        added = [l[1:].rstrip("\r\n") for l in h[1:] if l.startswith("+")]
+        old_by_key, new_by_key = _lines_by_key(removed), _lines_by_key(added)
+        if len(removed) == 1 and len(added) == 1 and not old_by_key and not new_by_key:
+            pairs.append((removed[0], added[0]))
+            continue
+        for key, olds in old_by_key.items():
+            news = new_by_key.get(key, [])
+            if len(olds) == 1 and len(news) == 1:
+                pairs.append((olds[0], news[0]))
+    return pairs
+
+
+def _lines_by_key(lines: list[str]) -> dict[str, list[str]]:
+    keyed: dict[str, list[str]] = {}
+    for l in lines:
+        m = KEY_LINE_RE.match(l)
+        if m:
+            keyed.setdefault(m.group("key").strip(), []).append(l)
+    return keyed
+
+
+def line_offers(tpl_at_base: str, tpl_now: str, proj_text: str) -> list[dict]:
+    """The pairs the project can adopt: old is not blank, old != new, no
+    `{{...}}` left in the new line, and the old line is exactly one whole line
+    of the project's text (compared literally; a trailing CR is ignored, the
+    final newline is no empty line) whose text occurs nowhere else in it, not
+    even inside a longer line -- the skill's exact replacement must have one
+    place to land. An old line that two pairs share is offered by neither:
+    the second replacement would land inside the first one's new line."""
+    held = [l.removesuffix("\r") for l in proj_text.removesuffix("\n").split("\n")]
+    pairs = line_pairs(tpl_at_base, tpl_now)
+    olds = [old for old, _ in pairs]
+    return [
+        {"old": old, "new": new}
+        for old, new in pairs
+        if old.strip() and old != new and not PLACEHOLDER_RE.search(new)
+        and olds.count(old) == 1
+        and held.count(old) == 1 and proj_text.count(old) == 1
+    ]
+
+
+def notes_hunks(tpl_at_sync: str, tpl_now: str) -> list[str]:
+    """Hunks of the template-side diff that touch no **Key**: line (review §7c)."""
+    hunks = _diff_hunks(tpl_at_sync, tpl_now, 1)
     out = []
     for h in hunks:
         # Key-line changes are the audit's business; drop them from the hunk
@@ -1105,6 +1176,55 @@ def resolve_base(pp: pathlib.Path, manifest: dict, rules: OwnershipRules,
     return None, "unavailable", "migration_base_unavailable"
 
 
+def pending_entries(manifest: dict, key: str) -> list[dict]:
+    """The entries of a manifest's `pending_once_*` list that are a dict with
+    a non-empty string `file` and a string `from_commit` (finalize writes
+    both, for notes and for lines). A value that is not a list, or an entry
+    of another shape, counts as absent: a hand-damaged manifest must not fail
+    the status, the verify or the finalize."""
+    value = manifest.get(key)
+    if not isinstance(value, list):
+        return []
+    return [p for p in value if isinstance(p, dict) and isinstance(p.get("file"), str) and p["file"]
+            and isinstance(p.get("from_commit"), str)]
+
+
+def _line_offers_all_bases(pp: pathlib.Path, manifest: dict, rules: OwnershipRules, tpl_rel: str,
+                           proj_rel: str, base: str | None, base_label: str, tpl_now: str,
+                           proj_text: str) -> tuple[list[dict], list[str]] | None:
+    """(offers, refs that yielded one): measured from every commit a skipped
+    offer was made from (manifest pending_once_lines) that still resolves, in
+    stored order, then from the audit's base if that resolved (`base` is not
+    None). An offer whose old line an earlier base already offered is
+    dropped. A skipped line so returns with the newest text, and a line
+    adopted earlier and changed again is offered from the newer base beside
+    it; a skipped line is not lost with the manifest's own base (spec
+    "Bases"). None when no base at all resolved."""
+    bases: list[tuple[str, str]] = []
+    for p in pending_entries(manifest, "pending_once_lines"):
+        if p["file"] == proj_rel and isinstance(p.get("from_commit"), str) and p["from_commit"]:
+            text, _, _ = resolve_base(pp, {**manifest, "template_commit": p["from_commit"],
+                                           "lastSynced": None, "template_version": None},
+                                      rules, tpl_rel)
+            if text is not None:
+                bases.append((p["from_commit"], text))
+    if base is not None:
+        bases.append((base_label, base))
+    if not bases:
+        return None
+
+    offers: list[dict] = []
+    refs: list[str] = []
+    for ref, text in bases:
+        seen = {o["old"] for o in offers}
+        new = [o for o in line_offers(text, tpl_now, proj_text) if o["old"] not in seen]
+        if new:
+            offers.extend(new)
+            if ref not in refs:
+                refs.append(ref)
+    return offers, refs
+
+
 # -------------------------
 # The v3-manifest window (spec §7, ruling R-J)
 # -------------------------
@@ -1189,6 +1309,10 @@ def compute_status_v3(pp: pathlib.Path, manifest: dict, rules: OwnershipRules) -
                     audit["base"] = base_label
                     if base is not None:
                         audit["template_notes_changed"] = notes_hunks(base, tpl_replaced)
+                    found = _line_offers_all_bases(pp, manifest, rules, tpl_rel, proj_rel, base,
+                                                   base_label, tpl_replaced, proj_content)
+                    if found is not None:
+                        audit["line_offers"], audit["line_offer_bases"] = found
                     info["key_audit"] = audit
             elif tpl_replaced is None:
                 status = "TEMPLATE_DELETED"
@@ -1516,9 +1640,11 @@ def _pending_note_open(pp: pathlib.Path, manifest: dict, rules: OwnershipRules,
     except Exception:  # noqa: BLE001 -- a diagnostic never fails the finalize
         return True
     if base is not None:
-        added = [l[1:] for h in notes_hunks(base, now) for l in h.splitlines()[1:] if l[:1] == "+"]
+        # split on "\n" only, as _diff_hunks does: splitlines() would also break at
+        # \v, \f and others and strip the "+" off the rest of such a line
+        added = [l[1:] for h in notes_hunks(base, now) for l in h.split("\n")[1:] if l[:1] == "+"]
     else:
-        added = [l for l in now.splitlines() if not KEY_LINE_RE.match(l)]
+        added = [l for l in now.split("\n") if not KEY_LINE_RE.match(l)]
     rule = rules.rule_for(tpl_rel) or {}
     held = parse_keys(proj)
     return any(not find_key(held, m.group("key").strip(), rule)
@@ -1655,6 +1781,7 @@ def finalize_v3(pp: pathlib.Path, manifest: dict, rules: OwnershipRules,
     # note still open; a status error leaves the stored list untouched and
     # says so in `warnings` -- a diagnostic must never fail the finalize.
     pending = None
+    pending_lines = None
     try:
         st = compute_status_v3(pp, manifest, rules)
     except Exception as e:  # noqa: BLE001
@@ -1672,17 +1799,26 @@ def finalize_v3(pp: pathlib.Path, manifest: dict, rules: OwnershipRules,
         # introduced or when the template stops offering them. A manifest
         # lacking the field contributes nothing.
         have = {p["file"] for p in pending}
-        for prev in manifest.get("pending_once_notes") or []:
-            if not isinstance(prev, dict) or not prev.get("file") or prev["file"] in have:
+        for prev in pending_entries(manifest, "pending_once_notes"):
+            if prev["file"] in have:
                 continue
             info = st.get("files", {}).get(prev["file"]) or {}
             if info.get("ownership") == "once" and _pending_note_open(pp, manifest, rules, prev, info):
                 pending.append(prev)
                 have.add(prev["file"])
         pending.sort(key=lambda p: p["file"])
+        # B-18: line offers still open once the skill has applied the adopted
+        # ones are the skipped ones; they come back from the same bases.
+        pending_lines = [
+            {"file": path, "from_commit": ref}
+            for path, info in sorted(st.get("files", {}).items())
+            if info.get("ownership") == "once"
+            for ref in (info.get("key_audit") or {}).get("line_offer_bases") or []
+        ]
     else:
         err = st.get("error") if isinstance(st, dict) else "compute_status_v3 returned a non-dict result"
         warnings.append(f"pending_once_notes not recomputed: {err}")
+        warnings.append(f"pending_once_lines not recomputed: {err}")
 
     out = {k: v for k, v in manifest.items() if k != "version"}
     # finalize_v3 serves both v3 and v4 manifests (v3.manifest_supported
@@ -1692,11 +1828,21 @@ def finalize_v3(pp: pathlib.Path, manifest: dict, rules: OwnershipRules,
     out["manifest_version"] = manifest.get("manifest_version", MANIFEST_VERSION_V3)
     out["template_version"] = version
     out["template_commit"] = commit
+    # A stored value that is not a list is never written back, also when the
+    # status failed and the lists below stay as they were.
+    for key in ("pending_once_notes", "pending_once_lines"):
+        if not isinstance(out.get(key), list):
+            out.pop(key, None)
     if pending is not None:
         if pending:
             out["pending_once_notes"] = pending
         else:
             out.pop("pending_once_notes", None)
+    if pending_lines is not None:
+        if pending_lines:
+            out["pending_once_lines"] = pending_lines
+        else:
+            out.pop("pending_once_lines", None)
     out["requires_server"], raised, floor_warning = raise_floor(manifest.get("requires_server"))
     if floor_warning:
         warnings.append(floor_warning)
@@ -1719,6 +1865,7 @@ def finalize_v3(pp: pathlib.Path, manifest: dict, rules: OwnershipRules,
         "files_added": added,
         "files_dropped": len(dropped),
         "pending_once_notes": out.get("pending_once_notes", []),
+        "pending_once_lines": out.get("pending_once_lines", []),
         "dropped_entries": sorted(dropped),
         "superseded_keys_dropped": superseded_dropped,
         "unknown_keys": unknown,
