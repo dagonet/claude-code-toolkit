@@ -36,7 +36,15 @@ Minor. A sync now offers the `PROJECT_CONTEXT.md` lines the template changed and
 4. No `/cct:sync-template` is needed. The line offers show at a project's next sync that brings a changed `PROJECT_CONTEXT.md` line.
 
 ### Measured
-MEASURED-PLACEHOLDER (the controller fills this section after the gate; leave this line as it is).
+Taken from the full gate at 03ee2a6 on agent-host-1 (`GATE PASS`), the last commit that changes code, tests or versions; the commit after it changes only this section and adds the self-review report.
+- **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED (check 50 prints as a PASS line while skipping: no system `python`, only `python3`).
+- **`bash scripts/test-hooks.sh`:** 7415 passed, 0 failed, 6 skipped (7421 assertions), equal to v7.0.1: no hook and no suite row changed.
+- **`bash scripts/test-server.sh`:** 664 passed, 9 skipped. v7.0.1 had 628 passed: 36 new tests for the line offers, the pending bases and the damaged-manifest guards.
+- **Bootstrap fixtures** (`scripts/test-setup-project.sh`, run inside the consistency script, with the server venv present): 66 passed, 0 failed, 62 skipped (128 assertions).
+- **Parser matrix (`scripts/test-hooks-parser-matrix.sh`), at 03ee2a6 on agent-host-1 (about 74 min):** PARSER MATRIX PASSED, 0 failed in all three configurations: node 7415/0/6, python3-only 7099/0/293 (in band, ~293 +/-20), jq-only 6990/0/401 (in band, ~401 +/-20).
+- **Windows (Git Bash on the PC, a separate worktree at 03ee2a6 with its own server venv):** `bash scripts/test-server.sh` 672 passed, 1 skipped (the same 673 tests as Linux; eight that skip on Linux run there); `python scripts/self-review-count.py --self-test` passed; `bash scripts/verify-template-consistency.sh` ALL CHECKS PASSED (390 PASS lines, 0 FAIL). The hook suite was not run on Windows: `scripts/test-hooks.sh` and every hook are unchanged since v7.0.1.
+- **Review:** `cct:code-reviewer` three times: Task 1 alone (two rule breaks and a design gap, fixed in f81207b), the whole branch (one crash on a damaged manifest value, one skipped step, eleven small points, fixed in dc66d8e and 26b4c3b), and the fix wave (every earlier finding closed; six one-line points, fixed in e2e2556 with the reviewer's inputs as tests and not reviewed again).
+- **Self-review:** `docs/self-review/2026-11-28.md`, a short report for the two days since the last one, on one machine, counted with this release's counter. Nothing in it is applied.
 
 ## v7.0.1 — 2026-11-27
 
