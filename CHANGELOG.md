@@ -36,7 +36,7 @@ Minor. A sync now offers the `PROJECT_CONTEXT.md` lines the template changed and
 4. No `/cct:sync-template` is needed. The line offers show at a project's next sync that brings a changed `PROJECT_CONTEXT.md` line.
 
 ### Measured
-Taken from the full gate at 03ee2a6 on agent-host-1 (`GATE PASS`), the last commit that changes code, tests or versions; the commit after it changes only this section and adds the self-review report.
+Taken from the full gate at 03ee2a6 on agent-host-1 (`GATE PASS`), the last commit that changes code, tests or versions; the commits after it change only this section and add the self-review report.
 - **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED (check 50 prints as a PASS line while skipping: no system `python`, only `python3`).
 - **`bash scripts/test-hooks.sh`:** 7415 passed, 0 failed, 6 skipped (7421 assertions), equal to v7.0.1: no hook and no suite row changed.
 - **`bash scripts/test-server.sh`:** 664 passed, 9 skipped. v7.0.1 had 628 passed: 36 new tests for the line offers, the pending bases and the damaged-manifest guards.
