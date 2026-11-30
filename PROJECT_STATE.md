@@ -2,7 +2,7 @@
 
 ## Now
 
-v7.0.1 is released (PR #226) and live on agent-host-1 and the PC (drift 0). v7.1.0 (B-18, B-7, B-12, B-10) is ready for release. Ranking by the user, 2026-11-26.
+v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 and the PC (drift 0). The next work waits for the user's ranking; the last ranking was 2026-11-26.
 
 ## Backlog
 
@@ -11,6 +11,8 @@ v7.0.1 is released (PR #226) and live on agent-host-1 and the PC (drift 0). v7.1
 - B-21 sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
 - B-22 sync-template SKILL.md: the "Already in sync" shortcut finalizes without step 6b, although the Rules forbid a finalize without it (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
+- B-24 sync-template SKILL.md: the "Already in sync" shortcut says "finalize" but not which closing checks a manifest-only sync still owes; a consumer skipped the hook probe, the drift check and the pre-push check on its own judgment (consumer feedback on its v7.1.0 sync, 2026-11-30; related to B-22)
+- B-25 sync-template SKILL.md: the no-push-main probe takes the plugin's hooks from the newest cached cct copy (`ls -d .../cct/*/hooks | sort -V | tail -n 1`), which is a cached but not installed version on a host that holds a newer copy; reading the installed version from `claude plugin list` would probe the copy that runs (consumer feedback on its v7.1.0 sync, 2026-11-30)
 
 ### Ranked
 
