@@ -19,11 +19,13 @@ Minor. The model floor refuses a model-less spawn instead of rewriting it, becau
 
 ### Known gaps
 - The Jev router (optional `cct-jev` plugin) still rewrites and is refused the same way in auto mode: backlog item B-31, not in this release.
+- Unknown whether the `PreToolUse` hook on `Agent` fires for agents a workflow or a skill starts; if it does, such a start that names no `model` for a type without one is refused with nobody to send it again. None occurred in the 14 days the self-review of 2026-12-11 counted.
+- Left as it is on purpose: the `**Subagent default model**` comment in `templates/*/PROJECT_CONTEXT.md` and the sentence "otherwise it inherits the orchestrator's" in the user-level `CLAUDE.md` still describe the old behaviour (B-30 and B-32).
 
 ### Downstream migration
 1. Update the plugin and restart every session: `claude plugin marketplace remove dagonet`, `claude plugin marketplace add dagonet/claude-code-toolkit#v7.2.0`, `claude plugin install cct@dagonet` and each other `@dagonet` plugin you noted by name (the remove uninstalls them all). On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run. Update your toolkit checkout to the same tag.
 2. Consumers pick up the changed `AGENT_TEAM.md` with their next `/sync-template` (typed in each consumer session).
-3. Behaviour change: an Agent spawn that names no `model`, of a type without one of its own (general-purpose, the built-ins), is refused once and told which model to name. Name `model` on every such spawn.
+3. Behaviour change: an Agent spawn that names no `model`, of a type without one of its own (general-purpose, the built-ins, and any agent file of your own with no `model:` or with `model: inherit`), is refused once and told which model to name. Name `model` on every such spawn, or add `model:` to those agent files.
 4. On Claude Code older than 2.1.345 a worktree-isolated agent can still be refused commands with shell variables or brace expansion, so update Claude Code.
 5. No sync server reinstall is needed: nothing under `server/` changed except the mirrored version. No user-level `CLAUDE.md` change.
 

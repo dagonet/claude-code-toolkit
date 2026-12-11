@@ -41,6 +41,7 @@ am_env_forced && exit 0
 case "$MF_JSON" in "$JSON_BOM"*) MF_JSON=${MF_JSON#"$JSON_BOM"} ;; esac
 # tool_input must be an object: the field reader cannot tell one from null, an array or a missing key,
 # so test the raw text (a string value cannot fake this: a quote inside a JSON string is escaped)
+# (a "tool_input" key nested in another object would match too; Claude Code sends no such payload)
 [[ $MF_JSON =~ \"tool_input\"[[:space:]]*:[[:space:]]*\{ ]] || exit 0
 json_fields "$MF_JSON" tool_name tool_input.model tool_input.subagent_type cwd session_id; MF_RC=$?   # v4.4.0 C3: one parser run
 [ "$MF_RC" = 2 ] && exit 0

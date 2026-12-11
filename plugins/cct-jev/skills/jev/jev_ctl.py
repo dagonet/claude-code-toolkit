@@ -241,7 +241,7 @@ def cmd_on(top, gd, env, out, key_src):
 def cmd_off(top, gd, env, out, key_src):
     cfg = _read_config(gd) or dict(CONFIG_ON)
     cfg["route"] = False
-    _write(_config_path(gd), _dumps(cfg))  # FIRST: model-floor floors again whatever happens below
+    _write(_config_path(gd), _dumps(cfg))  # FIRST: model-floor refuses again whatever happens below
     _drop_v4_registration(top, gd, out)
     out.write("jev: OFF for this clone -- model-floor refuses a model-less spawn again and names the project default; events stay in "
               "<git common dir>/jev/events/\n")
