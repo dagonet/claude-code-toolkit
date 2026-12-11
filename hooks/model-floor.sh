@@ -26,7 +26,8 @@
 # v4.4.0: the resolution (agent identity, the env step-aside, the built-in list,
 # the project default) lives in lib/agent-model.sh, shared with the optional Jev
 # router so both answer the same question the same way. With Jev off this hook
-# is byte-for-byte the base release in behaviour: scripts/test-hooks.sh J-DIFF.
+# makes the same decisions as the base release; scripts/test-hooks.sh J-DIFF
+# compares decisions.
 lib="$(dirname "$0")/lib/json.sh"
 [ -f "$lib" ] || exit 0
 # shellcheck source=lib/json.sh
@@ -38,20 +39,21 @@ amlib="$(dirname "$0")/lib/agent-model.sh"
 MF_JSON=$(cat)
 am_env_forced && exit 0
 case "$MF_JSON" in "$JSON_BOM"*) MF_JSON=${MF_JSON#"$JSON_BOM"} ;; esac
-json_fields "$MF_JSON" tool_name tool_input.model tool_input.subagent_type cwd session_id tool_input; MF_RC=$?   # v4.4.0 C3: one parser run
+# tool_input must be an object: the field reader cannot tell one from null, an array or a missing key,
+# so test the raw text (a string value cannot fake this: a quote inside a JSON string is escaped)
+[[ $MF_JSON =~ \"tool_input\"[[:space:]]*:[[:space:]]*\{ ]] || exit 0
+json_fields "$MF_JSON" tool_name tool_input.model tool_input.subagent_type cwd session_id; MF_RC=$?   # v4.4.0 C3: one parser run
 [ "$MF_RC" = 2 ] && exit 0
-if [ "$MF_RC" = 0 ]; then MF_TN=${JF[0]}; MF_MODEL=${JF[1]}; MF_TYPE=${JF[2]}; MF_CWD=${JF[3]}; MF_SID=${JF[4]}; MF_TI=${JF[5]}
+if [ "$MF_RC" = 0 ]; then MF_TN=${JF[0]}; MF_MODEL=${JF[1]}; MF_TYPE=${JF[2]}; MF_CWD=${JF[3]}; MF_SID=${JF[4]}
 else
   # invalid payloads never come from Claude Code; the fallback only preserves the old jq multi-document verdict
   json_valid "$MF_JSON" || exit 0
   MF_TN=$(json_get "$MF_JSON" tool_name); MF_MODEL=$(json_get "$MF_JSON" tool_input.model)
   MF_TYPE=$(json_get "$MF_JSON" tool_input.subagent_type); MF_CWD=$(json_get "$MF_JSON" cwd)
   MF_SID=$(json_get "$MF_JSON" session_id)
-  MF_TI=$(json_get "$MF_JSON" tool_input)
 fi
 [ "$MF_TN" = "Agent" ] || exit 0
 [ -n "$MF_MODEL" ] && exit 0
-[ -z "$MF_TI" ] || exit 0   # tool_input is a scalar, not an object: a payload Claude Code never sends, so no refusal (the removed emitters used to fail on it)
 [ -n "$MF_TYPE" ] || MF_TYPE=general-purpose
 [ -n "$MF_CWD" ] || MF_CWD=.
 am_resolve "$MF_TYPE" "$MF_CWD"

@@ -3706,8 +3706,8 @@ fi
 # (b) /cct-jev:jev can never be model-invoked (the model must not switch egress on).
 # (c) The registration jev_ctl.py writes is the spec's literal and contains
 # the marker agent-model.sh's am_jev_routing greps for: if those two drift
-# apart, model-floor never steps aside for a live router (two emitters) or
-# steps aside for a dead one (none).
+# apart, model-floor never steps aside for a live router (the floor refuses
+# what the router would route) or steps aside for a dead one (neither answers).
 # ---------------------------------------------------------------------------
 note "Check 65: no shipped settings registers the Jev router; /cct-jev:jev is user-invoked only; the registration and the step-aside marker agree"
 C65_SPEC_REG='f="$HOME/.claude/skills/jev/jev_route.py"; [ -f "$f" ] && python3 "$f"; exit 0'

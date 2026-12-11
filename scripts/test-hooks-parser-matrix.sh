@@ -103,8 +103,11 @@ EXP_NODE_SKIP=0
 #   +17 each, rows that need node: g7 read-size-gate 2, g7 bash-output-guard 2, l7 retro 6,
 #   v7 table enforce-agent-contract plugin-coder cases 7.
 #   +6 more for jq, rows that need python3: DL15 CRLF python3 arm 2, v5 jev registration 21 -> 25.
-EXP_PY_SKIP=293
-EXP_JQ_SKIP=401
+# v7.2.0: -16 python3 / -33 jq, C1 emitter rows removed (B-28); to be confirmed by the matrix run.
+#   "C1 node parser rows" 25 -> 9 (-16, both configs); "C1 python3 parser rows" 27 -> 10 (-17, jq only).
+#   The new C1 whitespace row and the four J-DIFF non-object tool_input rows run in every configuration (no skips).
+EXP_PY_SKIP=277
+EXP_JQ_SKIP=368
 BAND=20
 
 matrix_fail=0

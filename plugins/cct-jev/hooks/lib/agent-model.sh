@@ -163,7 +163,7 @@ am_jev_loaded() {
 #        .claude-plugin/plugin.json and skills/jev/jev_route.py exist (this file is pinned, byte for byte, into cct-jev).
 #   4. a v4 registration in <root>/.claude/settings.local.json runs ~/.claude/skills/jev/jev_route.py takes the place of 3
 #      (per CHECKOUT: a sibling worktree of the same clone has its own settings.local.json); jev-route.sh steps aside for it
-# Any one missing -> model-floor floors, so a spawn never has neither emitter.
+# Any one missing -> model-floor refuses a model-less spawn, so no spawn is left with neither the floor nor the router.
 # Sets AM_GD (the absolute git common dir) whenever git answers.
 am_jev_routing() {
   AM_GD=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)

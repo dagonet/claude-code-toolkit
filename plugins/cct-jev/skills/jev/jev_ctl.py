@@ -243,7 +243,7 @@ def cmd_off(top, gd, env, out, key_src):
     cfg["route"] = False
     _write(_config_path(gd), _dumps(cfg))  # FIRST: model-floor floors again whatever happens below
     _drop_v4_registration(top, gd, out)
-    out.write("jev: OFF for this clone -- model-floor applies the project default again; events stay in "
+    out.write("jev: OFF for this clone -- model-floor refuses a model-less spawn again and names the project default; events stay in "
               "<git common dir>/jev/events/\n")
     out.write("jev: ORCHESTRATOR -- name `model` on every Agent spawn again (the user-level rule; U-1 "
               "applied only while Jev was on)\n")
