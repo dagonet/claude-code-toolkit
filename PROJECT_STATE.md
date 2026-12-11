@@ -2,7 +2,7 @@
 
 ## Now
 
-v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 and the PC (drift 0). v7.2.0 (B-28, B-26, B-27, B-24, B-22, B-25) is being built: the model floor refuses instead of rewriting, and wording fixes from consumer feedback. Ranking by the user, 2026-12-11, from the self-review of that day; the counter batch (its items 1, 2, 8, 9, 10) and the Windows search (item 7) follow.
+v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 and the PC (drift 0). v7.2.0 (B-28, B-26, B-27, B-24, B-22, B-25) is built (the model floor refuses instead of rewriting, and wording fixes from consumer feedback) and waits for the gate and the user's merge. Ranking by the user, 2026-12-11, from the self-review of that day; the counter batch (its items 1, 2, 8, 9, 10) and the Windows search (item 7) follow.
 
 ## Backlog
 
@@ -16,12 +16,6 @@ v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 an
 
 ### Ranked
 
-- B-28 [in progress] (v7.2.0) Model floor in auto mode: auto mode's server-side check refuses an Agent call whose input a hook changed after the review ("a hook changed this call's input after auto mode reviewed it"), so every floored spawn costs a refused call and a repeat, and about one in five was not repeated soon after (210 refusals, 2026-11-03 to 2026-11-25; reproduced on Claude Code 2.1.345). The hook refuses a model-less spawn with a message that names the project default, and no longer rewrites the call
-- B-26 (v7.2.0) Coder agents: the gate sentence says "immediately before the merge call" and has no rule for a coder that hands the merge on; coders ran the gate before their last commit, so the pass record named an older commit (consumer feedback, 2026-12-05)
-- B-27 (v7.2.0) Worktree sentence in six agent files: Claude Code 2.1.337 and 2.1.345 fixed refusals in worktree sessions; shorten the sentence to what a probe on 2.1.345 still shows refused, and tell lead sessions that a coder's worktree lives where the harness puts it and holds the branch until it is removed (consumer feedback, 2026-12-05)
-- B-24 (v7.2.0) sync-template SKILL.md: the "Already in sync" shortcut says "finalize" but not which closing checks a manifest-only sync still owes; a consumer skipped the hook probe, the drift check and the pre-push check on its own judgment (consumer feedback on its v7.1.0 sync, 2026-11-30; related to B-22)
-- B-22 (v7.2.0) sync-template SKILL.md: the "Already in sync" shortcut finalizes without step 6b, although the Rules forbid a finalize without it (seen in the v7.1.0 review; older than v7.1.0)
-- B-25 (v7.2.0) sync-template SKILL.md: the no-push-main probe takes the plugin's hooks from the newest cached cct copy (`ls -d .../cct/*/hooks | sort -V | tail -n 1`), which is a cached but not installed version on a host that holds a newer copy; reading the installed version from `claude plugin list` would probe the copy that runs (consumer feedback on its v7.1.0 sync, 2026-11-30)
 - B-8 (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
@@ -30,6 +24,12 @@ v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 an
 
 ### Done
 
+- B-28 Model floor in auto mode: `hooks/model-floor.sh` refuses a model-less spawn (exit 2, one stderr line naming the project default) instead of rewriting it, since auto mode refuses a changed call; the Jev router's same problem is B-31 (v7.2.0)
+- B-26 Coder agents and the team template: commit first, then run `cct-gate` on that commit; a coder that does not merge runs it after its final commit or tells the merger to (v7.2.0)
+- B-27 Worktree wording in the six agent files and the team template shrinks to what Claude Code 2.1.345 still refuses (git aimed at the shared checkout); lead sessions are told where a coder's worktree lives (v7.2.0)
+- B-24 sync-template SKILL.md: the "Already in sync" passage names the closing steps a sync with no changed file still owes (v7.2.0)
+- B-22 sync-template SKILL.md: the "Already in sync" shortcut no longer finalizes without step 6b (v7.2.0)
+- B-25 sync-template SKILL.md: the hook probe takes the plugin copy the skill was loaded from, and the `Gates:` line names the copy probed (v7.2.0)
 - B-18 Once-class lines: the sync offers the changed lines of a once-class file (`PROJECT_CONTEXT.md`) that the project still holds in their old form, adopt or skip (v7.1.0)
 - B-7 Retro counter: the question flag is reset after a typed user row; two-sided fixtures pin the rows (v7.1.0)
 - B-12 Model ladder: at fable, stop and tell the user; the Jev skill names the review floor difference; the other leftovers were already fixed or moved to B-20 (v7.1.0)

@@ -1,5 +1,35 @@
 # Changelog
 
+## v7.2.0 — 2026-12-11
+
+Minor. The model floor refuses a model-less spawn instead of rewriting it, because auto mode refuses a rewritten call; the coder files and the team template put the gate after the last commit and shrink the worktree wording to what Claude Code 2.1.345 still refuses; the sync-template skill names the closing steps a sync with no changed file still owes and probes the hook copy that runs. Backlog items: B-28, B-26, B-27, B-24, B-22, B-25. Design and plan: `docs/plans/2026-12-11-v7.2.0-design.md` and `docs/plans/2026-12-11-v7.2.0-plan.md`. The self-review report of 2026-12-11 (`docs/self-review/2026-12-11.md`, both machines) is part of this release; its items 3, 4 and 6 are what B-26, B-27 and B-28 implement.
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. The only template change is wording in `AGENT_TEAM.md` (template-class text that an older skill applies as it is). No server source changed (`git diff --stat` over `server/` between v7.1.0 and this release shows only the mirrored `VERSION` file), so the sync server needs no reinstall. The sync-template `SKILL.md` marker and `server/src/template_sync/VERSION` move to v7.2.0 because consistency checks 21c-2g and 44 require them to equal `VERSION`.
+
+### Changed
+- **Model floor refuses instead of rewriting (B-28).** Auto mode's server-side check reviews a tool call before hooks change it, so a `PreToolUse` hook that returns `updatedInput` with no `permissionDecision` gets the changed call refused once ("a hook changed this call's input after auto mode reviewed it"). Measured on the Linux machine's session records: 210 such refusals on Agent calls between 2026-11-03 and 2026-11-25 (Claude Code 2.1.316 to 2.1.329), 43 of them with no repeat of the call soon after; reproduced on Claude Code 2.1.345 on 2026-12-11 (one refusal, the repeat ran). `hooks/model-floor.sh` now refuses a model-less spawn of a type without its own model with exit 2 and one stderr line that names the project default, in every permission mode. It never returned and still never returns a `permissionDecision`. A payload it cannot read, or whose `tool_input` is not an object, stays silent. The frozen v4.3.0 copy of the hook is unchanged; the J-DIFF section of the suite compares decisions instead of bytes. The wording that described the old rewrite is updated in `hooks/lib/agent-model.sh` (and its `cct-jev` copy), the `cct-jev` Jev skill and `jev_ctl.py`, `AGENT_TEAM.md` and `docs/architecture.md`.
+- **Gate after the last commit (B-26).** The coder files say "commit first, then run `cct-gate` on that commit"; a coder that does not merge runs it after its final commit or tells the merger to. The team template's brief workflow line and Merge Protocol step 4 got the same order. Source: consumer feedback of 2026-12-05 (coders ran the gate before their last commit three times in one day).
+- **Worktree wording (B-27).** A probe on Claude Code 2.1.345 (a worktree-isolated coder, 16 read-only commands, 2026-12-11) ran shell variables, brace expansion, loops, `source`, relative and absolute paths and branch names; only git aimed at the shared checkout was refused. The worktree bullet in the six agent files (`coder`, `ops`, and the four language coders) and the team template's paragraph shrink to that; the wording holds from Claude Code 2.1.345 (2.1.337 and 2.1.345 carried the fixes). The team template tells lead sessions where a harness-isolated coder's worktree lives (`<repo>/.claude/worktrees/agent-<id>`, holding the branch until removed); `cct:tester` left the list of worktree-isolated agents (it never was one).
+- **sync-template skill, "Already in sync" (B-24, B-22).** The passage names the steps a sync with no changed file skips and the ones it still owes (the step-3 smoke test once, 6b, 7, 8, 9, 9b), with the end of step 9 when the manifest is unchanged. Source: a consumer's v7.1.0 sync of 2026-11-30 skipped closing checks on its own judgment.
+- **sync-template skill, hook probe (B-25).** The probe takes the plugin copy the skill was loaded from (`${CLAUDE_SKILL_DIR}/../../hooks`), the newest cached copy only as a fallback, and the `Gates:` report line names the copy probed.
+
+### Tests
+- `scripts/test-hooks.sh`: the model-floor rows prove the refusal contract (exit 2, empty stdout, one stderr line naming the model), and the unreadable-payload and non-object `tool_input` cases stay silent. Section counts (executed assertions, measured by section runs, not by the full suite): C1 442 before, 194 now (the rows that only proved the three deleted JSON emitters are gone); J-DIFF 117 before, 129 now.
+- `scripts/test-hooks-parser-matrix.sh`: the expectations move to `EXP_PY_SKIP=277` and `EXP_JQ_SKIP=368`, derived by arithmetic and to be confirmed by the matrix run.
+
+### Known gaps
+- The Jev router (optional `cct-jev` plugin) still rewrites and is refused the same way in auto mode: backlog item B-31, not in this release.
+
+### Downstream migration
+1. Update the plugin and restart every session: `claude plugin marketplace remove dagonet`, `claude plugin marketplace add dagonet/claude-code-toolkit#v7.2.0`, `claude plugin install cct@dagonet` and each other `@dagonet` plugin you noted by name (the remove uninstalls them all). On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run. Update your toolkit checkout to the same tag.
+2. Consumers pick up the changed `AGENT_TEAM.md` with their next `/sync-template` (typed in each consumer session).
+3. Behaviour change: an Agent spawn that names no `model`, of a type without one of its own (general-purpose, the built-ins), is refused once and told which model to name. Name `model` on every such spawn.
+4. On Claude Code older than 2.1.345 a worktree-isolated agent can still be refused commands with shell variables or brace expansion, so update Claude Code.
+5. No sync server reinstall is needed: nothing under `server/` changed except the mirrored version. No user-level `CLAUDE.md` change.
+
+### Measured
+Measured: <filled after the gate run>
+
 ## v7.1.0 — 2026-11-28
 
 Minor. A sync now offers the `PROJECT_CONTEXT.md` lines the template changed and the project still holds in their old form, and three cleanup items land with it. Backlog items: B-18, B-7, B-12, B-10. Design and plan: `docs/plans/2026-11-28-once-line-offers-design.md` and `docs/plans/2026-11-28-v7.1.0-plan.md`.
