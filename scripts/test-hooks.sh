@@ -8747,8 +8747,8 @@ b1c "ref: empty cwd"                     2 "cd /w/proj && grep -n x a.txt && sed
 # (`**Subagent default model**` in PROJECT_CONTEXT.md, else sonnet). Until v7.2.0
 # the hook rewrote the call through updatedInput, which auto mode refuses.
 echo "=== hooks/model-floor.sh (v4.3.0 C1) ==="
-# Self-contained so `run-block.sh C1` (which carries only the helpers defined
-# above line 400) runs the same rows as the full suite.
+# Needs only the helper block (everything before the first `echo "=== ` line,
+# e.g. floor_model), so `run-block.sh C1` runs the same rows as the full suite.
 . "$ROOT/hooks/lib/json.sh"
 C1_BASH=$(command -v bash)
 # The hook steps aside when this is set (S-23); a developer's own environment
