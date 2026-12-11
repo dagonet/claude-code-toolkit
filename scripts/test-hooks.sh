@@ -8736,11 +8736,10 @@ b1c "ref: empty cwd"                     2 "cd /w/proj && grep -n x a.txt && sed
 
 # ---- v4.3.0 C1: model-floor gives a model-less spawn the project default ----
 # Spec Part C + S-19/S-20/S-21. PreToolUse(Agent): a spawn with no explicit
-# model whose agent type has no model of its own gets the project default
-# (`**Subagent default model**` in PROJECT_CONTEXT.md, else sonnet) instead of
-# inheriting the orchestrator's. STDOUT is the contract -- exactly one
-# {"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{...}}}
-# object, and NO permissionDecision (an "allow" would skip the user's prompt).
+# model whose agent type has no model of its own is REFUSED (v7.2.0, B-28): exit 2,
+# empty stdout, one stderr line that names the project default
+# (`**Subagent default model**` in PROJECT_CONTEXT.md, else sonnet). Until v7.2.0
+# the hook rewrote the call through updatedInput, which auto mode refuses.
 echo "=== hooks/model-floor.sh (v4.3.0 C1) ==="
 # Self-contained so `run-block.sh C1` (which carries only the helpers defined
 # above line 400) runs the same rows as the full suite.
@@ -8816,61 +8815,16 @@ c1_run() { # <pathdir|-> <home> <json> -> C1_RC; stdout in $C1OUTF, stderr in $C
 c1_silent() { # <label> -> exit 0 and 0 bytes of stdout
   expect "$1" "rc=0 stdout_bytes=0" "rc=$C1_RC stdout_bytes=$(wc -c < "$C1OUTF" | tr -d ' ')"
 }
-c1_floor() { # <label> <pathdir|-> <type|-> <want model> -- the full updatedInput contract
+c1_floor() { # <label> <pathdir|-> <type|-> <want model> -- the refusal contract (v7.2.0): exit 2, empty stdout, one stderr line
   c1_run "$2" "$C1HOME" "$(c1_payload "$3" - "$C1CWD")"
-  c1o=$(<"$C1OUTF")
-  expect "$1: exit 0"                          0 "$C1_RC"
-  expect "$1: model floored"                   "$4" "$(jfield "$c1o" hookSpecificOutput.updatedInput.model)"
-  expect "$1: hookEventName"                   PreToolUse "$(jfield "$c1o" hookSpecificOutput.hookEventName)"
-  expect "$1: NO permissionDecision key"       0 "$(printf '%s' "$c1o" | grep -c permissionDecision)"
-  expect "$1: prompt survives (em dash, quote, newline)" "$C1PROMPT" "$(jfield "$c1o" hookSpecificOutput.updatedInput.prompt | tr -d '\r')"
-  expect "$1: description survives"            d "$(jfield "$c1o" hookSpecificOutput.updatedInput.description)"
-  expect "$1: zz_unknown survives"             1 "$(jfield "$c1o" hookSpecificOutput.updatedInput.zz_unknown)"
-  if [ "$3" != "-" ]; then
-    expect "$1: subagent_type survives"        "$3" "$(jfield "$c1o" hookSpecificOutput.updatedInput.subagent_type)"
-  fi
-  expect "$1: stdout is exactly one JSON object" "{|}" "$(head -c1 "$C1OUTF")|$(tail -c1 "$C1OUTF")"
-  expect "$1: stdout is valid JSON"            0 "$(json_valid "$c1o" && echo 0 || echo 1)"
-  expect "$1: stderr names type and model"     1 "$(grep -c "^model-floor: ${3/#-/general-purpose} had no model -> $4\$" "$C1ERRF" | tr -d ' ')"
+  expect "$1: exit 2"                 2 "$C1_RC"
+  expect "$1: stdout is empty"        0 "$(wc -c < "$C1OUTF" | tr -d ' ')"
+  expect "$1: stderr is the refusal"  "BLOCKED: this Agent call names no model and ${3/#-/general-purpose} has none of its own. Send it again with \"model\": \"$4\" (this project's subagent default) or with the model the task needs." "$(<"$C1ERRF")"
 }
-
-# c1_canon <json> <dotted.path> -- the object at that path with `model` removed
-# and keys sorted, so two objects compare equal iff they are deeply equal apart
-# from `model` (and key order). Empty on failure.
-c1_canon() {
-  if [ -n "$C1_HAVE_JQ" ]; then
-    printf '%s' "$1" | jq -S -c --arg p "$2" 'getpath($p | split(".")) | del(.model)' 2>/dev/null
-  elif [ -n "$C1_HAVE_PY" ]; then
-    printf '%s' "$1" | python3 -c '
-import json, sys
-v = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-for k in sys.argv[1].split("."):
-    v = v[k]
-v.pop("model", None)
-sys.stdout.buffer.write(json.dumps(v, sort_keys=True, ensure_ascii=False).encode("utf-8"))
-' "$2" 2>/dev/null
-  else
-    printf '%s' "$1" | node -e '
-var v = JSON.parse(require("fs").readFileSync(0, "utf8"));
-process.argv[1].split(".").forEach(function (k) { v = v[k]; });
-delete v.model;
-function c(x) { if (Array.isArray(x)) return x.map(c);
-  if (x && typeof x === "object") return ["@o"].concat(Object.keys(x).sort().map(function (k) { return [k, c(x[k])]; }));
-  return x; }
-process.stdout.write(JSON.stringify(c(v)));' "$2" 2>/dev/null
-  fi
-}
-# A tool_input with every value class an emitter could mangle: nested object,
-# array, null/true/false, empty {} and [], a `__proto__` key, U+2028, a tab, a
-# non-ASCII letter. (Integers only: node re-renders 1.0 as 1.)
-C1TI='{"subagent_type":"general-purpose","prompt":"deep","description":"d","zz_unknown":1,"nested":{"a":[1,2,{"b":null}],"t":true,"f":false,"e":{},"l":[]},"__proto__":{"x":1},"u":"a bé","tab":"x\ty"}'
-c1_deep() { # <label> <pathdir|-> -- the WHOLE tool_input survives, minus model
-  c1dp="{\"session_id\":\"t\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Agent\",\"tool_input\":$C1TI,\"cwd\":\"$(jesc "$C1CWD")\"}"
-  c1_run "$2" "$C1HOME" "$c1dp"
-  c1o=$(<"$C1OUTF")
-  c1want=$(c1_canon "$c1dp" tool_input); [ -n "$c1want" ] || c1want="CANON-FAILED"
-  expect "$1: whole tool_input survives (deep compare)" "$c1want" "$(c1_canon "$c1o" hookSpecificOutput.updatedInput)"
-  expect "$1: deep payload is floored"                  sonnet "$(jfield "$c1o" hookSpecificOutput.updatedInput.model)"
+c1_got() { # -> the model named in the refusal line, or `silent` for exit 0 with an empty stdout
+  if [ "$C1_RC" = 2 ]; then sed -n 's/^.*"model": "\([^"]*\)".*$/\1/p' "$C1ERRF"
+  elif [ "$C1_RC" = 0 ] && [ ! -s "$C1OUTF" ]; then echo silent
+  else echo "rc=$C1_RC"; fi
 }
 
 # row 1 / 4: the emitted JSON under EACH parser path (node, python3, jq)
@@ -8882,31 +8836,20 @@ if [ -n "$C1_HAVE_NODE" ]; then
   expect "C1 node-only PATH keeps node"        0 "$(c1_seen "$C1_NODEONLY" node)"
   c1_floor "C1 row1 general-purpose (node)"    "$C1_NODEONLY" general-purpose sonnet
   c1_floor "C1 row4 inherit (node)"            "$C1_NODEONLY" inh sonnet
-  c1_deep  "C1 deep (node)"                    "$C1_NODEONLY"
-else skip "C1 node parser rows" "no node on this host" 25; fi
+else skip "C1 node parser rows" "no node on this host" 7; fi
 if [ -n "$C1_HAVE_PY" ]; then
   expect "C1 python3-only PATH hides node"     1 "$(c1_seen "$C1_PYONLY" node)"
   expect "C1 python3-only PATH keeps python3"  0 "$(c1_seen "$C1_PYONLY" python3)"
   c1_floor "C1 row1 general-purpose (python3)" "$C1_PYONLY" general-purpose sonnet
   c1_floor "C1 row4 inherit (python3)"         "$C1_PYONLY" inh sonnet
-  c1_deep  "C1 deep (python3)"                 "$C1_PYONLY"
-  # an overflowing number would be written as the non-JSON token Infinity
-  c1_run "$C1_PYONLY" "$C1HOME" "{\"tool_name\":\"Agent\",\"tool_input\":{\"prompt\":\"p\",\"n\":1e400},\"cwd\":\"$(jesc "$C1CWD")\"}"
-  c1_silent "C1 python3 refuses to emit Infinity (allow_nan=False)"
-else skip "C1 python3 parser rows" "no python3 on this host" 27; fi
+else skip "C1 python3 parser rows" "no python3 on this host" 8; fi
 if [ -n "$C1_HAVE_JQ" ]; then
   expect "C1 jq-only PATH hides node"          1 "$(c1_seen "$C1_JQONLY" node)"
   expect "C1 jq-only PATH hides python3"       1 "$(c1_seen "$C1_JQONLY" python3)"
   expect "C1 jq-only PATH keeps jq"            0 "$(c1_seen "$C1_JQONLY" jq)"
   c1_floor "C1 row1 general-purpose (jq)"      "$C1_JQONLY" general-purpose sonnet
   c1_floor "C1 row4 inherit (jq)"              "$C1_JQONLY" inh sonnet
-  c1_deep  "C1 deep (jq)"                      "$C1_JQONLY"
-else skip "C1 jq parser rows" "no jq on this host" 27; fi
-# the canonicaliser itself agrees with a known-different object (a deep compare
-# that cannot tell two objects apart would pass every emitter)
-expect "C1 canon tells a dropped nested key apart" 1 \
-  "$([ "$(c1_canon '{"a":{"b":1,"c":2}}' a)" != "$(c1_canon '{"a":{"b":1}}' a)" ] && echo 1 || echo 0)"
-expect "C1 canon ignores model and key order" "$(c1_canon '{"a":{"b":1,"c":2,"model":"x"}}' a)" "$(c1_canon '{"a":{"c":2,"b":1}}' a)"
+else skip "C1 jq parser rows" "no jq on this host" 9; fi
 # other types that get the floor: the known inheriting built-ins, with no file
 c1_floor "C1 no subagent_type at all"   - - sonnet
 c1_floor "C1 Plan"                      - Plan sonnet
@@ -9000,7 +8943,7 @@ printf '{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","c
 c1_run - "$C1HOME" "$(c1_payload general-purpose - "$C1CWD")"
 C1_R6=silent; python3 -c '' >/dev/null 2>&1 || C1_R6=sonnet
 expect "C1 row6 jev router installed+registered -> silent (floor without python3)" "$C1_R6" \
-  "$(if [ -s "$C1OUTF" ]; then jfield "$(<"$C1OUTF")" hookSpecificOutput.updatedInput.model; else echo silent; fi)"
+  "$(c1_got)"
 printf '{"route": false}\n' > "$C1GD/jev/config.json"
 c1_floor "C1 row6b jev route false -> floor applies" - general-purpose sonnet
 rm -rf "$C1GD/jev" "$C1HOME/.claude/skills"; rm -f "$C1R/.claude/settings.local.json"
@@ -9039,9 +8982,9 @@ if [ -n "$C1_HAVE_NODE" ]; then
       "rc=$C1_RC out=$(wc -c < "$C1OUTF" | tr -d ' ') err=$(wc -c < "$C1ERRF" | tr -d ' ')"
   done
   # and passes the hook's stdout through untouched when the file is present
-  CLAUDE_PROJECT_DIR="$ROOT" HOME="$C1HOME" "$C1_BASH" -c "$C1_TPL" <<<"$(c1_payload general-purpose - "$C1CWD")" >"$C1OUTF" 2>"$C1ERRF"
-  expect "C1 template wrapper passes the hook's JSON through" sonnet "$(jfield "$(<"$C1OUTF")" hookSpecificOutput.updatedInput.model)"
-  expect "C1 template wrapper adds nothing to stdout" "{|}" "$(head -c1 "$C1OUTF")|$(tail -c1 "$C1OUTF")"
+  CLAUDE_PROJECT_DIR="$ROOT" HOME="$C1HOME" "$C1_BASH" -c "$C1_TPL" <<<"$(c1_payload general-purpose - "$C1CWD")" >"$C1OUTF" 2>"$C1ERRF"; C1_RC=$?
+  expect "C1 template wrapper passes the hook's refusal through" sonnet "$(c1_got)"
+  expect "C1 template wrapper adds nothing to stdout" 0 "$(wc -c < "$C1OUTF" | tr -d ' ')"
 else
   skip "C1 registration + wrapper rows" "no node on this host" 10
 fi
@@ -9992,7 +9935,10 @@ check_msg "v5.1.1 typed dollar-quote + git script is still refused" "$ROOT/hooks
 # config, or "route": false, it must give the SAME exit code, stdout bytes and
 # stderr bytes as the base release's copy, frozen in
 # scripts/fixtures/model-floor-golden/model-floor.sh, for every payload class
-# C1 exercises. Self-contained: run-block.sh carries only the suite helpers.
+# C1 exercises. Since v7.2.0 the comparison is of decisions, not bytes: where the
+# frozen copy emits updatedInput the current copy refuses (exit 2, empty stdout,
+# the same model in the refusal line); where it is silent the current copy is
+# silent. Self-contained: run-block.sh carries only the suite helpers.
 echo "=== model-floor vs the base release (v4.4.0 J-DIFF) ==="
 . "$ROOT/hooks/lib/json.sh"
 JD_BASH=$(command -v bash)
@@ -10022,12 +9968,18 @@ jd_payload() { # <type|-> <model|-> -> an Agent payload; '-' = key absent
   printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{%s%s"prompt":"%s","description":"d","zz_unknown":1},"cwd":"%s"}' \
     "$jdt" "$jdm" "$(jesc "$JDPROMPT")" "$(jesc "$JDCWD")"
 }
-jd_cmp() { # <label> <payload> -- golden vs current: exit code, stdout bytes, stderr bytes
+jd_cmp() { # <label> <payload> -- golden vs current, compared as DECISIONS (v7.2.0: the golden emits updatedInput, the current copy refuses)
   printf '%s' "$2" | HOME="$JDH" "$JD_BASH" "$JDG/model-floor.sh"       >"$TMPROOT/jd.go" 2>"$TMPROOT/jd.ge"; jd_grc=$?
   printf '%s' "$2" | HOME="$JDH" "$JD_BASH" "$ROOT/hooks/model-floor.sh" >"$TMPROOT/jd.co" 2>"$TMPROOT/jd.ce"; jd_crc=$?
-  expect "J-DIFF $1: exit code"        "$jd_grc" "$jd_crc"
-  expect "J-DIFF $1: stdout identical" same "$(cmp -s "$TMPROOT/jd.go" "$TMPROOT/jd.co" && echo same || echo differs)"
-  expect "J-DIFF $1: stderr identical" same "$(cmp -s "$TMPROOT/jd.ge" "$TMPROOT/jd.ce" && echo same || echo differs)"
+  if [ -s "$TMPROOT/jd.go" ]; then   # the golden floors: the current copy must refuse with the same model
+    jd_wrc=2; jd_wmsg=$(jfield "$(<"$TMPROOT/jd.go")" hookSpecificOutput.updatedInput.model)
+    jd_cmsg=$(sed -n 's/^BLOCKED: this Agent call names no model and .* Send it again with "model": "\([^"]*\)" (this project.s subagent default) or with the model the task needs\.$/\1/p' "$TMPROOT/jd.ce")
+  else                               # the golden is silent: the current copy must be silent too
+    jd_wrc=$jd_grc; jd_wmsg=$(<"$TMPROOT/jd.ge"); jd_cmsg=$(<"$TMPROOT/jd.ce")
+  fi
+  expect "J-DIFF $1: same decision (exit code)"  "$jd_wrc" "$jd_crc"
+  expect "J-DIFF $1: stdout is empty"            0 "$(wc -c < "$TMPROOT/jd.co" | tr -d ' ')"
+  expect "J-DIFF $1: same model / same stderr"   "$jd_wmsg" "$jd_cmsg"
 }
 # Two-sided: the comparison is not vacuous -- the golden copy really emits for
 # a floored type and really stays silent for a typed one.
@@ -10075,9 +10027,9 @@ if python3 -c '' >/dev/null 2>&1; then
 else
   # Deliberate R-2 divergence: no python3 -> the current copy floors (the golden would not). Same 3 assertions.
   printf '%s' "$(jd_payload general-purpose -)" | HOME="$JDH" "$JD_BASH" "$ROOT/hooks/model-floor.sh" >"$TMPROOT/jd.co" 2>"$TMPROOT/jd.ce"; jd_crc=$?
-  expect "J-DIFF jev route true, no python3 (R-2 divergence): exit code"    0      "$jd_crc"
-  expect "J-DIFF jev route true, no python3 (R-2 divergence): floors"       sonnet "$(jfield "$(<"$TMPROOT/jd.co")" hookSpecificOutput.updatedInput.model)"
-  expect "J-DIFF jev route true, no python3 (R-2 divergence): stderr is the floor diagnostic" "model-floor: general-purpose had no model -> sonnet" "$(<"$TMPROOT/jd.ce")"
+  expect "J-DIFF jev route true, no python3 (R-2 divergence): exit code"    2      "$jd_crc"
+  expect "J-DIFF jev route true, no python3 (R-2 divergence): floors (stdout is empty)" 0 "$(wc -c < "$TMPROOT/jd.co" | tr -d ' ')"
+  expect "J-DIFF jev route true, no python3 (R-2 divergence): stderr is the refusal" "BLOCKED: this Agent call names no model and general-purpose has none of its own. Send it again with \"model\": \"sonnet\" (this project's subagent default) or with the model the task needs." "$(<"$TMPROOT/jd.ce")"
 fi
 rm -rf "$JDGD/jev" "$JDH/.claude/skills/jev"; rm -f "$JDR/.claude/settings.local.json"
 # JT1-1: the golden is pinned to the v4.3.0 blob, so a wrong-target cp cannot
@@ -10144,10 +10096,13 @@ JMREG='{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","co
 # With python3 hidden (the jq-only matrix configuration) the router cannot run,
 # so the "fully on" rows expect the floor there -- one assertion either way.
 JM_ON=silent; python3 -c '' >/dev/null 2>&1 || JM_ON=sonnet
-jm_model() { # <cwd> -> the model model-floor emits for a general-purpose spawn, or "silent"
+jm_model() { # <cwd> -> the model model-floor's refusal names for a general-purpose spawn, or "silent"
   printf '{"tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","prompt":"p"},"cwd":"%s"}' "$(jesc "$(natpath "$1")")" \
-    | HOME="$JMH" CLAUDE_PLUGIN_ROOT="$TMPROOT/jm-no-plugin" bash "$ROOT/hooks/model-floor.sh" >"$TMPROOT/jm.out" 2>/dev/null
-  if [ -s "$TMPROOT/jm.out" ]; then jfield "$(<"$TMPROOT/jm.out")" hookSpecificOutput.updatedInput.model; else echo silent; fi
+    | HOME="$JMH" CLAUDE_PLUGIN_ROOT="$TMPROOT/jm-no-plugin" bash "$ROOT/hooks/model-floor.sh" >"$TMPROOT/jm.out" 2>"$TMPROOT/jm.err"
+  jm_rc=$?
+  if [ "$jm_rc" = 2 ] && [ ! -s "$TMPROOT/jm.out" ]; then sed -n 's/^.*"model": "\([^"]*\)".*$/\1/p' "$TMPROOT/jm.err"
+  elif [ "$jm_rc" = 0 ] && [ ! -s "$TMPROOT/jm.out" ] && [ ! -s "$TMPROOT/jm.err" ]; then echo silent
+  else echo "rc=$jm_rc"; fi
 }
 jm_state() { # <route true|false|absent> <router file yes|no> <registered yes|no|other>
   rm -rf "$JMGD/jev"
@@ -13247,9 +13202,12 @@ if python3 -c '' >/dev/null 2>&1; then
   }
   v5t_mark() { printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$1" | TMPDIR="$V5TT" bash "$ROOT/plugins/cct-jev/hooks/cct-jev-session.sh"; }   # the real cct-jev writer
   v5t_cctmark() { printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$1" | TMPDIR="$V5TT" bash "$ROOT/hooks/cct-session.sh"; }   # the real cct writer: the OTHER marker
-  v5t_mf() { # <session id> -> the model the PROJECT model-floor emits ("silent" when it steps aside); no plugin env: the lib falls back to the repo root
-    v5t_payload "$1" | env -u CLAUDE_PLUGIN_ROOT HOME="$V5TH" TMPDIR="$V5TT" CLAUDE_PROJECT_DIR="$V5T" bash "$V5T/hooks/model-floor.sh" >"$TMPROOT/v5t.out" 2>/dev/null
-    if [ -s "$TMPROOT/v5t.out" ]; then jfield "$(<"$TMPROOT/v5t.out")" hookSpecificOutput.updatedInput.model; else echo silent; fi
+  v5t_mf() { # <session id> -> the model the PROJECT model-floor's refusal names ("silent" when it steps aside); no plugin env: the lib falls back to the repo root
+    local rc
+    v5t_payload "$1" | env -u CLAUDE_PLUGIN_ROOT HOME="$V5TH" TMPDIR="$V5TT" CLAUDE_PROJECT_DIR="$V5T" bash "$V5T/hooks/model-floor.sh" >"$TMPROOT/v5t.out" 2>"$TMPROOT/v5t.err"; rc=$?
+    if [ "$rc" = 2 ] && [ ! -s "$TMPROOT/v5t.out" ]; then sed -n 's/^.*"model": "\([^"]*\)".*$/\1/p' "$TMPROOT/v5t.err"
+    elif [ "$rc" = 0 ] && [ ! -s "$TMPROOT/v5t.out" ] && [ ! -s "$TMPROOT/v5t.err" ]; then echo silent
+    else echo "rc=$rc"; fi
   }
   v5t_jr() { # the plugin's jev-route (only runs when the plugin is loaded): "ROUTED" or "silent"
     local o; o=$(v5t_payload "$1" | env HOME="$V5TH" TMPDIR="$V5TT" CLAUDE_PLUGIN_ROOT="$V5T" CLAUDE_PROJECT_DIR="$V5T" bash "$V5T/hooks/jev-route.sh" 2>/dev/null)
@@ -13287,7 +13245,13 @@ if python3 -c '' >/dev/null 2>&1; then
     local pl=$V5CT; [ "$1" = jev-route ] && pl=$V5J
     v5t_payload "$2" "$V5C" | env HOME="$V5TH" TMPDIR="$V5TT" CLAUDE_PLUGIN_ROOT="$pl" CLAUDE_PROJECT_DIR="$V5C" bash "$pl/hooks/run-hook.sh" "$1" 2>/dev/null
   }
-  v5c_model() { local o; o=$(v5c_run model-floor "$1"); if [ -n "$o" ]; then jfield "$o" hookSpecificOutput.updatedInput.model; else echo silent; fi; }
+  v5c_model() { # <session id> -> the model the cct plugin's model-floor refusal names, or "silent"
+    local rc
+    v5t_payload "$1" "$V5C" | env HOME="$V5TH" TMPDIR="$V5TT" CLAUDE_PLUGIN_ROOT="$V5CT" CLAUDE_PROJECT_DIR="$V5C" bash "$V5CT/hooks/run-hook.sh" model-floor >"$TMPROOT/v5c.out" 2>"$TMPROOT/v5c.err"; rc=$?
+    if [ "$rc" = 2 ] && [ ! -s "$TMPROOT/v5c.out" ]; then sed -n 's/^.*"model": "\([^"]*\)".*$/\1/p' "$TMPROOT/v5c.err"
+    elif [ "$rc" = 0 ] && [ ! -s "$TMPROOT/v5c.out" ] && [ ! -s "$TMPROOT/v5c.err" ]; then echo silent
+    else echo "rc=$rc"; fi
+  }
   v5t_mark "v5c-sid-1"
   expect "v5 jev (c) consumer, cct-jev marker set, route true: the cct plugin's model-floor steps aside (no router file in the cct root)" silent "$(v5c_model v5c-sid-1)"
   expect "v5 jev (c) ... and cct-jev's jev-route emits (one emitter)" ROUTED "$(v5c_run jev-route v5c-sid-1)"

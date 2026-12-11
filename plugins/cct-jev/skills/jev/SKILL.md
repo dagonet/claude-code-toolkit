@@ -25,7 +25,7 @@ Run exactly one command, using the word the user typed after `/cct-jev:jev` (no 
 
 "Jev decides, I don't." Jev is optional and off by default. The user-level model rule (the cheap-first ladder) no longer carries an exception for it; the exception lives here only. While Jev routing is on in this repo, do NOT pass `model` on Agent spawns; Jev picks one per launch. After `/cct-jev:jev off`, name `model` again, per the ladder. A `model` you do pass is never changed, so passing one opts that spawn out of routing.
 
-AGENT_TEAM.md's "Typed agents own their `model`; a type without one (general-purpose, built-ins) gets the project default via `hooks/model-floor.sh` unless you pass one" is overridden for spawns Jev routes, within the bounds above: Jev may move a typed agent to any model and set its effort.
+AGENT_TEAM.md's "Typed agents own their `model`; a spawn of a type without one (general-purpose, built-ins) that names no `model` is refused by the plugin's `model-floor` hook, which names the project default: pass `model` on every such spawn" is overridden for spawns Jev routes, within the bounds above: Jev may move a typed agent to any model and set its effort.
 
 ## What leaves the machine
 
