@@ -1,6 +1,6 @@
 # Changelog
 
-## v7.2.0 — 2026-12-11
+## v7.2.0 — 2026-12-13
 
 Minor. The model floor refuses a model-less spawn instead of rewriting it, because auto mode refuses a rewritten call; the coder files and the team template put the gate after the last commit and shrink the worktree wording to what Claude Code 2.1.345 still refuses; the sync-template skill names the closing steps a sync with no changed file still owes and probes the hook copy that runs. Backlog items: B-28, B-26, B-27, B-24, B-22, B-25. Design and plan: `docs/plans/2026-12-11-v7.2.0-design.md` and `docs/plans/2026-12-11-v7.2.0-plan.md`. The self-review report of 2026-12-11 (`docs/self-review/2026-12-11.md`, both machines) is part of this release; its items 3, 4 and 6 are what B-26, B-27 and B-28 implement.
 
@@ -15,7 +15,7 @@ Minor. The model floor refuses a model-less spawn instead of rewriting it, becau
 
 ### Tests
 - `scripts/test-hooks.sh`: the model-floor rows prove the refusal contract (exit 2, empty stdout, one stderr line naming the model), and the unreadable-payload and non-object `tool_input` cases stay silent. Section counts (executed assertions, measured by section runs, not by the full suite): C1 442 before, 194 now (the rows that only proved the three deleted JSON emitters are gone); J-DIFF 117 before, 129 now.
-- `scripts/test-hooks-parser-matrix.sh`: the expectations move to `EXP_PY_SKIP=277` and `EXP_JQ_SKIP=368`, derived by arithmetic and to be confirmed by the matrix run.
+- `scripts/test-hooks-parser-matrix.sh`: the expectations move to `EXP_PY_SKIP=277` and `EXP_JQ_SKIP=368`, derived by arithmetic and confirmed by the matrix run (Measured).
 
 ### Known gaps
 - The Jev router (optional `cct-jev` plugin) still rewrites and is refused the same way in auto mode: backlog item B-31, not in this release.
@@ -30,7 +30,15 @@ Minor. The model floor refuses a model-less spawn instead of rewriting it, becau
 5. No sync server reinstall is needed: nothing under `server/` changed except the mirrored version. No user-level `CLAUDE.md` change.
 
 ### Measured
-Measured: <filled after the gate run>
+Taken from the full gate at 3e26376 on agent-host-1 (`GATE PASS`), the last commit that changes code, tests or versions; the commit after it changes only this section, one line of the Tests section, the release date and the backlog.
+- **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED (check 50 prints as a PASS line while skipping: no system `python`, only `python3`).
+- **`bash scripts/test-hooks.sh`:** 7179 passed, 0 failed, 6 skipped (7185 assertions). v7.1.0 had 7415 passed of 7421: 236 fewer, which is the C1 section's 248 fewer and the J-DIFF section's 12 more (Tests above).
+- **`bash scripts/test-server.sh`:** 664 passed, 9 skipped, equal to v7.1.0: nothing under `server/` changed but the mirrored version.
+- **Bootstrap fixtures** (`scripts/test-setup-project.sh`, run inside the consistency script, with the server venv present): 66 passed, 0 failed, 62 skipped (128 assertions).
+- **Parser matrix (`scripts/test-hooks-parser-matrix.sh`), at 3e26376 on agent-host-1 (60 min):** PARSER MATRIX PASSED, 0 failed in all three configurations: node 7179/0/6, python3-only 6879/0/277, jq-only 6787/0/368. Both skip counts equal the expectations derived by arithmetic (band +/-20).
+- **Windows (Git Bash on the PC, a separate worktree at 3e26376):** by hand, `hooks/model-floor.sh` gave exit 2, an empty stdout and the refusal line for a floored payload, and exit 0 with no output for a `null` `tool_input` and for an explicit `model`; `<plugin cache>/cct/7.1.0/skills/sync-template/../../hooks/no-push-main.sh` is readable there. The full `bash scripts/test-hooks.sh` (about 3 h): 7012 passed, 1 failed, 171 skipped (7184 assertions; 171 skips as in the v7.0.0 Windows run). The one failure is `S4 -C: 16 KB quoted path is protected in under 2 s` (3175 ms); the row beside it that checks the result passed. The row and `hooks/lib/git-cmd.sh` are unchanged since v7.1.0; five more timings on the idle PC gave 1214 to 2985 ms, so the 2 s cutoff is too tight for the process starts inside that call on Windows and the row fails by chance (backlog item B-33). The consistency script and the server suite were not run on Windows for this release.
+- **Review:** `cct:code-reviewer` on every task and on the whole branch. Task 1 (112eafa) failed on non-object `tool_input` payloads and on the matrix expectations, fixed in 6113c6c and reviewed again. Task 3 (eac0f2a) failed on a commit step with nothing to commit and on a hand-filled placeholder, fixed in 3d7ab2f and reviewed again. Task 2 passed on its wording but the same "gate, then commit" order stood in two more places of the team template, fixed within f6ccfaa and reviewed again; one sentence of 1639fff was wrong and is corrected in 13a329b with the reviewer's wording. The whole-branch review found release notes that claimed more than the files showed and leftover wording, fixed in 3e26376 and not reviewed again. First versions were written on Sonnet, fix rounds on Opus.
+- **Self-review:** `docs/self-review/2026-12-11.md`, 14 days on both machines. Its items 3, 4 and 6 are in this release; nothing else in it is applied.
 
 ## v7.1.0 — 2026-11-28
 
