@@ -10,3 +10,4 @@
 {"type":"user","timestamp":"2026-11-20T09:00:09Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"h6","is_error":true,"content":"Error: System under resource pressure (red): not a hook denial"}]}}
 {"type":"user","timestamp":"2026-11-20T09:00:10Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"h7","is_error":false,"content":"PreToolUse:Bash hook error: System under resource pressure (red): the result is not an error"}]}}
 {"type":"user","timestamp":"2026-11-20T09:00:11Z","message":{"role":"user","content":"   "}}
+{"type":"user","timestamp":"2026-11-20T09:00:12Z","message":{"role":"user","content":"  <local-command-stdout>ok</local-command-stdout>"}}

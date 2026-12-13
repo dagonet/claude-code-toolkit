@@ -73,7 +73,8 @@ NOTE_KINDS = ('helped', 'recurring_failure', 'rule_unused')
 # it is read from the code path that prints the text: bic_refs and bic_file_ok run only on the file-mode branch of
 # bic_judge, bic_body_ok only on the issue-mode one. A text printed before the mode is known, or in both modes
 # (the body-file texts, `Task source`, not inside a checkout), has mode `other`. The reason comes from the first
-# fixed substring of the hook's own refusal text that the result holds, else `other`.
+# fixed substring of the hook's own refusal text (or of a text gc_dir_rule in hooks/lib/git-cmd.sh prints under
+# the hook's name) that the result holds, else `other`.
 BACKLOG_HOOK = 'backlog-item-check'
 BACKLOG_MODES = ('file', 'issue', OTHER)
 BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
@@ -100,6 +101,9 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('has no value: pass', OTHER, 'command-shape'),
     ('is given more than once', OTHER, 'command-shape'),
     ('this command mentions gh pr together with', OTHER, 'command-shape'),
+    ('a directory change in a command with', OTHER, 'command-shape'),  # gc_dir_rule (hooks/lib/git-cmd.sh)
+    ('a script this command runs uses', OTHER, 'command-shape'),  # gc_dir_rule (hooks/lib/git-cmd.sh)
+    ('the git gates cannot check', OTHER, 'command-shape'),  # gc_read_stdin (hooks/lib/git-cmd.sh)
     ('the hook payload did not parse', OTHER, 'payload'),
     ('the tool input did not parse', OTHER, 'payload'),
     ('the payload carries a command this guard could not read', OTHER, 'payload'),
@@ -122,6 +126,12 @@ MACHINE_LOAD_NEEDLE = 'System under resource pressure'
 DH_REFUSE_RE = re.compile(r'\bdh_refuse "((?:[^"\\]|\\.)*)"')
 BIC_REFUSE_RE = re.compile(r'\bbic_refuse "(?!\$\w+")((?:[^"\\]|\\.)*)"|\bBIC_(?:MSG|FIX)="((?:[^"\\]|\\.)*)"'
                            r'|echo "BLOCKED: backlog-item-check: ((?:[^"\\]|\\.)*)"')
+BIC_REFUSE_VAR_RE = re.compile(r'\bbic_refuse "\$(\w+)"')  # a whole-variable argument, which BIC_REFUSE_RE skips
+# hooks/lib/git-cmd.sh prints these under the CALLING hook's name (gc_dir_rule, called by backlog-item-check). Its
+# other BLOCKED texts carry no hook name: the missing-json.sh, no-parser and payload texts cannot be reached from the
+# backlog hook (it checks the library and the payload first, under its own prefix); the $'...' quoting text of
+# gc_read_stdin can (called with --preparsed), this pattern does not see it, and its own BACKLOG_REFUSALS row maps it.
+GC_GATE_REFUSE_RE = re.compile(r'echo "BLOCKED: \$\{?\w+\}?: ((?:[^"\\]|\\.)*)"')
 # `Item: none` as a line of its own (a commit message or heredoc, optionally closed by a quote), as the last line
 # of a quoted -m text that starts with it, or as a quoted -m text of its own.
 ITEM_NONE_RE = re.compile(r'(?m)^[ \t]*Item: none[ \t]*["\']?[ \t]*\r?$|["\']Item: none(?:["\']|[ \t]*\r?$)')
@@ -371,7 +381,7 @@ def block_hook(text, is_error, refusals=()):
             return last.lower()[:-len('.sh')] if last.lower().endswith('.sh') else last.lower()
     hit = BLOCKED_RE.search(tail)
     if not hit:
-        return MACHINE_LOAD if MACHINE_LOAD_NEEDLE in text else UNATTRIBUTED
+        return MACHINE_LOAD if MACHINE_LOAD_NEEDLE in text and 'BLOCKED: ' not in text else UNATTRIBUTED
     rest = tail[hit.start() + len('BLOCKED: '):]
     for prefix, hook in refusals:
         if rest.startswith(prefix):
@@ -1397,7 +1407,7 @@ def self_test():
             bad.append('/num(%r): want 0, got %s' % (value, num(value)))
     if num(7) != 7 or num(7.9) != 7:
         bad.append('/num: a finite number must pass through')
-    if sorted(local.get('hook_blocks', {}).items()) != [('<unattributed>', 1), ('backlog-item-check', 17),
+    if sorted(local.get('hook_blocks', {}).items()) != [('<unattributed>', 1), ('backlog-item-check', 18),
                                                         ('deny-hang-shapes', 5), ('gate-before-merge', 4),
                                                         ('machine-load', 1), ('other', 1), ('seal-guard', 1)]:
         bad.append('/local/hook_blocks: got %s' % local.get('hook_blocks'))
@@ -1433,6 +1443,8 @@ def self_test():
              MACHINE_LOAD),
             (pre + '[command hook 2]: System under resource pressure (red): mem_avail_mb 7144', True, MACHINE_LOAD),
             (pre + '[command hook 2]: BLOCKED: System under resource pressure (red)', True, 'system'),
+            ('PreToolUse:Bash hook error: BLOCKED: foo: System under resource pressure (red)', True, '<unattributed>'),
+            (pre + '[f="${P}/hooks/seal-guard.sh"; bash "$f"]: System under resource pressure (red)', True, 'seal-guard'),
             ('PreToolUse:Bash hook error: System under resource pressure (red)', False, None),
             ('Error: System under resource pressure (red)', True, None),
             ('     1\tSystem under resource pressure (a file read)', None, None),
@@ -1474,6 +1486,14 @@ def self_test():
             ("tool 'x' is not one this guard knows (a Bash or PowerShell command)", 'other/payload'),
             ('hooks/lib/git-cmd.sh missing -- run /cct:sync-template step 6b', 'other/missing-lib'),
             ('hooks/lib/git-cmd.sh is present but corrupt (gc_current_branch undefined) -- refusing', 'other/missing-lib'),
+            ("the git gates cannot check $'...' or $\"...\" quoting -- use plain quotes, and printf for escapes.",
+             'other/command-shape'),
+            ("a script this command runs uses $'...' or $\"...\" quoting with a git or gh word -- the gates cannot check it",
+             'other/command-shape'),
+            ('a directory change in a command with gh pr merge cannot be checked -- use a single leading `cd <absolute dir> && ...`.',
+             'other/command-shape'),
+            ('a directory change in a command with commit cannot be checked -- use `git -C <dir> commit`, or a single leading `cd',
+             'other/command-shape'),
             ('a text no table row holds', 'other/other'),
             ('', 'other/other')):
         if backlog_refusal(text) != want:
@@ -1488,7 +1508,8 @@ def self_test():
     # so a new refusal text cannot land in `other` unnoticed (the fixture toolkit's hooks are stubs)
     real_hooks = os.path.join(os.path.dirname(HERE), 'hooks')
     for name, call, table_needles in (('deny-hang-shapes.sh', DH_REFUSE_RE, [n for n, _ in HANG_REFUSALS]),
-                                      ('backlog-item-check.sh', BIC_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS])):
+                                      ('backlog-item-check.sh', BIC_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS]),
+                                      ('lib/git-cmd.sh', GC_GATE_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS])):
         try:
             with open(os.path.join(real_hooks, name), encoding='utf-8') as fh:
                 texts = [t for hit in call.finditer(fh.read()) for t in hit.groups() if t]
@@ -1500,6 +1521,13 @@ def self_test():
         for t in texts:
             if not any(needle in t for needle in table_needles):
                 bad.append('/real hook %s: a refusal text holds no fixed substring of the table: %r' % (name, t[:60]))
+        # BIC_REFUSE_RE skips `bic_refuse "$X"`: only variables whose assignments it reads may be passed that way
+        if name == 'backlog-item-check.sh':
+            with open(os.path.join(real_hooks, name), encoding='utf-8') as fh:
+                skipped = set(BIC_REFUSE_VAR_RE.findall(fh.read()))
+            if not skipped <= {'BIC_MSG', 'BIC_FIX'}:
+                bad.append('/real hook %s: bic_refuse is given a variable the self-test does not read: %s'
+                           % (name, sorted(skipped - {'BIC_MSG', 'BIC_FIX'})))
     for command, want in (('git commit -m "feat: x" -m "Item: none\nCo-Authored-By: A <a@b>"', True),
                           ('git commit -m "feat: x" -m "Item: none"', True),
                           ('git commit -m "$(cat <<\'EOF\'\nfeat: x\n\nItem: none\nCo-Authored-By: A <a@b>\nEOF\n)"', True),
