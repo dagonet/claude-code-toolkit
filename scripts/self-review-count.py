@@ -1037,18 +1037,36 @@ def self_test():
             return os.path.join(d, name)
         a1, b1 = rec('a', 'agent-1.jsonl', 5), rec('b', 'agent-1.jsonl', 9)
         a2, b2 = rec('a', 'agent-2.jsonl', 4), rec('b', 'agent-2.jsonl', 4)
-        a3, b3 = rec('a', 'agent-3.jsonl', 1), rec('b', 'agent-3.jsonl', 1)
+        a3 = rec('a', 'agent-3.jsonl', 1)
         gone = os.path.join(tmp, 'a', 'agent-4.jsonl')
         b4 = rec('b', 'agent-4.jsonl', 0)
         for what, paths, want in (
                 ('the largest of one name', [a1, b1], [b1]),
                 ('equal sizes: the first in sorted order', [b2, a2], [a2]),
                 ('different names are all kept', [a3, a1], sorted([a3, a1])),
+                ('a winner from a later folder keeps the result sorted', [a1, a3, b1], [a3, b1]),
                 ('an unreadable size loses to a readable one', [gone, b4], [b4]),
                 ('an unreadable size alone is kept', [gone], [gone])):
             got = unique_records(paths)
             if got != want:
                 bad.append('/unique_records: %s: want %r, got %r' % (what, want, got))
+    # the type of a record is read from the meta file beside the copy that is counted (the longest), not another copy's
+    with tempfile.TemporaryDirectory() as tmp:
+        def sub(folder):
+            return os.path.join(tmp, 'projects', 'proj', folder, 'subagents')
+        row = {'type': 'assistant', 'timestamp': '2026-11-10T10:00:00Z',
+               'message': {'id': 'm1', 'role': 'assistant', 'model': 'claude-sonnet-5-5', 'content': 'x'}}
+        for folder, rows, meta in (('s1', [row], True), ('s2', [row, dict(row, timestamp='2026-11-10T10:01:00Z')], False)):
+            os.makedirs(sub(folder))
+            with open(os.path.join(sub(folder), 'agent-x.jsonl'), 'w', encoding='utf-8') as fh:
+                fh.write(''.join(json.dumps(r) + '\n' for r in rows))
+            if meta:
+                with open(os.path.join(sub(folder), 'agent-x.meta.json'), 'w', encoding='utf-8') as fh:
+                    fh.write('{"agentType": "cct:coder"}')
+        got = count(os.path.join(tmp, 'projects'), [tmp], os.path.join(FIXTURES, 'toolkit'),
+                    '2026-11-01', '2026-11-30', 'fixture')[0]['start_models']
+        if got != {'unknown': {'claude-sonnet-5-5': 1}}:
+            bad.append('/count: the meta is not read beside the counted copy: got %s' % got)
     bad += leak_probes(shared, local)
     # v7.0.0: a language plugin's agent counts by `<plugin>:<name>` (the plugin is the folder under plugins/);
     # a name the repo's own files do not hold stays 'other'.
