@@ -477,7 +477,7 @@ def scan(rows, since, until, refusals=(), step_ups=False):
     hang_shapes [the reason of each real denial by hooks/deny-hang-shapes.sh, see hang_shape_refusal],
     typed_rows [the number of in-window user rows with typed text (see human_text) that are not isMeta, before the question exemption],
     followups [the number of Agent results, from a reviewer or tester call, that hold a non-empty
-    `Follow-ups:` block]. Both are counts: no refusal or report text is kept.
+    `Follow-ups:` block]. All are counts: no refusal or report text is kept.
     """
     out = {'first_day': None, 'first_model': None, 'versions': {}, 'usage': {}, 'calls': [],
            'commands': [], 'blocks': [], 'corrections': [], 'step_ups': [], 'backlog': [], 'hang_shapes': [], 'typed_rows': 0,
@@ -822,7 +822,7 @@ def leak_probes(shared, local, toolkit_bare_names=()):
     proves the probe can see the string where it is allowed to be."""
     bad = []
     flat_shared, flat_local = json.dumps(shared), json.dumps(local)
-    for key in ('starts_above', 'tokens_by_agent', 'start_models'):  # keys built from agent types
+    for key in ('starts_above', 'tokens_by_agent', 'start_models', 'step_ups'):  # keys built from agent types
         for kind in shared.get(key, {}):
             if kind.startswith('project-local ') and kind[len('project-local '):] not in toolkit_bare_names:
                 bad.append('/shared/%s: project-local for a name the toolkit does not ship (%r)' % (key, kind))
@@ -903,7 +903,8 @@ def measures(data):
                 add('tokens_by_agent %s %s' % (safe_type(kind), field), n)
     for model, by_field in _dict(data.get('tokens_by_model')).items():
         for field, n in _dict(by_field).items():
-            add('tokens %s %s' % (safe_model(model), field), n)
+            if field in {f for f, _ in TOKEN_FIELDS}:
+                add('tokens %s %s' % (safe_model(model), field), n)
     for word, key in (('skill', 'skills'), ('agent_calls', 'agents')):
         for name, n in _dict(_dict(data.get('toolkit_use')).get(key)).items():
             rows['%s %s' % (word, name)] = num(n)
@@ -1093,6 +1094,7 @@ def merge_checks():
             hand['tokens_by_agent'] = {'general-purpose': {'input': 1, 'ZZ-free-field': 5, 'cache_write': 2}}
             hand['step_ups'] = {'project-local ZZ free': {'sonnet->opus': 1}}
             hand['tokens_by_agent']['project-local ZZ free'] = {'output': 1}
+            hand['tokens_by_model'] = {'claude-opus-5-5': {'/home/u/git/ZZpathfield': 2}}  # a path as a token field name
             for key in ('/home/u/git/ZZsecretproj', 'ZZ free text agent'):  # a bare path, free text: not a type name
                 hand['start_models'][key] = {'claude-haiku-5-5': 1}
                 hand['step_ups'][key] = {'sonnet->opus': 1}

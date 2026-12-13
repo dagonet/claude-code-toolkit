@@ -29,7 +29,7 @@ Rows of the merged table (README: `docs/self-review/README.md`); the shared JSON
 - `tokens_by_agent <type> <field>`: sub-agent tokens by the type `start_models` uses.
 - `counter_version` in the shared JSON and the `counter versions:` line above the merged table, so a table mixed from two counter versions is visible. The Agent-call rows are labelled `agent_calls <name>` (they were `agent <name>`).
 - `hang_shapes <heredoc|poll|cd|other>`: the `deny-hang-shapes` refusals by the fixed reason text; `hook_blocks deny-hang-shapes` stays as their sum.
-- `hook_blocks machine-load`: refusals whose text holds `System under resource pressure`.
+- `hook_blocks machine-load`: refusals whose text holds `System under resource pressure`, in a hook refusal that names no hook path and carries no `BLOCKED:` text.
 - `typed_user_rows`: typed, non-meta user rows of main transcripts in the window, the base `correction_candidates` is read against.
 - `backlog_refusals <mode>/<reason>` gains the reasons `title`, `command-shape`, `payload` and `missing-lib`, so `other/other` holds only texts that neither `hooks/backlog-item-check.sh` nor the shared directory rule prints under its name.
 
@@ -40,7 +40,8 @@ Rows of the merged table (README: `docs/self-review/README.md`); the shared JSON
 - Main-session rows still repeat by about 1 % (a resumed transcript replays a few rows of its parent); not fixed here.
 - `starts_above` counts a first start that names a higher model on purpose too; it is the count "by rule", not a count of mistakes.
 - The machine-load text belongs to another tool's hook; if it changes, those refusals fall back to `other`.
-- Review follow-ups, backlog item B-36: `measures()` copies the keys of `hook_blocks`, `jev`, `toolkit_use` and `notes` from a hand-made shared file into row labels unchecked; `num()` lets a negative count through; the quoting refusal of the shared git library names no hook, so in the numbered record form it counts under `other`; refusal-call forms in the hooks that the self-test's patterns do not read; `file_model()` does not handle a byte-order mark or a model written as `opus[1m]`.
+- Review follow-ups, backlog item B-36: `measures()` copies the keys of `hook_blocks`, `jev`, `toolkit_use` and `notes` from a hand-made shared file into row labels unchecked (the new keys are checked for shape: a name, never a path or free text; a single word still passes); `num()` lets a negative count through; the quoting refusal of the shared git library names no hook, so in the numbered record form it counts under `other`; refusal-call forms in the hooks that the self-test's patterns do not read; `file_model()` does not handle a byte-order mark or a model written as `opus[1m]`.
+- A single-word name from a hand-made shared file still passes into the `start_models`, `starts_above`, `step_ups` and `tokens_by_agent` type labels and into the `counter versions:` line (backlog item B-36).
 
 ### Downstream migration
 1. Update the plugin and restart every session: `claude plugin marketplace remove dagonet`, `claude plugin marketplace add dagonet/claude-code-toolkit#v7.2.1`, `claude plugin install cct@dagonet` and each other `@dagonet` plugin you noted by name (the remove uninstalls them all). On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run. Update your toolkit checkout to the same tag.
