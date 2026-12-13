@@ -76,7 +76,8 @@ NOTE_KINDS = ('helped', 'recurring_failure', 'rule_unused')
 # fixed substring of the hook's own refusal text that the result holds, else `other`.
 BACKLOG_HOOK = 'backlog-item-check'
 BACKLOG_MODES = ('file', 'issue', OTHER)
-BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode', OTHER)
+BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
+                   'title', 'command-shape', 'payload', 'missing-lib', OTHER)
 BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); the first one found wins
     ('this PR moves no backlog item', 'file', 'no-item'),
     ('the PR body names no item', 'issue', 'no-item'),
@@ -95,7 +96,32 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('cannot read the commits of', 'file', 'wrong-checkout'),
     ('is not inside a git checkout', OTHER, 'wrong-checkout'),
     ('has no usable', OTHER, 'mode'),
+    ('a flag-shaped word', OTHER, 'title'),
+    ('has no value: pass', OTHER, 'command-shape'),
+    ('is given more than once', OTHER, 'command-shape'),
+    ('this command mentions gh pr together with', OTHER, 'command-shape'),
+    ('the hook payload did not parse', OTHER, 'payload'),
+    ('the tool input did not parse', OTHER, 'payload'),
+    ('the payload carries a command this guard could not read', OTHER, 'payload'),
+    ('is not one this guard knows', OTHER, 'payload'),
+    ('missing -- run /cct:sync-template', OTHER, 'missing-lib'),
+    ('is present but corrupt', OTHER, 'missing-lib'),
 )
+# Hang shapes (hooks/deny-hang-shapes.sh prints one fixed text per shape). `hang_shape_refusals` keys are from HANG_REASONS.
+HANG_HOOK = 'deny-hang-shapes'
+HANG_REASONS = ('heredoc', 'poll', 'cd', OTHER)
+HANG_REFUSALS = (  # (fixed substring of one `dh_refuse` text of the hook, reason)
+    ('a heredoc written into a file', 'heredoc'),
+    ("don't poll", 'poll'),
+    ('instead of a leading cd', 'cd'),
+)
+# Another tool's hook refuses a call while the machine is loaded; its record has no hook path and no `BLOCKED:` text.
+MACHINE_LOAD = 'machine-load'
+MACHINE_LOAD_NEEDLE = 'System under resource pressure'
+# The refusal texts the REAL hooks print, read by the self-test (a `dh_refuse "..."` / `bic_refuse "..."` call, a BIC_MSG= / BIC_FIX= text).
+DH_REFUSE_RE = re.compile(r'\bdh_refuse "((?:[^"\\]|\\.)*)"')
+BIC_REFUSE_RE = re.compile(r'\bbic_refuse "(?!\$\w+")((?:[^"\\]|\\.)*)"|\bBIC_(?:MSG|FIX)="((?:[^"\\]|\\.)*)"'
+                           r'|echo "BLOCKED: backlog-item-check: ((?:[^"\\]|\\.)*)"')
 # `Item: none` as a line of its own (a commit message or heredoc, optionally closed by a quote), as the last line
 # of a quoted -m text that starts with it, or as a quoted -m text of its own.
 ITEM_NONE_RE = re.compile(r'(?m)^[ \t]*Item: none[ \t]*["\']?[ \t]*\r?$|["\']Item: none(?:["\']|[ \t]*\r?$)')
@@ -109,7 +135,7 @@ FOLLOWUP_TYPES = {'cct:code-reviewer', 'code-reviewer', 'cct:tester', 'tester'} 
 HEADER_KEYS = {'schema', 'machine', 'since', 'until', 'claude_code_versions', 'counter_version'}
 MEASURE_KEYS = {'spawns', 'start_models', 'starts_above', 'tokens_by_agent', 'step_ups', 'tokens_by_model', 'token_share', 'toolkit_use', 'hook_blocks', 'correction_candidates',
                 'correction_kinds', 'notes', 'notes_malformed', 'jev', 'unreadable_files',
-                'backlog_item_none', 'backlog_refusals', 'followups'}
+                'backlog_item_none', 'backlog_refusals', 'followups', 'hang_shape_refusals', 'typed_user_rows'}
 SURFACE_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}')  # a name, never a path
 
 
@@ -345,7 +371,7 @@ def block_hook(text, is_error, refusals=()):
             return last.lower()[:-len('.sh')] if last.lower().endswith('.sh') else last.lower()
     hit = BLOCKED_RE.search(tail)
     if not hit:
-        return UNATTRIBUTED
+        return MACHINE_LOAD if MACHINE_LOAD_NEEDLE in text else UNATTRIBUTED
     rest = tail[hit.start() + len('BLOCKED: '):]
     for prefix, hook in refusals:
         if rest.startswith(prefix):
@@ -360,6 +386,15 @@ def backlog_refusal(text):
         if needle in text:
             return '%s/%s' % (mode, reason)
     return '%s/%s' % (OTHER, OTHER)
+
+
+def hang_shape_refusal(text):
+    """The reason (see HANG_REASONS) of a deny-hang-shapes refusal text, `other` when no fixed substring matches.
+    Only the reason leaves this function, never the text."""
+    for needle, reason in HANG_REFUSALS:
+        if needle in text:
+            return reason
+    return OTHER
 
 
 def has_followups(text):
@@ -422,11 +457,14 @@ def scan(rows, since, until, refusals=(), step_ups=False):
     (a file read, a command's output), in typed text or in an assistant's words is a quote.
     A message split over several rows repeats its usage, so usage is kept once per message id.
     backlog [`<mode>/<reason>` of each real denial by hooks/backlog-item-check.sh, see backlog_refusal],
+    hang_shapes [the reason of each real denial by hooks/deny-hang-shapes.sh, see hang_shape_refusal],
+    typed_rows [the number of in-window user rows with typed text that are not isMeta, before the question exemption],
     followups [the number of Agent results, from a reviewer or tester call, that hold a non-empty
     `Follow-ups:` block]. Both are counts: no refusal or report text is kept.
     """
     out = {'first_day': None, 'first_model': None, 'versions': {}, 'usage': {}, 'calls': [],
-           'commands': [], 'blocks': [], 'corrections': [], 'step_ups': [], 'backlog': [], 'followups': 0}
+           'commands': [], 'blocks': [], 'corrections': [], 'step_ups': [], 'backlog': [], 'hang_shapes': [], 'typed_rows': 0,
+           'followups': 0}
     asked = False  # the latest assistant text, in or out of the window, ends in a question mark and no typed, non-isMeta row has followed
     spawned = {}  # tool_use id -> subagent_type of each Agent call seen so far, in or out of the window
     for i, row in enumerate(rows):
@@ -470,11 +508,14 @@ def scan(rows, since, until, refusals=(), step_ups=False):
                     out['blocks'].append(hook)
                 if hook == BACKLOG_HOOK:
                     out['backlog'].append(backlog_refusal(text))
+                if hook == HANG_HOOK:
+                    out['hang_shapes'].append(hang_shape_refusal(text))
                 if spawned.get(use_id) in FOLLOWUP_TYPES and has_followups(text):
                     out['followups'] += 1
             command = command_name(typed) if typed else None
             if command:
                 out['commands'].append(command)
+            out['typed_rows'] += bool(typed and not row.get('isMeta'))
             text = None if row.get('isMeta') or asked else correction_text(typed)
             asked = asked and not (typed and not row.get('isMeta'))  # only the typed row that directly answers the question is exempt
             if text:
@@ -658,6 +699,7 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
     refusals = refusal_table(toolkit_root, hook_names)
     hook_blocks, local_hooks, corrections = {}, {}, []
     backlog_refusals, backlog_item_none, followups = {}, 0, 0
+    hang_shapes, typed_rows = {}, 0
     unreadable = 0
     clone_roots = list(dict.fromkeys(os.path.realpath(os.path.expanduser(r)) for r in clone_roots))
     for slug in sorted(os.listdir(projects_root)):
@@ -687,14 +729,17 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
                     if is_sub:
                         by_agent.setdefault(atype, _zero())[f] += tok[f]
             for hook in s['blocks']:
-                key = hook if hook in hook_names else OTHER  # a project's own hook name stays local
+                key = hook if hook in hook_names or hook == MACHINE_LOAD else OTHER  # a project's own hook name stays local; MACHINE_LOAD is a fixed word
                 hook_blocks[key] = hook_blocks.get(key, 0) + 1
                 local_hooks[hook] = local_hooks.get(hook, 0) + 1
             for key in s['backlog']:  # main and subagent transcripts alike: a denial or a trailer is in the one that made it
                 backlog_refusals[key] = backlog_refusals.get(key, 0) + 1
+            for key in s['hang_shapes']:
+                hang_shapes[key] = hang_shapes.get(key, 0) + 1
             followups += s['followups']
             backlog_item_none += sum(item_none(name, inp) for name, inp in s['calls'])
             if not is_sub:  # a subagent's user rows are its parent's prompts, not the user's words
+                typed_rows += s['typed_rows']
                 corrections += [{'project': slug, 'ts': ts, 'text': cut_text(text)} for ts, text in s['corrections']]
             for kind, was, then in s['step_ups']:
                 move = '%s->%s' % (ladder_model(was), ladder_model(then or USER, LADDER + (USER,)))
@@ -732,6 +777,7 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
               'starts_above': above, 'tokens_by_model': by_model, 'tokens_by_agent': by_agent,
               'token_share': share, 'toolkit_use': use, 'hook_blocks': hook_blocks,
               'backlog_item_none': backlog_item_none, 'backlog_refusals': backlog_refusals, 'followups': followups,
+              'hang_shape_refusals': hang_shapes, 'typed_user_rows': typed_rows,
               'correction_candidates': len(corrections), 'notes': notes, 'notes_malformed': notes_malformed,
               'jev': jev_counts(clone_roots, since, until), 'unreadable_files': unreadable + notes_unreadable}
     return shared, {'per_project': per_project, 'corrections': corrections, 'notes': local_notes,
@@ -847,13 +893,15 @@ def measures(data):
     for key in ('hook_blocks', 'jev'):
         for name, n in _dict(data.get(key)).items():
             rows['%s %s' % (key, name)] = num(n)
-    for key in ('correction_candidates', 'notes_malformed', 'unreadable_files', 'backlog_item_none', 'followups'):
+    for key in ('correction_candidates', 'typed_user_rows', 'notes_malformed', 'unreadable_files', 'backlog_item_none', 'followups'):
         rows[key] = num(data.get(key))
     for key, n in _dict(data.get('backlog_refusals')).items():  # a hand-made file: only listed modes and reasons
         sides = key.split('/') if isinstance(key, str) else []
         mode, reason = sides if len(sides) == 2 else (OTHER, OTHER)
         add('backlog_refusals %s/%s' % (mode if mode in BACKLOG_MODES else OTHER,
                                          reason if reason in BACKLOG_REASONS else OTHER), n)
+    for reason, n in _dict(data.get('hang_shape_refusals')).items():  # a hand-made file: only listed reasons
+        add('hang_shapes %s' % (reason if reason in HANG_REASONS else OTHER), n)
     kinds = data.get('correction_kinds')
     for item in kinds if isinstance(kinds, list) else []:
         if isinstance(item, dict) and isinstance(item.get('kind'), str):
@@ -1071,6 +1119,12 @@ def merge_checks():
                     or '| backlog_refusals file/other | 3 | 3 |' not in got \
                     or '| backlog_refusals other/other | 3 | 3 |' not in got:
                 bad.append('/merge: a backlog refusal key is not normalised and summed, or a free text reaches the table')
+            leaky['hang_shape_refusals'] = {'poll': 2, 'ZZ-free-text': 3, 'corp.example': 1, 'other': 1}
+            write_json(os.path.join(tmp, 'a.json'), leaky)
+            got = merge(inbox_paths(tmp))
+            if 'corp.example' in got or 'ZZ-free-text' in got or '| hang_shapes poll | 2 | 2 |' not in got \
+                    or '| hang_shapes other | 5 | 5 |' not in got:
+                bad.append('/merge: a hang-shape reason is not normalised and summed, or a free text reaches the table')
     except Exception as exc:  # a crash must read as a failed test, not a traceback
         bad.append('/merge: exception %s: %s' % (type(exc).__name__, exc))
     return bad
@@ -1126,7 +1180,7 @@ def self_test():
     # compare() ignores keys the expectation lacks; these maps must hold exactly the expected keys,
     # all the way down (so "one model per spawn" is pinned too).
     for key in ('claude_code_versions', 'spawns', 'start_models', 'starts_above', 'step_ups', 'tokens_by_model', 'tokens_by_agent', 'toolkit_use', 'hook_blocks',
-                'backlog_refusals', 'notes', 'jev'):
+                'backlog_refusals', 'hang_shape_refusals', 'notes', 'jev'):
         bad += key_diffs(shared.get(key), expected[key], '/' + key)
     want_local = {'-home-u-git-alpha': {'spawns': {'cct:coder': 2, 'Explore': 1, 'alpha-db-expert': 1, 'unknown': 2,
                                                    'general-purpose': 2, 'coder': 1, 'web-fetch': 1},
@@ -1336,9 +1390,9 @@ def self_test():
             bad.append('/num(%r): want 0, got %s' % (value, num(value)))
     if num(7) != 7 or num(7.9) != 7:
         bad.append('/num: a finite number must pass through')
-    if sorted(local.get('hook_blocks', {}).items()) != [('<unattributed>', 1), ('backlog-item-check', 13),
-                                                        ('deny-hang-shapes', 2), ('gate-before-merge', 4),
-                                                        ('other', 1), ('seal-guard', 1)]:
+    if sorted(local.get('hook_blocks', {}).items()) != [('<unattributed>', 1), ('backlog-item-check', 17),
+                                                        ('deny-hang-shapes', 5), ('gate-before-merge', 4),
+                                                        ('machine-load', 1), ('other', 1), ('seal-guard', 1)]:
         bad.append('/local/hook_blocks: got %s' % local.get('hook_blocks'))
     pre = 'PreToolUse:Bash hook error: '
     fixture_hooks = os.path.join(FIXTURES, 'toolkit')
@@ -1368,6 +1422,13 @@ def self_test():
             (pre + '[command hook 3]: BLOCKED: seal-guard.sh: no', True, 'seal-guard'),
             (pre + '[command hook 4]: BLOCKED: No gate artifact found.', True, 'no'),
             (pre + '[inline]: refused', True, '<unattributed>'),
+            ('PreToolUse:Bash hook error: System under resource pressure (red): mem_avail_mb 7144 <= 8192; holding red: 1/3', True,
+             MACHINE_LOAD),
+            (pre + '[command hook 2]: System under resource pressure (red): mem_avail_mb 7144', True, MACHINE_LOAD),
+            (pre + '[command hook 2]: BLOCKED: System under resource pressure (red)', True, 'system'),
+            ('PreToolUse:Bash hook error: System under resource pressure (red)', False, None),
+            ('Error: System under resource pressure (red)', True, None),
+            ('     1\tSystem under resource pressure (a file read)', None, None),
             (pre + '[f="${P}/hooks/run-hook.sh"; [ -r "$f" ] || exit 2; exec "$f" deny-hang-shapes]: BLOCKED: use', True,
              'deny-hang-shapes'),
             (pre + '[bash "${P}/hooks/run-hook.sh" Gate-Before-Merge.sh]: BLOCKED: gate-before-merge refuses', True,
@@ -1395,13 +1456,43 @@ def self_test():
             ("the body of this gh pr create cannot be read from the command (--body, -b)", 'other/body-unreadable'),
             ("the body file '/x' holds a $, a backtick, a glob character or a leading ~, so this check cannot tell which file it is: use a plain path.",
              'other/body-unreadable'),
-            ('title holds a flag-shaped word (a word that starts with -): reword the title (write "to" instead of "->").', 'other/other'),
-            ('--base has no value: pass --base <branch>.', 'other/other'),
-            ('the hook payload did not parse, or no JSON parser (node, python3 or jq) is on PATH', 'other/other'),
-            ('hooks/lib/git-cmd.sh missing -- run /cct:sync-template step 6b', 'other/other'),
+            ('the title holds a flag-shaped word (a word that starts with -): reword the title (write "to" instead of "->").',
+             'other/title'),
+            ('--base has no value: pass --base <branch>.', 'other/command-shape'),
+            ('this command mentions gh pr together with create/new/merge; run gh pr create/merge alone', 'other/command-shape'),
+            ('a value flag (--base, --head) is given more than once, so this check cannot tell which value counts', 'other/command-shape'),
+            ('the hook payload did not parse, or no JSON parser (node, python3 or jq) is on PATH', 'other/payload'),
+            ("the tool input did not parse: cannot read the PR's head, base and body.", 'other/payload'),
+            ('the payload carries a command this guard could not read, so it cannot rule out a gh pr create', 'other/payload'),
+            ("tool 'x' is not one this guard knows (a Bash or PowerShell command)", 'other/payload'),
+            ('hooks/lib/git-cmd.sh missing -- run /cct:sync-template step 6b', 'other/missing-lib'),
+            ('hooks/lib/git-cmd.sh is present but corrupt (gc_current_branch undefined) -- refusing', 'other/missing-lib'),
+            ('a text no table row holds', 'other/other'),
             ('', 'other/other')):
         if backlog_refusal(text) != want:
             bad.append('/backlog_refusal(%r): want %s, got %s' % (text[:50], want, backlog_refusal(text)))
+    for text, want in (('BLOCKED: deny-hang-shapes: a heredoc written into a file can hang', 'heredoc'),
+                       ("BLOCKED: deny-hang-shapes: don't poll: run the command", 'poll'),
+                       ('BLOCKED: deny-hang-shapes: use absolute paths or git -C <dir>, instead of a leading cd before', 'cd'),
+                       ('BLOCKED: deny-hang-shapes: use absolute paths', OTHER), ('', OTHER)):
+        if hang_shape_refusal(text) != want:
+            bad.append('/hang_shape_refusal(%r): want %s, got %s' % (text[:50], want, hang_shape_refusal(text)))
+    # the REAL hooks of the checkout this script lives in: every refusal text they print holds a fixed substring of its table,
+    # so a new refusal text cannot land in `other` unnoticed (the fixture toolkit's hooks are stubs)
+    real_hooks = os.path.join(os.path.dirname(HERE), 'hooks')
+    for name, call, table_needles in (('deny-hang-shapes.sh', DH_REFUSE_RE, [n for n, _ in HANG_REFUSALS]),
+                                      ('backlog-item-check.sh', BIC_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS])):
+        try:
+            with open(os.path.join(real_hooks, name), encoding='utf-8') as fh:
+                texts = [t for hit in call.finditer(fh.read()) for t in hit.groups() if t]
+        except OSError as exc:
+            bad.append('/real hook %s: %s' % (name, type(exc).__name__))
+            continue
+        if not texts:
+            bad.append('/real hook %s: no refusal text found, the pattern is stale' % name)
+        for t in texts:
+            if not any(needle in t for needle in table_needles):
+                bad.append('/real hook %s: a refusal text holds no fixed substring of the table: %r' % (name, t[:60]))
     for command, want in (('git commit -m "feat: x" -m "Item: none\nCo-Authored-By: A <a@b>"', True),
                           ('git commit -m "feat: x" -m "Item: none"', True),
                           ('git commit -m "$(cat <<\'EOF\'\nfeat: x\n\nItem: none\nCo-Authored-By: A <a@b>\nEOF\n)"', True),

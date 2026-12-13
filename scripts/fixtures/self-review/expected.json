@@ -55,11 +55,14 @@
     "skills": {"commit": 1, "sprint": 0, "cct-helpers:commit": 2, "cct-jev:jev": 1},
     "agents": {"coder": 1, "Explore": 0, "dotnet-tools:dotnet-coder": 0}
   },
-  "hook_blocks": {"gate-before-merge": 4, "deny-hang-shapes": 2, "other": 16},
+  "hook_blocks": {"gate-before-merge": 4, "deny-hang-shapes": 5, "machine-load": 1, "other": 20},
+  "hang_shape_refusals": {"heredoc": 1, "poll": 1, "cd": 1, "other": 2},
+  "typed_user_rows": 22,
   "backlog_item_none": 4,
   "backlog_refusals": {
     "file/no-item": 3, "issue/no-item": 1, "file/no-subsections": 1, "file/not-pushed": 1,
-    "file/wrong-checkout": 1, "file/no-base": 2, "other/body-unreadable": 1, "other/mode": 1, "other/other": 2
+    "file/wrong-checkout": 1, "file/no-base": 2, "other/body-unreadable": 1, "other/mode": 1, "other/command-shape": 2,
+    "other/title": 1, "other/payload": 1, "other/missing-lib": 1, "other/other": 1
   },
   "followups": 4,
   "correction_candidates": 3,

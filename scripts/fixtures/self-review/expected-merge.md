@@ -11,12 +11,16 @@ counter versions: 7.2.1, unknown
 | backlog_refusals file/no-item | 2 | 1 | 3 |
 | backlog_refusals file/not-pushed | 1 | 0 | 1 |
 | backlog_refusals issue/no-item | 0 | 2 | 2 |
+| backlog_refusals other/title | 0 | 1 | 1 |
 | correction_candidates | 6 | 4 | 10 |
 | correction_kind ignored-instruction | 0 | 3 | 3 |
 | correction_kind scope-creep | 0 | 1 | 1 |
 | followups | 2 | 0 | 2 |
+| hang_shapes heredoc | 0 | 1 | 1 |
+| hang_shapes other | 0 | 1 | 1 |
 | hook_blocks deny-hang-shapes | 0 | 2 | 2 |
 | hook_blocks gate-before-merge | 4 | 1 | 5 |
+| hook_blocks machine-load | 0 | 1 | 1 |
 | hook_blocks other | 1 | 3 | 4 |
 | jev applied | 4 | 1 | 5 |
 | jev down | 1 | 1 | 2 |
@@ -69,4 +73,5 @@ counter versions: 7.2.1, unknown
 | tokens_by_agent project-local coder cache_write | 0 | 0 | 0 |
 | tokens_by_agent project-local coder input | 0 | 8 | 8 |
 | tokens_by_agent project-local coder output | 0 | 4 | 4 |
+| typed_user_rows | 0 | 40 | 40 |
 | unreadable_files | 0 | 2 | 2 |

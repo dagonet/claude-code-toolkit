@@ -37,9 +37,11 @@
     "skills": {"commit": 2, "sprint": 1},
     "agents": {"coder": 1, "Explore": 2}
   },
-  "hook_blocks": {"gate-before-merge": 1, "deny-hang-shapes": 2, "other": 3},
+  "hook_blocks": {"gate-before-merge": 1, "deny-hang-shapes": 2, "machine-load": 1, "other": 3},
+  "hang_shape_refusals": {"heredoc": 1, "other": 1},
+  "typed_user_rows": 40,
   "backlog_item_none": 1,
-  "backlog_refusals": {"file/no-item": 1, "issue/no-item": 2},
+  "backlog_refusals": {"file/no-item": 1, "issue/no-item": 2, "other/title": 1},
   "correction_candidates": 4,
   "correction_kinds": [{"kind": "ignored-instruction", "count": 3}, {"kind": "scope-creep", "count": 1}],
   "notes": {
