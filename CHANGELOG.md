@@ -1,5 +1,56 @@
 # Changelog
 
+## v7.2.1 — 2026-12-13
+
+Patch. The self-review counter counts each sub-agent record once per project (B-34) and prints the rows the last three reports asked for (B-35). Counting only: no hook, rule, template or agent file changed. Backlog items: B-34, B-35. Design and plan: `docs/plans/2026-12-13-v7.2.1-design.md` and `docs/plans/2026-12-13-v7.2.1-plan.md`. The report of 2026-12-11 (`docs/self-review/2026-12-11.md`) carries a dated correction block (2026-12-13) that names the Linux figures that were about twice too high.
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. No template changed and no server source changed (only the mirrored `server/src/template_sync/VERSION`), so the sync server needs no reinstall. The sync-template `SKILL.md` marker and `server/src/template_sync/VERSION` move to v7.2.1 because consistency checks 21c-2g and 44 require them to equal `VERSION`.
+
+### Fixed
+- **The counter counted a sub-agent record once per session folder (B-34).** When a session is resumed, Claude Code puts hard links to the earlier session's `subagents/agent-*.jsonl` and `.meta.json` files into the new session's folder, and `scripts/self-review-count.py` read every folder. A record now counts once per project: `agent-<id>.jsonl` under any session folder of one project is one agent, and the largest file of that name is read (a tie: the first in sorted order). Measured on agent-host-1 for the window 2026-11-28 to 2026-12-11:
+
+  | | counted | once per record | ratio |
+  |---|---:|---:|---:|
+  | sub-agent record files | 7,237 | 4,235 | 1.71 |
+  | agent starts in the window | 1,655 | 870 | 1.90 |
+  | sub-agent tokens | 13,815,845,408 | 7,101,746,465 | 1.95 |
+  | main-session tokens | 4,971,724,752 | 4,927,781,406 (once per message id per project) | 1.01 |
+  | Agent calls | 879 | 873 distinct call ids | 1.01 |
+  | `deny-hang-shapes` refusals | 1,376 | 730 | 1.88 |
+  | `other` hook refusals | 3,316 | 1,777 | 1.87 |
+
+  870 starts stand against 873 Agent calls: item 2 of the 2026-12-11 report ("half of all agent starts are launched by something the agent rows cannot see") was this counting error. The report carries a correction block under its header.
+
+### Added
+Rows of the merged table (README: `docs/self-review/README.md`); the shared JSON keeps `schema` 1 and only gains keys, so a file from the v7.2.0 counter still merges (its new rows read 0, which means "not counted").
+- `starts_above <type> <own>-><started>`: a start on a ladder model above the agent type's own (the `model:` line of the toolkit agent file, `sonnet` for `general-purpose`).
+- `start_models project-local <name> <model>`: an unprefixed agent type that has the name of a toolkit agent; `web-fetch` joins the built-in types. The same key appears in the `step_ups` and `tokens_by_agent` rows.
+- `tokens <model> cache_write` and `cache_write` in `token_share`; `sub_share` now includes cache writes.
+- `tokens_by_agent <type> <field>`: sub-agent tokens by the type `start_models` uses.
+- `counter_version` in the shared JSON and the `counter versions:` line above the merged table, so a table mixed from two counter versions is visible. The Agent-call rows are labelled `agent_calls <name>` (they were `agent <name>`).
+- `hang_shapes <heredoc|poll|cd|other>`: the `deny-hang-shapes` refusals by the fixed reason text; `hook_blocks deny-hang-shapes` stays as their sum.
+- `hook_blocks machine-load`: refusals whose text holds `System under resource pressure`.
+- `typed_user_rows`: typed, non-meta user rows of main transcripts in the window, the base `correction_candidates` is read against.
+- `backlog_refusals <mode>/<reason>` gains the reasons `title`, `command-shape`, `payload` and `missing-lib`, so `other/other` holds only texts that neither `hooks/backlog-item-check.sh` nor the shared directory rule prints under its name.
+
+### Tests
+- `python3 scripts/self-review-count.py --self-test` (run by the consistency script) gains two-sided fixtures: a copy of an agent record in a second session folder and a longer copy (one start, the tokens of the longest file), and one fixture per new row, including a start at the type's own model, a refusal that only quotes the machine-load words, and a usage row without the cache-write field.
+
+### Known gaps
+- Main-session rows still repeat by about 1 % (a resumed transcript replays a few rows of its parent); not fixed here.
+- `starts_above` counts a first start that names a higher model on purpose too; it is the count "by rule", not a count of mistakes.
+- The machine-load text belongs to another tool's hook; if it changes, those refusals fall back to `other`.
+- Review follow-ups, backlog item B-36: `measures()` copies the keys of `hook_blocks`, `jev`, `toolkit_use` and `notes` from a hand-made shared file into row labels unchecked; `num()` lets a negative count through; the quoting refusal of the shared git library names no hook, so in the numbered record form it counts under `other`; refusal-call forms in the hooks that the self-test's patterns do not read; `file_model()` does not handle a byte-order mark or a model written as `opus[1m]`.
+
+### Downstream migration
+1. Update the plugin and restart every session: `claude plugin marketplace remove dagonet`, `claude plugin marketplace add dagonet/claude-code-toolkit#v7.2.1`, `claude plugin install cct@dagonet` and each other `@dagonet` plugin you noted by name (the remove uninstalls them all). On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run. Update your toolkit checkout to the same tag.
+2. Nothing to sync: no template file changed. No behaviour change in sessions; only `/self-review` output differs.
+3. A shared JSON from the v7.2.0 counter still merges; its new rows read 0. Recount on each machine with this counter before comparing machines.
+4. No sync server reinstall and no user-level `CLAUDE.md` change.
+
+### Measured
+Measured: <filled after the gate run>
+
 ## v7.2.0 — 2026-12-13
 
 Minor. The model floor refuses a model-less spawn instead of rewriting it, because auto mode refuses a rewritten call; the coder files and the team template put the gate after the last commit and shrink the worktree wording to what Claude Code 2.1.345 still refuses; the sync-template skill names the closing steps a sync with no changed file still owes and probes the hook copy that runs. Backlog items: B-28, B-26, B-27, B-24, B-22, B-25. Design and plan: `docs/plans/2026-12-11-v7.2.0-design.md` and `docs/plans/2026-12-11-v7.2.0-plan.md`. The self-review report of 2026-12-11 (`docs/self-review/2026-12-11.md`, both machines) is part of this release; its items 3, 4 and 6 are what B-26, B-27 and B-28 implement.

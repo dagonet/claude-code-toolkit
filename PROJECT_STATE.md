@@ -2,7 +2,7 @@
 
 ## Now
 
-v7.2.0 (B-28, B-26, B-27, B-24, B-22, B-25: the model floor refuses instead of rewriting, and wording fixes from consumer feedback) is released (PR #229, 2026-12-13) and live on agent-host-1 (drift 0); the PC still runs v7.1.0 until its install is approved there. Next, by the user's order of 2026-12-11: v7.2.1, the self-review counter (B-35, and B-34 found while preparing it), then the Windows search (item 7 of the self-review of 2026-12-11).
+v7.2.1 (B-34, B-35: the self-review counter counts each sub-agent record once, and gains the rows the last reports asked for) is built on `feat/v7.2.1` and in release checks (whole-branch review, the gate on the user's go, the counter's `--self-test` and one count on the PC, `/self-review` typed by the user). v7.2.0 is released (PR #229, 2026-12-13); the PC still runs v7.1.0 until its install is approved there. Next: the Windows search (item 7 of the self-review of 2026-12-11) and the hook suite on Windows (B-33).
 
 ## Backlog
 
@@ -15,11 +15,10 @@ v7.2.0 (B-28, B-26, B-27, B-24, B-22, B-25: the model floor refuses instead of r
 - B-31 Jev router in auto mode: like the model floor before B-28, it returns `updatedInput` with no decision, so under auto mode's server-side check every routed spawn is refused once and has to be sent again (121 such refusals on typed agents, 2026-11-03 to 2026-11-25); routing is off on both machines
 - B-32 Model floor wording that v7.2.0 left as it is: the `**Subagent default model**` comment in `templates/*/PROJECT_CONTEXT.md` still says a spawn "gets" that model (it is the model the refusal names; once-class and size-capped, so it needs a release that re-measures the column), and `AGENT_TEAM.md` line 58 names only general-purpose and the built-ins although an agent file with no `model:` or `model: inherit` is refused too (seen in the v7.2.0 whole-branch review)
 - B-33 Hook suite on Windows: the row `S4 -C: 16 KB quoted path is protected in under 2 s` fails by chance on Git Bash (3175 ms in the v7.2.0 run; 1214 to 2985 ms in five more timings on the idle PC), because the timed call starts a subshell, `timeout`, `bash` and `awk` and those starts alone take about that long there; choose the bound from a measurement of the old quadratic loop, or time the work without the process starts (row added in 6713c7b; `hooks/lib/git-cmd.sh` unchanged since v7.1.0)
-- B-34 Self-review counter counts a resumed session's sub-agent records twice: Claude Code puts hard links to the earlier session's `subagents/agent-*.jsonl` files into the resumed session's folder, and `scripts/self-review-count.py` reads every folder. Measured 2026-12-13 on agent-host-1 for the window 2026-11-28 to 2026-12-11: 1,655 starts counted against 870 distinct records and 879 Agent calls; sub-agent tokens 13.8 bn counted against 7.1 bn once per record; main-session tokens repeat by about 1 % (message ids copied into a resumed transcript). The Linux hook-refusal rows are doubled too, because most refusals happen inside sub-agents (`deny-hang-shapes` 1,376 counted against 730). The Linux start, sub-agent token, cost and refusal figures of `docs/self-review/2026-12-11.md` and its items 1, 2, 8, 9 and 10 rest on the doubled counts; the Windows column shows no such gap
+- B-36 Self-review counter: review follow-ups: `measures()` copies the keys of `hook_blocks`, `jev`, `toolkit_use` and `notes` from a hand-made shared file into row labels unchecked (the new keys are checked); `num()` lets a negative count through; the quoting refusal of the shared git library names no hook, so in the numbered record form it counts under the shared `other`, and nothing pins the library's wording to the counter's row for it; refusal-call forms in the hooks that the self-test's patterns do not read; `file_model()` does not handle a byte-order mark or a model written as `opus[1m]`
 
 ### Ranked
 
-- B-35 Self-review counter batch (items 1, 2, 8, 9 and 10 of the self-review of 2026-12-11; the user's order of that day): starts on a model above the agent type's own, the `agent` rows labelled as calls, `deny-hang-shapes` refusals by reason, project-owned agents in a row of their own, cache writes in the token rows, tokens by agent type, the machine-load refusal in a row of its own, and the number of typed rows the correction filter looked at
 - B-8 (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
@@ -28,6 +27,8 @@ v7.2.0 (B-28, B-26, B-27, B-24, B-22, B-25: the model floor refuses instead of r
 
 ### Done
 
+- B-34 Self-review counter counted a resumed session's sub-agent records twice: a record counts once per project (the largest file of that name), and the 2026-12-11 report carries a dated correction block (v7.2.1)
+- B-35 Self-review counter batch: starts above the agent type's own model, `agent_calls` labels, hang shapes by reason, project-local agent names, cache writes, tokens by agent type, the machine-load refusal, typed user rows, more backlog-check reasons (v7.2.1)
 - B-28 Model floor in auto mode: `hooks/model-floor.sh` refuses a model-less spawn (exit 2, one stderr line naming the project default) instead of rewriting it, since auto mode refuses a changed call; the Jev router's same problem is B-31 (v7.2.0)
 - B-26 Coder agents and the team template: commit first, then run `cct-gate` on that commit; a coder that does not merge runs it after its final commit or tells the merger to (v7.2.0)
 - B-27 Worktree wording in the six agent files and the team template shrinks to what Claude Code 2.1.345 still refuses (git aimed at the shared checkout); lead sessions are told where a coder's worktree lives (v7.2.0)
