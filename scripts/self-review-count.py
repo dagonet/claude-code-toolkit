@@ -416,10 +416,17 @@ def item_none(name, inp):
         and ITEM_NONE_RE.search(command) is not None
 
 
+def human_text(typed):
+    """The stripped text of a typed user turn the correction filter can look at (not empty, not a `<` command or
+    reminder row), else None."""
+    text = (typed or '').strip()
+    return text if text and not text.startswith('<') else None
+
+
 def correction_text(typed):
     """The stripped text when a typed user turn reads as a correction, else None."""
-    text = (typed or '').strip()
-    return text if text and not text.startswith('<') and CORRECTION_RE.match(text) else None
+    text = human_text(typed)
+    return text if text and CORRECTION_RE.match(text) else None
 
 
 def assistant_text(msg):
@@ -458,7 +465,7 @@ def scan(rows, since, until, refusals=(), step_ups=False):
     A message split over several rows repeats its usage, so usage is kept once per message id.
     backlog [`<mode>/<reason>` of each real denial by hooks/backlog-item-check.sh, see backlog_refusal],
     hang_shapes [the reason of each real denial by hooks/deny-hang-shapes.sh, see hang_shape_refusal],
-    typed_rows [the number of in-window user rows with typed text that are not isMeta, before the question exemption],
+    typed_rows [the number of in-window user rows with typed text (see human_text) that are not isMeta, before the question exemption],
     followups [the number of Agent results, from a reviewer or tester call, that hold a non-empty
     `Follow-ups:` block]. Both are counts: no refusal or report text is kept.
     """
@@ -515,7 +522,7 @@ def scan(rows, since, until, refusals=(), step_ups=False):
             command = command_name(typed) if typed else None
             if command:
                 out['commands'].append(command)
-            out['typed_rows'] += bool(typed and not row.get('isMeta'))
+            out['typed_rows'] += bool(human_text(typed) and not row.get('isMeta'))
             text = None if row.get('isMeta') or asked else correction_text(typed)
             asked = asked and not (typed and not row.get('isMeta'))  # only the typed row that directly answers the question is exempt
             if text:

@@ -57,7 +57,7 @@
   },
   "hook_blocks": {"gate-before-merge": 4, "deny-hang-shapes": 5, "machine-load": 1, "other": 20},
   "hang_shape_refusals": {"heredoc": 1, "poll": 1, "cd": 1, "other": 2},
-  "typed_user_rows": 22,
+  "typed_user_rows": 10,
   "backlog_item_none": 4,
   "backlog_refusals": {
     "file/no-item": 3, "issue/no-item": 1, "file/no-subsections": 1, "file/not-pushed": 1,
