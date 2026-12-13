@@ -2,17 +2,19 @@
 
 ## Now
 
-v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 and the PC (drift 0). The next work waits for the user's ranking; the last ranking was 2026-11-26.
+v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 and the PC (drift 0). v7.2.0 (B-28, B-26, B-27, B-24, B-22, B-25) is built (the model floor refuses instead of rewriting, and wording fixes from consumer feedback) and waits for the user's merge (gate and parser matrix passed on agent-host-1; the Windows hook suite has one timing row failing by chance, B-33). Ranking by the user, 2026-12-11, from the self-review of that day; the counter batch (its items 1, 2, 8, 9, 10) and the Windows search (item 7) follow.
 
 ## Backlog
 
 ### Untriaged
 
 - B-21 sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
-- B-22 sync-template SKILL.md: the "Already in sync" shortcut finalizes without step 6b, although the Rules forbid a finalize without it (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
-- B-24 sync-template SKILL.md: the "Already in sync" shortcut says "finalize" but not which closing checks a manifest-only sync still owes; a consumer skipped the hook probe, the drift check and the pre-push check on its own judgment (consumer feedback on its v7.1.0 sync, 2026-11-30; related to B-22)
-- B-25 sync-template SKILL.md: the no-push-main probe takes the plugin's hooks from the newest cached cct copy (`ls -d .../cct/*/hooks | sort -V | tail -n 1`), which is a cached but not installed version on a host that holds a newer copy; reading the installed version from `claude plugin list` would probe the copy that runs (consumer feedback on its v7.1.0 sync, 2026-11-30)
+- B-29 Plugin `bin/` folder: `claude plugin validate` (Claude Code 2.1.336 and later) warns that claude.ai refuses a plugin with files in `bin/`, and `--strict` fails on it; cct ships `bin/cct-gate`. Terminal sessions load the plugin unchanged. Decide before any publication on claude.ai; `--strict` also fails on the missing marketplace description and on the root `CLAUDE.md` (measured 2026-12-11 on 2.1.345)
+- B-30 User-level `CLAUDE.md`: "If `cct-guards` is installed, `read-size-gate` caps a `Read` at 500 lines" leaves out that the hook is project-class and steps aside in a repo without `.claude/template-manifest.json` (measured 2026-12-11: a 600-line read in the toolkit checkout was not capped), and its `Sub-Agent Model Choice` sentence "otherwise it inherits the orchestrator's" is no longer what happens on a machine with the plugin (the spawn is refused)
+- B-31 Jev router in auto mode: like the model floor before B-28, it returns `updatedInput` with no decision, so under auto mode's server-side check every routed spawn is refused once and has to be sent again (121 such refusals on typed agents, 2026-11-03 to 2026-11-25); routing is off on both machines
+- B-32 Model floor wording that v7.2.0 left as it is: the `**Subagent default model**` comment in `templates/*/PROJECT_CONTEXT.md` still says a spawn "gets" that model (it is the model the refusal names; once-class and size-capped, so it needs a release that re-measures the column), and `AGENT_TEAM.md` line 58 names only general-purpose and the built-ins although an agent file with no `model:` or `model: inherit` is refused too (seen in the v7.2.0 whole-branch review)
+- B-33 Hook suite on Windows: the row `S4 -C: 16 KB quoted path is protected in under 2 s` fails by chance on Git Bash (3175 ms in the v7.2.0 run; 1214 to 2985 ms in five more timings on the idle PC), because the timed call starts a subshell, `timeout`, `bash` and `awk` and those starts alone take about that long there; choose the bound from a measurement of the old quadratic loop, or time the work without the process starts (row added in 6713c7b; `hooks/lib/git-cmd.sh` unchanged since v7.1.0)
 
 ### Ranked
 
@@ -24,6 +26,12 @@ v7.1.0 (B-18, B-7, B-12, B-10) is released (PR #227) and live on agent-host-1 an
 
 ### Done
 
+- B-28 Model floor in auto mode: `hooks/model-floor.sh` refuses a model-less spawn (exit 2, one stderr line naming the project default) instead of rewriting it, since auto mode refuses a changed call; the Jev router's same problem is B-31 (v7.2.0)
+- B-26 Coder agents and the team template: commit first, then run `cct-gate` on that commit; a coder that does not merge runs it after its final commit or tells the merger to (v7.2.0)
+- B-27 Worktree wording in the six agent files and the team template shrinks to what Claude Code 2.1.345 still refuses (git aimed at the shared checkout); lead sessions are told where a coder's worktree lives (v7.2.0)
+- B-24 sync-template SKILL.md: the "Already in sync" passage names the closing steps a sync with no changed file still owes (v7.2.0)
+- B-22 sync-template SKILL.md: the "Already in sync" shortcut no longer finalizes without step 6b (v7.2.0)
+- B-25 sync-template SKILL.md: the hook probe takes the plugin copy the skill was loaded from, and the `Gates:` line names the copy probed (v7.2.0)
 - B-18 Once-class lines: the sync offers the changed lines of a once-class file (`PROJECT_CONTEXT.md`) that the project still holds in their old form, adopt or skip (v7.1.0)
 - B-7 Retro counter: the question flag is reset after a typed user row; two-sided fixtures pin the rows (v7.1.0)
 - B-12 Model ladder: at fable, stop and tell the user; the Jev skill names the review floor difference; the other leftovers were already fixed or moved to B-20 (v7.1.0)

@@ -584,7 +584,7 @@ cd "$REPO_TOP" || exit 1
 #
 # `rev-parse --git-path index` (not a hardcoded .git/index) is what makes this
 # work in a LINKED WORKTREE, where the index lives at
-# .git/worktrees/<name>/index -- coder/tester run under `isolation: worktree`.
+# .git/worktrees/<name>/index -- coders run under `isolation: worktree`.
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 TMPIDX="$TMPD/index"   # must not pre-exist: git rejects a 0-byte index

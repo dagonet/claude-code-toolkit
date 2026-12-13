@@ -4,7 +4,7 @@ description: Pull template updates into the current project. Triggers on /cct:sy
 disable-model-invocation: true
 ---
 
-<!-- SYNC-TEMPLATE-SKILL-VERSION: v7.1.0 -->
+<!-- SYNC-TEMPLATE-SKILL-VERSION: v7.2.0 -->
 
 **This skill takes no arguments.** Invoke it as `/cct:sync-template` with nothing after it; any argument is substituted into the shell snippets below and corrupts them.
 
@@ -280,7 +280,7 @@ Sync Status: {variant} @ {template_commit} (last synced: {last_synced_commit})
   Deleted:      {summary.template_deleted} warnings
 ```
 
-If everything is up-to-date, there are no new files and no once-class file has a non-empty `key_audit.line_offers`, report "Already in sync" and finalize; otherwise continue with the steps below.
+If everything is up-to-date, there are no new files and no once-class file has a non-empty `key_audit.line_offers`, report "Already in sync"; otherwise continue with the steps below. A sync that changes no file except possibly the manifest skips steps 2b (no gitignored tracked file is written; the report's `Backup:` line reads `none (step 2b skipped)`), 3 (applying files), 4, 5, 6 (with 6a) and 6d, because each of them needs a changed, conflicting, new or template-deleted file. It still owes, in this order: the step-3 smoke test, from ``**Smoke test immediately after the `.claude/settings.json` write ...**`` to its `Expect **2**, **0**, **0**.` line (data files, probe script and all), run once although nothing was written, and its result is step 8's `Gates:` line (step 8 does not re-run it); `### 6b. Verify Hook Scripts (MANDATORY)`, `### 7. Finalize`, `### 8. Report` (including `**Report a missing pre-push hook (v4.3.2).**` and the `verify-user-level-drift.sh` run), `### 9. Commit the Sync` (it commits the manifest; if `git diff --quiet HEAD -- .claude/template-manifest.json` exits 0, finalize changed nothing and step 9 ends there) and `### 9b. Verify After the Commit` (it still runs: `mode="post_commit"` checks the committed state, which is then the unchanged HEAD; with no commit there is no PR to quote its summary line in). None of the owed steps is skipped on judgment.
 
 **`local_diff_kind` — key the context-mode remedy on `insertion`, and ONLY `insertion`; `mixed` is NOT a signal.** An appended context-mode routing block reports `LOCAL_EDITED` + `insertion`, and for that specific case the honest remedy is *"move these lines into the PROJECT-CUSTOM region"*. **Do not extend that remedy to `mixed`.** All four measured consumers report `mixed` for entirely ordinary reasons — a populated PROJECT-CUSTOM region replacing the shipped placeholder is a removal plus an addition, plus whatever drift already existed outside the region — so a message keyed on `mixed` fires on every one of them and blames the context-mode plugin in four places where the plugin is not involved. If you cannot tell which measured kind produced a given diff, ask before naming a cause. When the template side is unchanged (`LOCAL_EDITED` only because of an out-of-region insertion), move the lines into the PROJECT-CUSTOM region, then `template_apply_file(source="template", backup_dir=<dir>)` restores the template hash with `region_preserved`.
 
@@ -493,14 +493,22 @@ Then write the probe SCRIPT — which never types a git verb, only reads the fil
 
 **Probe a hook only from inside a script file whose leading run is clean — never `bash hooks/<x>.sh < payload.json` typed in the session.** `gate-before-merge.sh` reads the invoked script's body (the v4.1.1 prefix-gap close), and a hook's own comments name `checkout main` and `push`; typed directly, the probe is refused for a command that contains neither (measured twice: the toolkit on `enforce-delegation.sh`, MM-Agent on `no-push-main.sh`). A scratch script that redirects the payload file is not followed into the hook it invokes. (v4.1.2 strips whole-line `#` comments from scanned bodies, which closes this for comment-only mentions; a hook that also carries the verb on a code line is still read — correctly.)
 
-**Probe the hook that will actually run.** That is the project's own `hooks/no-push-main.sh` only if the project's `settings.json` still registers it (the plugin's `run-hook.sh` steps aside for a project copy only when it is registered and the file exists; in a v4 to v5 sync the old v4 files are still on disk at this step, so a file-exists test would probe a stale copy). Otherwise it is the plugin's copy under `~/.claude/plugins/cache/dagonet/cct/<installed version>/hooks/`, with `CLAUDE_PROJECT_DIR` set to the project. The snippet below does both. If the cache holds several versions, check that `H` names the installed one: `claude plugin list` shows the version of `cct@dagonet`.
+**Probe the hook that will actually run.** That is the project's own `hooks/no-push-main.sh` only if the project's `settings.json` still registers it (the plugin's `run-hook.sh` steps aside for a project copy only when it is registered and the file exists; in a v4 to v5 sync the old v4 files are still on disk at this step, so a file-exists test would probe a stale copy). Otherwise it is the hooks folder of the plugin copy this session runs, with `CLAUDE_PROJECT_DIR` set to the project; that copy is the one this skill was loaded from, two levels above `${CLAUDE_SKILL_DIR}`. The newest cached copy is not necessarily that one, because a host can hold a cached version newer than the installed one, so it is only the fallback when the running copy's folder is not readable. The snippet below does all three.
 
 ```sh
 T="${TMPDIR:-/tmp}"
 REPO_DIR=$(pwd -W 2>/dev/null || pwd)
 REPO_NAME=$(basename "$REPO_DIR")
 export CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$REPO_DIR}"
-grep -qF '/hooks/no-push-main.sh' "$CLAUDE_PROJECT_DIR/.claude/settings.json" 2>/dev/null && [ -f "$CLAUDE_PROJECT_DIR/hooks/no-push-main.sh" ] && H="$CLAUDE_PROJECT_DIR/hooks" || H=$(ls -d "$HOME"/.claude/plugins/cache/dagonet/cct/*/hooks | sort -V | tail -n 1)
+RUNNING_HOOKS="${CLAUDE_SKILL_DIR}/../../hooks"
+if grep -qF '/hooks/no-push-main.sh' "$CLAUDE_PROJECT_DIR/.claude/settings.json" 2>/dev/null && [ -f "$CLAUDE_PROJECT_DIR/hooks/no-push-main.sh" ]; then
+  H="$CLAUDE_PROJECT_DIR/hooks"; H_SRC="project copy"
+elif [ -r "$RUNNING_HOOKS/no-push-main.sh" ]; then
+  H="$RUNNING_HOOKS"; H_SRC="running plugin copy"
+else
+  H=$(ls -d "$HOME"/.claude/plugins/cache/dagonet/cct/*/hooks | sort -V | tail -n 1); H_SRC="newest cached plugin copy (running copy not readable)"
+fi
+echo "probing: $H_SRC ($H)"
 
 # a. every shipped script must PARSE. One apostrophe inside a `node -e '…'`
 #    body ends the shell string early and silently disables that whole hook.
@@ -1232,13 +1240,13 @@ Then run `bash <templateRepo>/scripts/verify-user-level-drift.sh` and fold its r
 
 **DEFINITION OF DONE FOR A USER-LEVEL FILE IS RESTART-REQUIRED, NOT RE-COPY (v2.2.5 round 4).** Installing or updating the `cct` plugin (or copying `SKILL.md` into `~/.claude/skills/`) changes nothing for any session already running — including this one. The report has told users *"Restart before relying on changed agent definitions or skills"* for several versions; **the skill knew this about agents and not about itself.** So when this sync changed a user-level skill or agent, the delivery step is not complete until the session is restarted, and the report says so with the file named. Anyone mid-session while a copy is installed is running the previous version's steps against the new manifest.
 
-Re-run the step-3 **positive control** here as well (the same temp script, `bash <path>`) and fold its result in: the sync rewrote `hooks/` and `settings.json` since the first probe, so this is the run that tells you the *post-sync* enforcement layer is live. `exit=2` + `BLOCKED` → report `Gates: live (scripts behave correctly on a fed payload)`. `exit=0` → report `Gates: INERT` and the recovery note, not a clean sync. Keep the parenthetical: the probe feeds the payload itself, so `live` here means the scripts work, never that the harness fires them.
+Re-run the step-3 **positive control** here as well (the same temp script, `bash <path>`) and fold its result in (a sync that changed no file except possibly the manifest skips this re-run; its single step-3 result is the `Gates:` line): the sync rewrote `hooks/` and `settings.json` since the first probe, so this is the run that tells you the *post-sync* enforcement layer is live. `exit=2` + `BLOCKED` → report `Gates: live (scripts behave correctly on a fed payload)`. `exit=0` → report `Gates: INERT (probed: {H_SRC})` and the recovery note, not a clean sync. Keep the parenthetical: the probe feeds the payload itself, so `live` here means the scripts work, never that the harness fires them.
 
 **Name the parser AND its consequence on the `Gates:` line.** The hooks pick the first WORKING backend of node → python3 → jq, and six of them are embedded node programs that stay inactive without node specifically: `enforce-delegation` and `enforce-agent-contract` in the core `cct` plugin, `read-size-gate` and `bash-output-guard` in `cct-guards`, `retro-brief` and `retro-ledger` in `cct-learning` (the last four only when their plugin is installed). "Live" alone hides that. The count of hooks depends on the installed plugins, so the line carries none; use this shape:
 
 ```
-Gates:        live (parser: node — all hooks enforcing)
-Gates:        live (parser: python3 — node-only hooks inactive: <names of those installed>)
+Gates:        live (parser: node — all hooks enforcing; probed: running plugin copy)
+Gates:        live (parser: python3 — node-only hooks inactive: <names of those installed>; probed: project copy)
 ```
 
 **Probing the MERGE gate from inside a guarded session blocks itself — and that block IS the positive result.** A probe command that builds a payload containing the literal `git merge` is matched by the real PreToolUse hook on the echo that constructs it, not on any merge. That is the unanchored matcher doing its documented job (these gates are fail-CLOSED; false positives are the accepted price of not being fooled by `bash -c "…"` wrapper forms). So: do not treat a self-block as a broken probe, and do not synthesise a payload to "really" test it — a real command, really blocked, with real shas in the message is the better proof. Where a synthetic probe genuinely is needed, drive the script from **outside** the session, never inline in a command string.
@@ -1259,7 +1267,7 @@ Sync complete: {variant} @ {new_commit}
   New files:    [list]
   Warnings:     [list — every placeholder-sweep hit belongs here, and every non-empty unresolved_placeholders from the apply results as <file>: NAME, ...]
   User-level:   [one-line verify-user-level-drift.sh summary]
-  Gates:        live (parser: {backend} — {consequence})
+  Gates:        live (parser: {backend} — {consequence}; probed: {H_SRC from the step-3 probe})
   Toolkit:      {template_version} ({template_commit})
   Superseded:   [superseded_keys_dropped — omit the line entirely when empty]
   SKILL body:   {the version marker at the top of this file, as LOADED}
@@ -1267,7 +1275,7 @@ Sync complete: {variant} @ {new_commit}
   Backup:       {step-2b directory, ABSOLUTE and RESOLVED} [{gitignored tracked files copied}]
 ```
 
-`Backup:` prints `os.path.realpath(...)` of the directory that was actually written — never `/tmp/...` and never the `${TMPDIR:-/tmp}` expression. On Windows the two differ and the reported one does not exist (step 2b).
+`Backup:` prints `os.path.realpath(...)` of the directory that was actually written — never `/tmp/...` and never the `${TMPDIR:-/tmp}` expression. On Windows the two differ and the reported one does not exist (step 2b). A sync that skipped step 2b (it changed no file except possibly the manifest) prints `Backup: none (step 2b skipped)`.
 
 **`Toolkit:` and `Sync server:` exist so a human sees both versions without opening the manifest. Since v4.0.1 (item 8) both are SERVER-reported, not client-stamped** — `template_finalize_sync`'s response already carries `template_commit`/`template_version` (see step 1b above) and `template_load_manifest`'s response carries `server_version`; this step only prints what an earlier call already returned, nothing here is computed by the skill. Print the honest shape when the server could not resolve a version:
 
@@ -1283,7 +1291,7 @@ Sync server:  0.4.2
 
 ### 9. Commit the Sync
 
-Commit the synced tree yourself, from the main thread — `git add`/`git commit` here are the PO's documented git-I/O role for this skill, not hands-on coding (`AGENT_TEAM.md`: agents without a usable tree return work; the PO commits). **Never spawn a worktree-isolated agent to commit a sync.** `coder`, `*-coder` and `tester` all set `isolation: worktree`; the harness creates that worktree from `main`, whose `hooks/` predate the sync, while the session's hot-reloaded `settings.json` already fires the v2 gates on every Bash call — the result is every Bash call in that worktree blocked ("BLOCKED: Tests failed…" even for `ls`). If you must delegate this step, use `ops` or `general-purpose` (neither sets `isolation: worktree`).
+Commit the synced tree yourself, from the main thread — `git add`/`git commit` here are the PO's documented git-I/O role for this skill, not hands-on coding (`AGENT_TEAM.md`: agents without a usable tree return work; the PO commits). **Never spawn a worktree-isolated agent to commit a sync.** `coder` and `*-coder` set `isolation: worktree`; the harness creates that worktree from `main`, whose `hooks/` predate the sync, while the session's hot-reloaded `settings.json` already fires the v2 gates on every Bash call — the result is every Bash call in that worktree blocked ("BLOCKED: Tests failed…" even for `ls`). If you must delegate this step, use `ops` or `general-purpose` (neither sets `isolation: worktree`).
 
 Before `git add`/`git commit`: run `git diff CLAUDE.md` and check for a re-appended `# context-mode — MANDATORY routing rules` block. The context-mode plugin re-appends this block after `PROJECT-CUSTOM:END` on every session start, so a CLAUDE.md cleaned earlier in the sync is dirty again by the time you commit. Remove the re-appended block (or disable the plugin) before staging, otherwise the commit silently reintroduces it.
 
@@ -1388,7 +1396,7 @@ Gate **after** the commit, never before: the artifact must match the PR head by 
 
 **Since v4.0.3 an expired artifact is still accepted within 24 h when the tree AND the environment fingerprint (`env`) match (item 13).** The allow line reads verbatim `NOTE: gate artifact accepted on tree identity: <AGE>s exceeds the <TTL>s TTL, tree and environment unchanged`. A review-gated sync re-gates only if the tree changed, the environment changed — the block names the differing contributor (`pyvenv`, `dist`, `py`, or `node`): `BLOCKED: Gate artifact expired (<AGE>s old, max <TTL>s); tree unchanged, environment changed: <contributor>` — or more than 24 h (`GC_GATE_PRUNE_S` = `GC_GATE_TTL_S` × 24) passed, in which case the ordinary `BLOCKED: Gate artifact expired (<AGE>s old, max <TTL>s). Re-run '<cct-gate | bash hooks/run-gate.sh>', then merge.` fires.
 
-**The commit gate keys on the working tree's TRACKED files at gate time, not the whole working tree — commit exactly what was gated, and `git add` is its own tool call, before `git commit`, always.** `cct-gate` hashes a temporary index built with `git add -u` (tracked files only; untracked files have been excluded from the hash since v3.1), so a commit that introduces NEW files in the SAME call as their `git add` mismatches its own artifact: measured on panoscribe, a commit adding three new (`A`) files recorded parent `557d72c`, artifact tree `2a1e5353`, and the actual committed tree `948dbcb` — three different trees, none matching — while a control run where those files were already tracked before the gate ran (`add` and `commit` as two separate calls) matched cleanly. **A chained `git add … && git commit` is not fine for this reason, and neither is `git commit -a`: both can commit a tree the gate never saw, specifically whenever new files are involved.** A *partial* add after the gate ran mismatches for the same underlying reason — the committed tree is not what was gated — and the merge gate will correctly demand a fresh run either way.
+**The commit gate keys on the working tree's TRACKED files at gate time, before the commit exists — commit exactly what it gated: `git add` is its own tool call, before `git commit`, always.** `cct-gate` hashes a temporary index built with `git add -u` (tracked files only; untracked files have been excluded from the hash since v3.1), so a commit that introduces NEW files in the SAME call as their `git add` mismatches its own artifact: measured on panoscribe, a commit adding three new (`A`) files recorded parent `557d72c`, artifact tree `2a1e5353`, and the actual committed tree `948dbcb` — three different trees, none matching — while a control run where those files were already tracked before the gate ran (`add` and `commit` as two separate calls) matched cleanly. **A chained `git add … && git commit` is not fine for this reason, and neither is `git commit -a`: both can commit a tree the gate never saw, specifically whenever new files are involved.** A *partial* add after the gate ran mismatches for the same underlying reason — the committed tree is not what was gated — and the merge gate will correctly demand a fresh run either way.
 
 CI fires on `pull_request` and on push-to-main; a bare branch push produces **no** run. Open the PR first, then look up the run id — an empty workflow list right after `git push` is not a CI failure.
 
