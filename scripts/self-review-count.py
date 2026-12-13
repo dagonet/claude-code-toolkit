@@ -211,7 +211,7 @@ def file_model(path):
     for line in lines[1:ends[0]] if ends else ():
         hit = re.match(r'model:[ \t]*(.*)$', line)
         if hit:
-            place = rung(hit.group(1).split('#')[0].strip().strip('"\''))
+            place = rung(hit.group(1).strip())
             return None if place is None else LADDER[place]
     return None
 
@@ -230,13 +230,13 @@ def own_models(toolkit_root, agent_names):
 
 
 def counter_version(toolkit_root):
-    """The first word of the first line of <toolkit>/VERSION, else 'unknown'."""
+    """The first word of the first line of <toolkit>/VERSION when it is a name (SURFACE_RE), else 'unknown'."""
     try:
         with open(os.path.join(toolkit_root, 'VERSION'), encoding='utf-8') as fh:
             words = fh.readline().split()
     except (OSError, ValueError):
         return 'unknown'
-    return words[0] if words else 'unknown'
+    return words[0] if words and SURFACE_RE.fullmatch(words[0]) else 'unknown'
 
 
 def cut_text(text):
@@ -818,10 +818,10 @@ def measures(data):
             return 'other-model->other-model'
         return '%s->%s' % (ladder_model(sides[0]), ladder_model(sides[1], LADDER + (USER,)))
 
-    def safe_type(kind):  # a `project-local <name>` key of a hand-made file must not carry free text into a label
-        if isinstance(kind, str) and kind.startswith('project-local ') and not HOOK_NAME_RE.fullmatch(kind[len('project-local '):]):
-            return OTHER
-        return kind
+    def safe_type(kind):  # a type key of a hand-made file must not carry free text or a path into a label
+        if isinstance(kind, str) and kind.startswith('project-local '):
+            return kind if HOOK_NAME_RE.fullmatch(kind[len('project-local '):]) else OTHER
+        return kind if isinstance(kind, str) and SURFACE_RE.fullmatch(kind) else OTHER
 
     # `spawns` is the older name of `start_models`: a file that has both is counted once, under the new name.
     starts = data['start_models'] if 'start_models' in data else data.get('spawns')
@@ -1026,6 +1026,13 @@ def merge_checks():
             hand['start_models'] = {'project-local ZZ free text|x': {'claude-sonnet-5-5': 2}, 'project-local coder': {'unknown': 1}}
             hand['starts_above'] = {'project-local ZZ free text': {'sonnet->corp.example.com': 1, 'not a move': 1}}
             hand['tokens_by_agent'] = {'general-purpose': {'input': 1, 'ZZ-free-field': 5, 'cache_write': 2}}
+            hand['step_ups'] = {'project-local ZZ free': {'sonnet->opus': 1}}
+            hand['tokens_by_agent']['project-local ZZ free'] = {'output': 1}
+            for key in ('/home/u/git/ZZsecretproj', 'ZZ free text agent'):  # a bare path, free text: not a type name
+                hand['start_models'][key] = {'claude-haiku-5-5': 1}
+                hand['step_ups'][key] = {'sonnet->opus': 1}
+                hand['starts_above'][key] = {'sonnet->opus': 1}
+                hand['tokens_by_agent'][key] = {'output': 1}
             write_json(os.path.join(tmp, 'a.json'), hand)
             got = merge(inbox_paths(tmp))
             if 'ZZ' in got or 'corp.example' in got or 'counter versions: unknown\n' not in got \
@@ -1194,7 +1201,7 @@ def self_test():
         bad.append('/own_models: got %s' % own_models(os.path.join(FIXTURES, 'toolkit'), fixture_agents))
     with tempfile.TemporaryDirectory() as tmp:
         for text, want, what in (('---\nmodel: opus\n---\n', 'opus', 'an alias'),
-                                 ('---\nname: x\nmodel: "claude-fable-5"  # the top rung\n---\n', 'fable', 'a quoted full id'),
+                                 ('---\nname: x\nmodel: "opus"\n---\n', None, 'a quoted alias (never guess)'),
                                  ('---\n  model: opus\n---\n', None, 'an indented line'),
                                  ('---\nname: x\n---\nmodel: opus\n', None, 'a line after the frontmatter'),
                                  ('---\nmodel: opus\n', None, 'a frontmatter that never closes'),
@@ -1207,6 +1214,32 @@ def self_test():
                 bad.append('/file_model(%s): want %s, got %s' % (what, want, file_model(path)))
         if file_model(os.path.join(tmp, 'missing.md')) is not None:
             bad.append('/file_model: a missing file must give None')
+    with tempfile.TemporaryDirectory() as tmp:  # a plugin agent's own model: keyed `<plugin>:<name>`, read from plugins/<plugin>/agents/
+        os.makedirs(os.path.join(tmp, 'plugins', 'p', 'agents'))
+        with open(os.path.join(tmp, 'plugins', 'p', 'agents', 'a.md'), 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write('---\nmodel: opus\n---\n')
+        got = own_models(tmp, toolkit_names(tmp)[1])
+        if got != {'general-purpose': 'sonnet', 'p:a': 'opus'}:
+            bad.append('/own_models: a plugin agent: got %s' % got)
+    with tempfile.TemporaryDirectory() as tmp:  # a start below the own model is not "above"
+        d = os.path.join(tmp, 'projects', 'proj', 's1', 'subagents')
+        os.makedirs(d)
+        with open(os.path.join(d, 'agent-x.jsonl'), 'w', encoding='utf-8') as fh:
+            fh.write(json.dumps({'type': 'assistant', 'timestamp': '2026-11-10T10:00:00Z',
+                                 'message': {'id': 'm1', 'role': 'assistant', 'model': 'claude-haiku-5-5', 'content': 'x'}}) + '\n')
+        with open(os.path.join(d, 'agent-x.meta.json'), 'w', encoding='utf-8') as fh:
+            fh.write('{"agentType": "general-purpose"}')
+        got = count(os.path.join(tmp, 'projects'), [tmp], os.path.join(FIXTURES, 'toolkit'),
+                    '2026-11-01', '2026-11-30', 'fixture')[0]
+        if got['start_models'] != {'general-purpose': {'claude-haiku-5-5': 1}} or got['starts_above'] != {}:
+            bad.append('/count: a start below the own model: got %s, %s' % (got['start_models'], got['starts_above']))
+    with tempfile.TemporaryDirectory() as tmp:  # counter_version: the first word, a name only; no file is unknown
+        for text, want in ((None, 'unknown'), ('7.2.1 extra words\n', '7.2.1'), ('/home/u/git/x 7.2.1\n', 'unknown')):
+            if text is not None:
+                with open(os.path.join(tmp, 'VERSION'), 'w', encoding='utf-8') as fh:
+                    fh.write(text)
+            if counter_version(tmp) != want:
+                bad.append('/counter_version(%r): want %s, got %s' % (text, want, counter_version(tmp)))
     for want, got, what in (
             ('project-local coder', type_key('coder', fixture_agents), 'an unprefixed toolkit agent name'),
             ('project-local dotnet-coder', type_key('dotnet-coder', fixture_agents), 'the bare name of a plugin agent'),

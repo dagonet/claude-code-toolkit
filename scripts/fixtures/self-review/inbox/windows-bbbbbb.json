@@ -31,7 +31,7 @@
   "token_share": {
     "main": {"input": 250, "cache_read": 3500, "output": 120},
     "sub": {"input": 53, "cache_read": 530, "output": 33, "cache_write": 40},
-    "sub_share": 0.1373
+    "sub_share": 0.1449
   },
   "toolkit_use": {
     "skills": {"commit": 2, "sprint": 1},
