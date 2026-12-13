@@ -576,6 +576,21 @@ def inputs_line(clone_roots):
         len(roots), found('.claude', 'improvement-notes.jsonl'), found('.git', 'jev', 'events', '*.json'))
 
 
+def unique_records(paths):
+    """One path per file name: a resumed session's folder holds copies of its parent's records (B-34).
+    The largest copy wins, a tie goes to the first in sorted order, an unreadable size counts as -1."""
+    best = {}
+    for path in sorted(paths):
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = -1
+        name = os.path.basename(path)
+        if name not in best or size > best[name][0]:
+            best[name] = (size, path)
+    return sorted(path for _, path in best.values())
+
+
 def count(projects_root, clone_roots, toolkit_root, since, until, machine):
     """Count one machine's transcripts in [since, until], plus the notes and Jev events under the
     clone roots. -> (shared, local)."""
@@ -595,7 +610,7 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
             continue
         local = per_project[slug] = {'spawns': {}, 'tokens': 0}
         files = [(p, False) for p in glob.glob(os.path.join(pdir, '*.jsonl'))]
-        files += [(p, True) for p in glob.glob(os.path.join(pdir, '*', 'subagents', 'agent-*.jsonl'))]
+        files += [(p, True) for p in unique_records(glob.glob(os.path.join(pdir, '*', 'subagents', 'agent-*.jsonl')))]
         for path, is_sub in sorted(files):
             try:
                 rows = load_rows(path)
@@ -1008,9 +1023,32 @@ def self_test():
                 'backlog_refusals', 'notes', 'jev'):
         bad += key_diffs(shared.get(key), expected[key], '/' + key)
     want_local = {'-home-u-git-alpha': {'spawns': {'cct:coder': 1, 'Explore': 1, 'alpha-db-expert': 1, 'unknown': 2},
-                                        'tokens': 9127}}
+                                        'tokens': 9187}}
     if local['per_project'] != want_local:
         bad.append('/per_project: got %s' % local['per_project'])
+    # B-34: one record per file name in a project; the largest copy wins, a tie goes to the first in sorted order,
+    # an unreadable size counts as -1.
+    with tempfile.TemporaryDirectory() as tmp:
+        def rec(folder, name, size):
+            d = os.path.join(tmp, folder)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, name), 'wb') as fh:
+                fh.write(b'x' * size)
+            return os.path.join(d, name)
+        a1, b1 = rec('a', 'agent-1.jsonl', 5), rec('b', 'agent-1.jsonl', 9)
+        a2, b2 = rec('a', 'agent-2.jsonl', 4), rec('b', 'agent-2.jsonl', 4)
+        a3, b3 = rec('a', 'agent-3.jsonl', 1), rec('b', 'agent-3.jsonl', 1)
+        gone = os.path.join(tmp, 'a', 'agent-4.jsonl')
+        b4 = rec('b', 'agent-4.jsonl', 0)
+        for what, paths, want in (
+                ('the largest of one name', [a1, b1], [b1]),
+                ('equal sizes: the first in sorted order', [b2, a2], [a2]),
+                ('different names are all kept', [a3, a1], sorted([a3, a1])),
+                ('an unreadable size loses to a readable one', [gone, b4], [b4]),
+                ('an unreadable size alone is kept', [gone], [gone])):
+            got = unique_records(paths)
+            if got != want:
+                bad.append('/unique_records: %s: want %r, got %r' % (what, want, got))
     bad += leak_probes(shared, local)
     # v7.0.0: a language plugin's agent counts by `<plugin>:<name>` (the plugin is the folder under plugins/);
     # a name the repo's own files do not hold stays 'other'.

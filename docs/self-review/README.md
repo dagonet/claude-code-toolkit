@@ -34,6 +34,8 @@ Then run `/self-review` there. It merges the directory; for a repeated machine l
 | `--merge DIR` | merge every `*.json` in DIR except `*.local.json`; needs no session records |
 | `--self-test` | run the built-in tests |
 
+A sub-agent record that sits in several session folders of one project (a resumed session links to its parent's records) is counted once, by file name, the largest copy.
+
 Toolkit skill, agent and hook names come from the checkout you run it in, so keep that checkout on the same release as your installed plugin.
 
 Sessions whose records are on no included machine (for example cloud-hosted ones) are not counted. Keep the report in your own checkout, or offer findings upstream with `/cct-helpers:contribute-upstream` (if `cct-helpers` is installed).
