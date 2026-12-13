@@ -1,0 +1,1 @@
+{"type":"assistant","timestamp":"2026-11-12T09:00:00Z","message":{"id":"g1","role":"assistant","model":"claude-opus-5-5","content":"general-purpose started above sonnet; cache writes counted","usage":{"input_tokens":20,"cache_read_input_tokens":200,"output_tokens":2,"cache_creation_input_tokens":7}}}

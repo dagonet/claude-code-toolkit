@@ -1,0 +1,1 @@
+{"type":"assistant","timestamp":"2026-11-12T09:04:00Z","message":{"id":"w1","role":"assistant","model":"claude-haiku-5-5","content":"a built-in agent type","usage":{"input_tokens":60,"cache_read_input_tokens":600,"output_tokens":6}}}

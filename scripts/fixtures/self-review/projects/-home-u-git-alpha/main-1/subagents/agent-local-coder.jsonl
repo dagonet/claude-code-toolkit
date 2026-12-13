@@ -1,0 +1,1 @@
+{"type":"assistant","timestamp":"2026-11-12T09:03:00Z","message":{"id":"l1","role":"assistant","model":"claude-sonnet-5-5","content":"the project's own agent that shares a name with a toolkit agent","usage":{"input_tokens":50,"cache_read_input_tokens":500,"output_tokens":5}}}

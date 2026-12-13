@@ -36,6 +36,10 @@ Then run `/self-review` there. It merges the directory; for a repeated machine l
 
 A sub-agent record that sits in several session folders of one project (a resumed session links to its parent's records) is counted once, by file name, the largest copy.
 
+Rows the merged table adds since v7.2.1: `starts_above <type> <own>-><started>` (a start on a ladder model above the type's own: the `model:` line in the frontmatter of the toolkit agent file, or `sonnet` for `general-purpose`; a type with no own model, or a model off the ladder, is not counted); `start_models project-local <name>` (an unprefixed agent type that has the name of a toolkit agent; a project's other own agent names stay `other`; `web-fetch` is a built-in type); `tokens <model> cache_write` and `cache_write` in `token_share`; `tokens_by_agent <type> <field>` (sub-agent tokens by the same type as `start_models`). The Agent-call rows are labelled `agent_calls <name>` (they were `agent <name>`). `sub_share` now includes cache writes.
+
+The line `counter versions:` (the last line above the table, after `window:` and, when it is printed, `windows differ:`) lists the counter version of each machine's file (`unknown` for a file from a counter that did not write one). A row an older counter did not know reads 0 for that machine and means "not counted", not "none".
+
 Toolkit skill, agent and hook names come from the checkout you run it in, so keep that checkout on the same release as your installed plugin.
 
 Sessions whose records are on no included machine (for example cloud-hosted ones) are not counted. Keep the report in your own checkout, or offer findings upstream with `/cct-helpers:contribute-upstream` (if `cct-helpers` is installed).
