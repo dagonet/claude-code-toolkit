@@ -2,7 +2,7 @@
 
 ## Now
 
-v7.2.1 (B-34, B-35: the self-review counter counts each sub-agent record once, and gains the rows the last reports asked for) is built on `feat/v7.2.1` and in release checks (whole-branch review, the gate on the user's go, the counter's `--self-test` and one count on the PC, `/self-review` typed by the user). v7.2.0 is released (PR #229, 2026-12-13); the PC still runs v7.1.0 until its install is approved there. Next: the Windows search (item 7 of the self-review of 2026-12-11) and the hook suite on Windows (B-33).
+v7.2.1 (B-34, B-35: the self-review counter counts each sub-agent record once, and gains the rows the last reports asked for) is built and checked on `feat/v7.2.1` (reviews, the gate, the counter's own test and one count on the PC) and waits for the user's merge; its self-review report is `docs/self-review/2026-12-18.md`, and none of its items is applied. v7.2.0 is released (PR #229, 2026-12-13). Next: the hook suite on Windows (B-33; the search half of item 7 of the self-review of 2026-12-11 found nothing on 2026-12-16), then the items of the new report the user approves.
 
 ## Backlog
 
