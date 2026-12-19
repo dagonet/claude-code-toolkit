@@ -14360,8 +14360,19 @@ printf '[plugins."cct@dagonet"]\nenabled = true\n[plugins."cct-helpers@dagonet"]
 printf '[plugins."cct-helpers@dagonet"]\nenabled = true\n' > "$CXH1/config.toml"
 printf 'plugins = 5\n' > "$CXH2/config.toml"
 cxl() { # <home> <event> <payload> -> "rc|stdout|stderr-first-line"; log reset first
+  # A JSON-object payload that names no cwd gets a usable one ($TMPROOT), as every Codex payload carries one:
+  # without it the launcher refuses (PreToolUse) or warns, and the rows below would stop testing their own subject.
+  # CXL_RAW=1 sends the payload as written.
   : > "$CXL_LOG"
-  local o rc; o=$(printf '%s' "$3" | python3 "$ROOT/hooks/codex-launch.py" --codex-home "$1" "$2" 2>"$TMPROOT/cxl.err"); rc=$?
+  local o rc p=$3
+  if [ -z "${CXL_RAW:-}" ]; then
+    case $3 in
+      *'"cwd"'*) ;;
+      '{}') p="{\"cwd\":\"$(jesc "$(natpath "$TMPROOT")")\"}" ;;
+      '{"'*) p="{\"cwd\":\"$(jesc "$(natpath "$TMPROOT")")\",${3#\{}" ;;
+    esac
+  fi
+  o=$(printf '%s' "$p" | python3 "$ROOT/hooks/codex-launch.py" --codex-home "$1" "$2" 2>"$TMPROOT/cxl.err"); rc=$?
   printf '%s|%s|%s' "$rc" "$o" "$(head -n1 "$TMPROOT/cxl.err")"
 }
 cxlog() { tr '\n' ' ' < "$CXL_LOG"; }
@@ -14441,6 +14452,95 @@ cxl_dcm() { # <inherited CLAUDE_PROJECT_DIR or ""> <patch body, JSON-escaped> ->
 expect "codex launcher: no CLAUDE_PROJECT_DIR, subdir cwd of a v4 repo: CLAUDE.md patch refused" "2" "$(cxl_dcm '' '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
 expect "codex launcher: inherited CLAUDE_PROJECT_DIR of a repo without manifest: still refused" "2" "$(cxl_dcm "$DCMREPO_NOMAN" '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
 expect "codex launcher: the same setup allows a patch on another file" "0" "$(cxl_dcm '' '*** Update File: a.md\n@@\n-a\n+b')"
+# -- fix round 2 (3): a payload cwd that is not an existing absolute directory. PreToolUse refuses before any
+# registration runs; other events warn and go on (no CLAUDE_PROJECT_DIR is set then).
+printf '{"hooks":{"PreToolUse":[%s],"Stop":[%s]}}' "$(cx_reg '' always)" "$(cx_reg '' always)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+: > "$TMPROOT/cx-afile"
+cxl_cwd() { printf '%s|%s' "$(cxl "$CXH" PreToolUse "{\"tool_name\":\"Bash\",\"cwd\":$1}" | cut -d'|' -f1)" "$(cxlog)"; } # <cwd as JSON value> -> "rc|log"
+expect "codex launcher: PreToolUse with an existing absolute cwd runs the registration" "0|7.10.0:always " "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")\"")"
+expect "codex launcher: PreToolUse without a cwd is exit 2, nothing runs" "2|" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
+expect "codex launcher: the refusal names the cwd" "1" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | grep -c 'BLOCKED: .*cwd')"
+expect "codex launcher: PreToolUse with an empty cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '""')"
+expect "codex launcher: PreToolUse with a relative cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '"sub"')"
+expect "codex launcher: PreToolUse with a UNC cwd (//) is exit 2, nothing runs" "2|" "$(cxl_cwd '"//server/share/repo"')"
+expect "codex launcher: PreToolUse with a UNC cwd (backslashes) is exit 2, nothing runs" "2|" "$(cxl_cwd '"\\\\server\\share\\repo"')"
+expect "codex launcher: PreToolUse with a cwd that does not exist is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-no-such-dir\"")"
+expect "codex launcher: PreToolUse with a cwd that is a file is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-afile\"")"
+expect "codex launcher: PreToolUse with a non-string cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '5')"
+expect "codex launcher: Stop with a relative cwd warns and still runs the registration" "0||1|7.10.0:always " "$(cxl "$CXH" Stop '{"cwd":"sub"}' | cxw)|$(cxlog)"
+expect "codex launcher: Stop without a cwd warns and still runs the registration" "0||1|7.10.0:always " "$(CXL_RAW=1 cxl "$CXH" Stop '{}' | cxw)|$(cxlog)"
+
+# -- fix round 2 (2): the project dir a registration sees is the nearest ancestor of the payload cwd, up to and
+# including the git toplevel, that holds .claude/template-manifest.json or PROJECT_CONTEXT.md; else the toplevel;
+# else the cwd. Claude's project dir is the session's start directory, which in a monorepo is the package.
+# Edit -> a project-class guard through the real run-hook.sh (runs only where hc_skip finds the manifest);
+# Read -> the same stand-in directly. The stand-in records the LAST path component of CLAUDE_PROJECT_DIR and exits 2.
+CXF="$TMPROOT/cxf-hooks"; CXH4="$TMPROOT/cxh-pd"; CXF_LOG="$TMPROOT/cxf.log"; export CXF_LOG
+rm -rf "$CXF" "$CXH4"; mkdir -p "$CXF/lib" "$CXH4/plugins/cache/dagonet/cct/1.0.0/hooks"
+cp "$ROOT/hooks/run-hook.sh" "$CXF/"; cp "$ROOT/hooks/lib/hook-class.sh" "$CXF/lib/"
+printf '#!/usr/bin/env bash\ncat > /dev/null\np=${CLAUDE_PROJECT_DIR-unset}; printf "%%s" "${p##*[/\\\\]}" > "$CXF_LOG"\nexit 2\n' > "$CXF/pre-commit-test.sh"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"bash \\"%s/run-hook.sh\\" pre-commit-test"}]},{"matcher":"Read","hooks":[{"type":"command","command":"bash \\"%s/pre-commit-test.sh\\""}]}]}}' \
+  "$(jesc "$CXF")" "$(jesc "$CXF")" > "$CXH4/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH4/config.toml"
+cxl_pd() { # <tool> <cwd> -> "rc|last component of the project dir the registration saw" (empty: it did not run)
+  : > "$CXF_LOG"
+  printf '{"tool_name":"%s","cwd":"%s"}' "$1" "$(jesc "$(natpath "$2")")" \
+    | env -u CLAUDE_PROJECT_DIR HOME="$TMPROOT/cxh-dcm-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH4" PreToolUse >/dev/null 2>&1
+  printf '%s|%s' "$?" "$(cat "$CXF_LOG")"
+}
+CXMONO=$(mkrepo cxmono main)
+mkdir -p "$CXMONO/pkg/.claude" "$CXMONO/pkg/src" "$CXMONO/pkg/deep/x" "$CXMONO/pkg2/src" "$CXMONO/plain/src"
+printf '{}' > "$CXMONO/pkg/.claude/template-manifest.json"; : > "$CXMONO/pkg2/PROJECT_CONTEXT.md"; : > "$CXMONO/pkg/deep/PROJECT_CONTEXT.md"
+expect "codex launcher: nested project (manifest in <top>/pkg, cwd pkg/src): the project guard runs with pkg" "2|pkg" "$(cxl_pd Edit "$CXMONO/pkg/src")"
+expect "codex launcher: cwd is the nested project itself: project dir pkg" "2|pkg" "$(cxl_pd Read "$CXMONO/pkg")"
+expect "codex launcher: PROJECT_CONTEXT.md marks a nested project too (pkg2)" "2|pkg2" "$(cxl_pd Read "$CXMONO/pkg2/src")"
+expect "codex launcher: the nearest marked ancestor wins (pkg/deep over pkg)" "2|deep" "$(cxl_pd Read "$CXMONO/pkg/deep/x")"
+expect "codex launcher: no marked ancestor: project dir is the git toplevel" "2|cxmono" "$(cxl_pd Read "$CXMONO/plain/src")"
+expect "codex launcher: no marked ancestor: the project guard is skipped (no manifest at the toplevel)" "0|" "$(cxl_pd Edit "$CXMONO/plain/src")"
+mkdir -p "$TMPROOT/cxouter/.claude"; printf '{}' > "$TMPROOT/cxouter/.claude/template-manifest.json"
+CXINNER=$(mkrepo cxouter/inner main)
+expect "codex launcher: a manifest above the git toplevel is not used (project dir inner)" "2|inner" "$(cxl_pd Read "$CXINNER/sub")"
+expect "codex launcher: a manifest above the git toplevel does not turn the project guard on" "0|" "$(cxl_pd Edit "$CXINNER/sub")"
+
+# -- fix round 2 (1): Codex never runs a project's or the user's own settings.json registrations, so under the
+# launcher (CCT_CODEX_LAUNCHER=1) the plugin's guard never steps aside for one. The Claude path steps aside as before.
+CXSA=$(mkrepo cxsa main); CXSA2=$(mkrepo cxsa2 main)
+mkdir -p "$CXSA/.claude" "$CXSA/hooks" "$TMPROOT/cxsa-home/.claude" "$TMPROOT/cxsa-uhome/.claude"
+printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"bash \"${CLAUDE_PROJECT_DIR}/hooks/no-push-main.sh\""}]}]}}' > "$CXSA/.claude/settings.json"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$CXSA/hooks/no-push-main.sh"
+printf '%s' '{"args":["-c",". \"$0\"","/home/u/.claude/hooks/no-push-main.sh"]}' > "$TMPROOT/cxsa-uhome/.claude/settings.json"
+CXH5="$TMPROOT/cxh-sa-d"; CXH6="$TMPROOT/cxh-sa-r"; rm -rf "$CXH5" "$CXH6"
+mkdir -p "$CXH5/plugins/cache/dagonet/cct/1.0.0/hooks" "$CXH6/plugins/cache/dagonet/cct/1.0.0/hooks"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \\"%s/hooks/dispatch.sh\\" bash"}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH5/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \\"%s/hooks/run-hook.sh\\" no-push-main"}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH6/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH5/config.toml"; cp "$CXH5/config.toml" "$CXH6/config.toml"
+cxsa_json() { # <cwd> -> a Codex Bash payload: git push origin main
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin main"}}' "$(jesc "$(natpath "$1")")"
+}
+cxsa_codex() { # <codex home> <repo> <HOME> -> launcher rc
+  cxsa_json "$2" | env -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER HOME="$3" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$1" PreToolUse >/dev/null 2>&1
+  echo $?
+}
+cxsa_claude() { # <repo> <HOME> <hook command words...> -> rc of the plugin registration as a Claude session runs it
+  local r=$1 h=$2; shift 2
+  (cd "$r" && cxsa_json "$r" | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$r" HOME="$h" timeout 120 bash "$@" >/dev/null 2>&1; echo $?)
+}
+expect "codex launcher: control: git push origin main in a repo with no registration of its own is refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-home")"
+expect "codex launcher: project settings register their own no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA" "$TMPROOT/cxsa-home")"
+expect "codex launcher: project settings register their own no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA" "$TMPROOT/cxsa-home")"
+expect "codex launcher: user settings register no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-uhome")"
+expect "codex launcher: user settings register no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA2" "$TMPROOT/cxsa-uhome")"
+expect "codex launcher: Claude path, same repo and payload: the plugin still steps aside for the project's copy (dispatch.sh)" "0" "$(cxsa_claude "$CXSA" "$TMPROOT/cxsa-home" "$ROOT/hooks/dispatch.sh" bash)"
+expect "codex launcher: Claude path, same repo and payload: the plugin still steps aside for the project's copy (run-hook.sh)" "0" "$(cxsa_claude "$CXSA" "$TMPROOT/cxsa-home" "$ROOT/hooks/run-hook.sh" no-push-main)"
+expect "codex launcher: Claude path, user settings register it: the plugin still steps aside (run-hook.sh)" "0" "$(cxsa_claude "$CXSA2" "$TMPROOT/cxsa-uhome" "$ROOT/hooks/run-hook.sh" no-push-main)"
+expect "codex launcher: Claude path control: with no registration of its own the plugin refuses (run-hook.sh)" "2" "$(cxsa_claude "$CXSA2" "$TMPROOT/cxsa-home" "$ROOT/hooks/run-hook.sh" no-push-main)"
+# the decision itself (check 88 pins every plugin's hook-class.sh copy to this one outside the class-table lines)
+cx_hc() { env -i PATH="$PATH" CCT_CODEX_LAUNCHER=1 bash -c '. "$1"; shift; hc_skip "$@"; echo "rc=$?"' _ "$ROOT/hooks/lib/hook-class.sh" "$@"; } # <hc_skip args>
+expect "codex launcher: under the launcher marker hc_skip does not step aside for a project registration" "rc=1" "$(cx_hc no-push-main "$CXSA" "$(cat "$CXSA/.claude/settings.json")" "")"
+expect "codex launcher: under the launcher marker hc_skip does not step aside for a user registration" "rc=1" "$(cx_hc no-push-main "$CXSA2" "" "$(cat "$TMPROOT/cxsa-uhome/.claude/settings.json")")"
+expect "codex launcher: under the launcher marker a project-only guard outside a toolkit project is still skipped" "rc=0" "$(cx_hc pre-commit-test "$CXSA2" "" "")"
 # ---- end Codex launcher
 
 

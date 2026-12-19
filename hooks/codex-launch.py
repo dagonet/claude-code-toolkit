@@ -7,9 +7,10 @@ stdin. The launcher reads the newest cached version of every enabled `dagonet`
 plugin, runs each registration of that event whose matcher matches, and merges
 the answers by Claude's hook contract. The plugins' hooks.json stay the only
 registration source; a plugin that ships no hooks.json has no registrations.
-Each registration runs with CLAUDE_PLUGIN_ROOT and with CLAUDE_PROJECT_DIR set to
-the git toplevel of the payload's cwd (else that cwd); an inherited
-CLAUDE_PROJECT_DIR is dropped, it names another session's project.
+Each registration runs with CLAUDE_PLUGIN_ROOT, with CCT_CODEX_LAUNCHER=1 (Codex
+runs no project or user settings.json registration, so hooks/lib/hook-class.sh
+must not step aside for one) and with CLAUDE_PROJECT_DIR set by project_dir();
+an inherited CLAUDE_PROJECT_DIR is dropped, it names another session's project.
 
 Codex blocks a tool on exit 2 + stderr (measured); a JSON deny is not measured
 there. So on PreToolUse a registration's `permissionDecision: "deny"` or
@@ -19,8 +20,9 @@ values are joined by a blank line; on SessionStart and UserPromptSubmit the
 plain stdout of a registration that exited 0 is context too.
 
 Fail-closed on PreToolUse: no enabled plugin with a hooks.json, an unreadable
-hooks.json, an invalid matcher, a payload without a string tool_name, no bash,
-a registration that times out, one with `"onFailure": "block"` that exits
+hooks.json, an invalid matcher, a payload without a string tool_name, a payload
+cwd that is not an existing absolute directory (UNC refused), no bash, a
+registration that times out, one with `"onFailure": "block"` that exits
 other than 0/2, or any launcher error is exit 2. Other events warn on stderr
 and go on (exit 0). A registration exiting other than 0/2 without
 `onFailure: block` only warns. Stdlib only, Python 3.11+. Never prints
@@ -122,25 +124,45 @@ def kill_tree(proc):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+PROJECT_MARKS = (os.path.join(".claude", "template-manifest.json"), "PROJECT_CONTEXT.md")
+
+
+def usable_cwd(cwd):
+    """True for an existing absolute directory that is not a UNC path."""
+    return (isinstance(cwd, str) and os.path.isabs(cwd)
+            and not cwd.replace("\\", "/").startswith("//") and os.path.isdir(cwd))
+
+
 def project_dir(cwd):
-    """The CLAUDE_PROJECT_DIR a registration sees: the git toplevel of the payload's
-    cwd, else that cwd; None when cwd is not an absolute path. Codex sets none, so an
-    inherited value would name another session's project (hooks/lib/hook-class.sh
-    would then skip a project guard)."""
-    if not isinstance(cwd, str) or not os.path.isabs(cwd) or cwd.replace("\\", "/").startswith("//"):
-        return None
+    """The CLAUDE_PROJECT_DIR a registration sees, for a usable cwd: the nearest
+    ancestor of cwd (cwd included), up to and including the git toplevel, that holds
+    one of PROJECT_MARKS; else the git toplevel; else cwd. Claude's project dir is the
+    session's start directory, in a monorepo the package, not the toplevel. Codex sets
+    none, and an inherited value would name another session's project
+    (hooks/lib/hook-class.sh would then skip a project guard)."""
     try:
         top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
                              text=True, timeout=30).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         top = ""
-    return top or cwd
+    if not top:
+        return cwd
+    stop = os.path.normcase(os.path.realpath(top))
+    d = os.path.realpath(cwd)
+    while True:
+        if any(os.path.isfile(os.path.join(d, mark)) for mark in PROJECT_MARKS):
+            return d
+        parent = os.path.dirname(d)
+        if os.path.normcase(d) == stop or parent == d:
+            return top
+        d = parent
 
 
 def run_one(bash, command, timeout, plugin_dir, payload, proj):
     """Return (rc, stdout, stderr); rc None on timeout. Raises OSError if it cannot start."""
     global ACTIVE
     env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin_dir), PLUGIN_ROOT=str(plugin_dir))
+    env["CCT_CODEX_LAUNCHER"] = "1"
     env.pop("CLAUDE_PROJECT_DIR", None)
     if proj:
         env["CLAUDE_PROJECT_DIR"] = proj
@@ -219,7 +241,13 @@ def main(home, event):
         name = str(payload.get("tool_name", ""))
         subjects = [name] + ALIASES.get(name, [])
 
-    proj = project_dir(payload.get("cwd"))
+    proj = None
+    if usable_cwd(payload.get("cwd")):
+        proj = project_dir(payload["cwd"])
+    else:
+        rc = problem("the event payload's cwd is not an existing absolute directory")
+        if rc:
+            return rc
     contexts = []
     for plugin, pdir, text in sources:
         try:
