@@ -1,2 +1,2 @@
-7.2.0
-v7.2.0: the model floor refuses a model-less spawn instead of rewriting it (auto mode), coder gate order, shorter worktree wording, sync-template closing checks
+7.2.1
+v7.2.1: the self-review counter counts a sub-agent record once (B-34) and gains rows for starts above the agent's model, cache writes, tokens by agent, hang-shape and machine-load refusals, typed user rows (B-35)

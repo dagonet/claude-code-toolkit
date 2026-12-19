@@ -3,43 +3,66 @@
   "machine": "fixture",
   "since": "2026-11-01",
   "until": "2026-11-30",
+  "counter_version": "7.2.1-fixture",
   "claude_code_versions": {"2.1.328": 6},
   "spawns": {
-    "cct:coder": {"claude-opus-5-5": 1},
+    "cct:coder": {"claude-opus-5-5": 1, "claude-sonnet-5-5": 1},
     "Explore": {"claude-haiku-5-5": 1},
     "other": {"claude-sonnet-5-5": 1},
-    "unknown": {"claude-sonnet-5-5": 1, "claude-opus-5-5": 1}
+    "unknown": {"claude-sonnet-5-5": 1, "claude-opus-5-5": 1},
+    "general-purpose": {"claude-opus-5-5": 1, "claude-sonnet-5-5": 1},
+    "project-local coder": {"claude-sonnet-5-5": 1},
+    "web-fetch": {"claude-haiku-5-5": 1}
   },
   "start_models": {
-    "cct:coder": {"claude-opus-5-5": 1},
+    "cct:coder": {"claude-opus-5-5": 1, "claude-sonnet-5-5": 1},
     "Explore": {"claude-haiku-5-5": 1},
     "other": {"claude-sonnet-5-5": 1},
-    "unknown": {"claude-sonnet-5-5": 1, "claude-opus-5-5": 1}
+    "unknown": {"claude-sonnet-5-5": 1, "claude-opus-5-5": 1},
+    "general-purpose": {"claude-opus-5-5": 1, "claude-sonnet-5-5": 1},
+    "project-local coder": {"claude-sonnet-5-5": 1},
+    "web-fetch": {"claude-haiku-5-5": 1}
   },
   "step_ups": {
     "cct:coder": {"sonnet->opus": 2, "fable->user": 1, "other-model->opus": 1},
     "other": {"haiku->sonnet": 1}
   },
   "tokens_by_model": {
-    "claude-opus-5-5": {"input": 513, "cache_read": 5130, "output": 58},
-    "claude-sonnet-5-5": {"input": 300, "cache_read": 3000, "output": 30},
-    "other-model": {"input": 7, "cache_read": 70, "output": 7},
-    "claude-3-5-sonnet-20241022": {"input": 1, "cache_read": 10, "output": 1}
+    "claude-opus-5-5": {"input": 533, "cache_read": 5330, "output": 60, "cache_write": 7},
+    "claude-sonnet-5-5": {"input": 425, "cache_read": 4250, "output": 47, "cache_write": 0},
+    "claude-haiku-5-5": {"input": 60, "cache_read": 600, "output": 6, "cache_write": 0},
+    "other-model": {"input": 7, "cache_read": 70, "output": 7, "cache_write": 0},
+    "claude-3-5-sonnet-20241022": {"input": 1, "cache_read": 10, "output": 1, "cache_write": 0}
+  },
+  "starts_above": {
+    "cct:coder": {"sonnet->opus": 1},
+    "general-purpose": {"sonnet->opus": 1}
+  },
+  "tokens_by_agent": {
+    "cct:coder": {"input": 445, "cache_read": 4450, "output": 49, "cache_write": 0},
+    "other": {"input": 10, "cache_read": 100, "output": 1, "cache_write": 0},
+    "unknown": {"input": 45, "cache_read": 450, "output": 4, "cache_write": 0},
+    "general-purpose": {"input": 50, "cache_read": 500, "output": 5, "cache_write": 7},
+    "project-local coder": {"input": 50, "cache_read": 500, "output": 5, "cache_write": 0},
+    "web-fetch": {"input": 60, "cache_read": 600, "output": 6, "cache_write": 0}
   },
   "token_share": {
-    "main": {"input": 366, "cache_read": 3660, "output": 51},
-    "sub": {"input": 455, "cache_read": 4550, "output": 45},
-    "sub_share": 0.5533
+    "main": {"input": 366, "cache_read": 3660, "output": 51, "cache_write": 0},
+    "sub": {"input": 660, "cache_read": 6600, "output": 70, "cache_write": 7},
+    "sub_share": 0.6428
   },
   "toolkit_use": {
     "skills": {"commit": 1, "sprint": 0, "cct-helpers:commit": 2, "cct-jev:jev": 1},
     "agents": {"coder": 1, "Explore": 0, "dotnet-tools:dotnet-coder": 0}
   },
-  "hook_blocks": {"gate-before-merge": 4, "deny-hang-shapes": 2, "other": 16},
+  "hook_blocks": {"gate-before-merge": 4, "deny-hang-shapes": 5, "machine-load": 1, "other": 21},
+  "hang_shape_refusals": {"heredoc": 1, "poll": 1, "cd": 1, "other": 2},
+  "typed_user_rows": 10,
   "backlog_item_none": 4,
   "backlog_refusals": {
     "file/no-item": 3, "issue/no-item": 1, "file/no-subsections": 1, "file/not-pushed": 1,
-    "file/wrong-checkout": 1, "file/no-base": 2, "other/body-unreadable": 1, "other/mode": 1, "other/other": 2
+    "file/wrong-checkout": 1, "file/no-base": 2, "other/body-unreadable": 1, "other/mode": 1, "other/command-shape": 3,
+    "other/title": 1, "other/payload": 1, "other/missing-lib": 1, "other/other": 1
   },
   "followups": 4,
   "correction_candidates": 3,

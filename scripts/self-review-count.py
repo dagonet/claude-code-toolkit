@@ -31,10 +31,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, 'fixtures', 'self-review')
 SCHEMA = 1
 TOKEN_FIELDS = (('input', 'input_tokens'), ('cache_read', 'cache_read_input_tokens'),
-                ('output', 'output_tokens'))
+                ('output', 'output_tokens'), ('cache_write', 'cache_creation_input_tokens'))
 AGENT_TOOLS = {'Agent', 'Task'}
 PLUGIN_PREFIX = 'cct:'
-BUILTIN_AGENTS = {'general-purpose', 'Explore', 'Plan', 'statusline-setup', 'claude-code-guide'}
+BUILTIN_AGENTS = {'general-purpose', 'Explore', 'Plan', 'statusline-setup', 'claude-code-guide', 'web-fetch'}
 SYNTHETIC = '<synthetic>'
 DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 MODEL_RE = re.compile(r'claude-[a-z0-9.-]+')
@@ -73,10 +73,12 @@ NOTE_KINDS = ('helped', 'recurring_failure', 'rule_unused')
 # it is read from the code path that prints the text: bic_refs and bic_file_ok run only on the file-mode branch of
 # bic_judge, bic_body_ok only on the issue-mode one. A text printed before the mode is known, or in both modes
 # (the body-file texts, `Task source`, not inside a checkout), has mode `other`. The reason comes from the first
-# fixed substring of the hook's own refusal text that the result holds, else `other`.
+# fixed substring of the hook's own refusal text (or of a text gc_dir_rule in hooks/lib/git-cmd.sh prints under
+# the hook's name) that the result holds, else `other`.
 BACKLOG_HOOK = 'backlog-item-check'
 BACKLOG_MODES = ('file', 'issue', OTHER)
-BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode', OTHER)
+BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
+                   'title', 'command-shape', 'payload', 'missing-lib', OTHER)
 BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); the first one found wins
     ('this PR moves no backlog item', 'file', 'no-item'),
     ('the PR body names no item', 'issue', 'no-item'),
@@ -95,7 +97,41 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('cannot read the commits of', 'file', 'wrong-checkout'),
     ('is not inside a git checkout', OTHER, 'wrong-checkout'),
     ('has no usable', OTHER, 'mode'),
+    ('a flag-shaped word', OTHER, 'title'),
+    ('has no value: pass', OTHER, 'command-shape'),
+    ('is given more than once', OTHER, 'command-shape'),
+    ('this command mentions gh pr together with', OTHER, 'command-shape'),
+    ('a directory change in a command with', OTHER, 'command-shape'),  # gc_dir_rule (hooks/lib/git-cmd.sh)
+    ('a script this command runs uses', OTHER, 'command-shape'),  # gc_dir_rule (hooks/lib/git-cmd.sh)
+    ('the git gates cannot check', OTHER, 'command-shape'),  # gc_read_stdin (hooks/lib/git-cmd.sh)
+    ('the hook payload did not parse', OTHER, 'payload'),
+    ('the tool input did not parse', OTHER, 'payload'),
+    ('the payload carries a command this guard could not read', OTHER, 'payload'),
+    ('is not one this guard knows', OTHER, 'payload'),
+    ('missing -- run /cct:sync-template', OTHER, 'missing-lib'),
+    ('is present but corrupt', OTHER, 'missing-lib'),
 )
+# Hang shapes (hooks/deny-hang-shapes.sh prints one fixed text per shape). `hang_shape_refusals` keys are from HANG_REASONS.
+HANG_HOOK = 'deny-hang-shapes'
+HANG_REASONS = ('heredoc', 'poll', 'cd', OTHER)
+HANG_REFUSALS = (  # (fixed substring of one `dh_refuse` text of the hook, reason)
+    ('a heredoc written into a file', 'heredoc'),
+    ("don't poll", 'poll'),
+    ('instead of a leading cd', 'cd'),
+)
+# Another tool's hook refuses a call while the machine is loaded; its record has no hook path and no `BLOCKED:` text.
+MACHINE_LOAD = 'machine-load'
+MACHINE_LOAD_NEEDLE = 'System under resource pressure'
+# The refusal texts the REAL hooks print, read by the self-test (a `dh_refuse "..."` / `bic_refuse "..."` call, a BIC_MSG= / BIC_FIX= text).
+DH_REFUSE_RE = re.compile(r'\bdh_refuse "((?:[^"\\]|\\.)*)"')
+BIC_REFUSE_RE = re.compile(r'\bbic_refuse "(?!\$\w+")((?:[^"\\]|\\.)*)"|\bBIC_(?:MSG|FIX)="((?:[^"\\]|\\.)*)"'
+                           r'|echo "BLOCKED: backlog-item-check: ((?:[^"\\]|\\.)*)"')
+BIC_REFUSE_VAR_RE = re.compile(r'\bbic_refuse "\$(\w+)"')  # a whole-variable argument, which BIC_REFUSE_RE skips
+# hooks/lib/git-cmd.sh prints these under the CALLING hook's name (gc_dir_rule, called by backlog-item-check). Its
+# other BLOCKED texts carry no hook name: the missing-json.sh, no-parser and payload texts cannot be reached from the
+# backlog hook (it checks the library and the payload first, under its own prefix); the $'...' quoting text of
+# gc_read_stdin can (called with --preparsed), this pattern does not see it, and its own BACKLOG_REFUSALS row maps it.
+GC_GATE_REFUSE_RE = re.compile(r'echo "BLOCKED: \$\{?\w+\}?: ((?:[^"\\]|\\.)*)"')
 # `Item: none` as a line of its own (a commit message or heredoc, optionally closed by a quote), as the last line
 # of a quoted -m text that starts with it, or as a quoted -m text of its own.
 ITEM_NONE_RE = re.compile(r'(?m)^[ \t]*Item: none[ \t]*["\']?[ \t]*\r?$|["\']Item: none(?:["\']|[ \t]*\r?$)')
@@ -106,10 +142,10 @@ CREATE_PR_TOOL = 'mcp__MCP_DOCKER__create_pull_request'
 FOLLOWUP_TYPES = {'cct:code-reviewer', 'code-reviewer', 'cct:tester', 'tester'}  # the agents whose report may carry a block
 # The shared JSON keys merge() handles: the header ones are not table rows. The self-test fails when
 # count() writes a key outside these, so a new measure cannot silently miss the merged table.
-HEADER_KEYS = {'schema', 'machine', 'since', 'until', 'claude_code_versions'}
-MEASURE_KEYS = {'spawns', 'start_models', 'step_ups', 'tokens_by_model', 'token_share', 'toolkit_use', 'hook_blocks', 'correction_candidates',
+HEADER_KEYS = {'schema', 'machine', 'since', 'until', 'claude_code_versions', 'counter_version'}
+MEASURE_KEYS = {'spawns', 'start_models', 'starts_above', 'tokens_by_agent', 'step_ups', 'tokens_by_model', 'token_share', 'toolkit_use', 'hook_blocks', 'correction_candidates',
                 'correction_kinds', 'notes', 'notes_malformed', 'jev', 'unreadable_files',
-                'backlog_item_none', 'backlog_refusals', 'followups'}
+                'backlog_item_none', 'backlog_refusals', 'followups', 'hang_shape_refusals', 'typed_user_rows'}
 SURFACE_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}')  # a name, never a path
 
 
@@ -187,6 +223,56 @@ def ladder_model(name, allowed=LADDER):
     """A model name from a step-up note when it is on the ladder (or in `allowed`), else the
     norm_model answer ('other-model' for anything that is not a known `claude-...` name)."""
     return name if name in allowed else norm_model(name)
+
+
+def rung(model):
+    """The place of a model on LADDER, an alias (`opus`) or a full id (`claude-opus-5-5`), else None."""
+    if model in LADDER:
+        return LADDER.index(model)
+    hit = re.search(r'(?<![a-z])(%s)(?![a-z])' % '|'.join(LADDER), norm_model(model))
+    return LADDER.index(hit.group(1)) if hit else None
+
+
+def file_model(path):
+    """The ladder word of the top-level `model:` line in the frontmatter (between the first two `---`
+    lines) of an agent file, else None (no file, no such line, `inherit`, a model off the ladder)."""
+    try:
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    if not lines or lines[0].strip() != '---':
+        return None
+    ends = [i for i, line in enumerate(lines) if i and line.strip() == '---']
+    for line in lines[1:ends[0]] if ends else ():
+        hit = re.match(r'model:[ \t]*(.*)$', line)
+        if hit:
+            place = rung(hit.group(1).strip())
+            return None if place is None else LADDER[place]
+    return None
+
+
+def own_models(toolkit_root, agent_names):
+    """-> {shared type key: ladder word}: the own model of each toolkit agent (see file_model) and of
+    `general-purpose`, which is the ladder's `sonnet`. A type without an own model has no entry."""
+    own = {'general-purpose': 'sonnet'}
+    for name in agent_names:
+        plugin, _, bare = name.rpartition(':')
+        base = os.path.join(toolkit_root, 'plugins', plugin, 'agents') if plugin else os.path.join(toolkit_root, 'agents')
+        model = file_model(os.path.join(base, bare + '.md'))
+        if model:
+            own[name if plugin else PLUGIN_PREFIX + name] = model
+    return own
+
+
+def counter_version(toolkit_root):
+    """The first word of the first line of <toolkit>/VERSION when it is a name (SURFACE_RE), else 'unknown'."""
+    try:
+        with open(os.path.join(toolkit_root, 'VERSION'), encoding='utf-8') as fh:
+            words = fh.readline().split()
+    except (OSError, ValueError):
+        return 'unknown'
+    return words[0] if words and SURFACE_RE.fullmatch(words[0]) else 'unknown'
 
 
 def cut_text(text):
@@ -295,7 +381,7 @@ def block_hook(text, is_error, refusals=()):
             return last.lower()[:-len('.sh')] if last.lower().endswith('.sh') else last.lower()
     hit = BLOCKED_RE.search(tail)
     if not hit:
-        return UNATTRIBUTED
+        return MACHINE_LOAD if MACHINE_LOAD_NEEDLE in text and 'BLOCKED: ' not in text else UNATTRIBUTED
     rest = tail[hit.start() + len('BLOCKED: '):]
     for prefix, hook in refusals:
         if rest.startswith(prefix):
@@ -310,6 +396,15 @@ def backlog_refusal(text):
         if needle in text:
             return '%s/%s' % (mode, reason)
     return '%s/%s' % (OTHER, OTHER)
+
+
+def hang_shape_refusal(text):
+    """The reason (see HANG_REASONS) of a deny-hang-shapes refusal text, `other` when no fixed substring matches.
+    Only the reason leaves this function, never the text."""
+    for needle, reason in HANG_REFUSALS:
+        if needle in text:
+            return reason
+    return OTHER
 
 
 def has_followups(text):
@@ -331,10 +426,17 @@ def item_none(name, inp):
         and ITEM_NONE_RE.search(command) is not None
 
 
+def human_text(typed):
+    """The stripped text of a typed user turn the correction filter can look at (not empty, not a `<` command or
+    reminder row), else None."""
+    text = (typed or '').strip()
+    return text if text and not text.startswith('<') else None
+
+
 def correction_text(typed):
     """The stripped text when a typed user turn reads as a correction, else None."""
-    text = (typed or '').strip()
-    return text if text and not text.startswith('<') and CORRECTION_RE.match(text) else None
+    text = human_text(typed)
+    return text if text and CORRECTION_RE.match(text) else None
 
 
 def assistant_text(msg):
@@ -372,11 +474,14 @@ def scan(rows, since, until, refusals=(), step_ups=False):
     (a file read, a command's output), in typed text or in an assistant's words is a quote.
     A message split over several rows repeats its usage, so usage is kept once per message id.
     backlog [`<mode>/<reason>` of each real denial by hooks/backlog-item-check.sh, see backlog_refusal],
+    hang_shapes [the reason of each real denial by hooks/deny-hang-shapes.sh, see hang_shape_refusal],
+    typed_rows [the number of in-window user rows with typed text (see human_text) that are not isMeta, before the question exemption],
     followups [the number of Agent results, from a reviewer or tester call, that hold a non-empty
-    `Follow-ups:` block]. Both are counts: no refusal or report text is kept.
+    `Follow-ups:` block]. All are counts: no refusal or report text is kept.
     """
     out = {'first_day': None, 'first_model': None, 'versions': {}, 'usage': {}, 'calls': [],
-           'commands': [], 'blocks': [], 'corrections': [], 'step_ups': [], 'backlog': [], 'followups': 0}
+           'commands': [], 'blocks': [], 'corrections': [], 'step_ups': [], 'backlog': [], 'hang_shapes': [], 'typed_rows': 0,
+           'followups': 0}
     asked = False  # the latest assistant text, in or out of the window, ends in a question mark and no typed, non-isMeta row has followed
     spawned = {}  # tool_use id -> subagent_type of each Agent call seen so far, in or out of the window
     for i, row in enumerate(rows):
@@ -420,11 +525,14 @@ def scan(rows, since, until, refusals=(), step_ups=False):
                     out['blocks'].append(hook)
                 if hook == BACKLOG_HOOK:
                     out['backlog'].append(backlog_refusal(text))
+                if hook == HANG_HOOK:
+                    out['hang_shapes'].append(hang_shape_refusal(text))
                 if spawned.get(use_id) in FOLLOWUP_TYPES and has_followups(text):
                     out['followups'] += 1
             command = command_name(typed) if typed else None
             if command:
                 out['commands'].append(command)
+            out['typed_rows'] += bool(human_text(typed) and not row.get('isMeta'))
             text = None if row.get('isMeta') or asked else correction_text(typed)
             asked = asked and not (typed and not row.get('isMeta'))  # only the typed row that directly answers the question is exempt
             if text:
@@ -465,9 +573,13 @@ def agent_type_of(sub_path, agent_names):
 
 
 def type_key(name, agent_names):
-    """The shared key of an agent type: a toolkit agent (`cct:<name>` or a repo-held `<plugin>:<name>`) or a built-in passes through,
-    anything else is 'other'."""
-    return name if name in BUILTIN_AGENTS or toolkit_name(name, agent_names) else OTHER
+    """The shared key of an agent type: a toolkit agent (`cct:<name>` or a repo-held `<plugin>:<name>`) or a built-in passes through;
+    an unprefixed name equal to a toolkit agent's bare name is `project-local <name>`; anything else is 'other'."""
+    if name in BUILTIN_AGENTS or toolkit_name(name, agent_names):
+        return name
+    if ':' not in name and name in {n.rpartition(':')[2] for n in agent_names}:
+        return 'project-local ' + name
+    return OTHER
 
 
 def _zero():
@@ -576,17 +688,35 @@ def inputs_line(clone_roots):
         len(roots), found('.claude', 'improvement-notes.jsonl'), found('.git', 'jev', 'events', '*.json'))
 
 
+def unique_records(paths):
+    """One path per file name: a resumed session's folder holds copies of its parent's records (B-34).
+    The largest copy wins, a tie goes to the first in sorted order, an unreadable size counts as -1."""
+    best = {}
+    for path in sorted(paths):
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = -1
+        name = os.path.basename(path)
+        if name not in best or size > best[name][0]:
+            best[name] = (size, path)
+    return sorted(path for _, path in best.values())
+
+
 def count(projects_root, clone_roots, toolkit_root, since, until, machine):
     """Count one machine's transcripts in [since, until], plus the notes and Jev events under the
     clone roots. -> (shared, local)."""
     skill_names, agent_names = toolkit_names(toolkit_root)
     use = {'skills': {n: 0 for n in skill_names}, 'agents': {n: 0 for n in agent_names}}
     versions, spawns, by_model, per_project, step_ups = {}, {}, {}, {}, {}
+    above, by_agent = {}, {}
+    own = own_models(toolkit_root, agent_names)
     share = {'main': _zero(), 'sub': _zero()}
     hook_names = toolkit_hooks(toolkit_root)
     refusals = refusal_table(toolkit_root, hook_names)
     hook_blocks, local_hooks, corrections = {}, {}, []
     backlog_refusals, backlog_item_none, followups = {}, 0, 0
+    hang_shapes, typed_rows = {}, 0
     unreadable = 0
     clone_roots = list(dict.fromkeys(os.path.realpath(os.path.expanduser(r)) for r in clone_roots))
     for slug in sorted(os.listdir(projects_root)):
@@ -595,7 +725,7 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
             continue
         local = per_project[slug] = {'spawns': {}, 'tokens': 0}
         files = [(p, False) for p in glob.glob(os.path.join(pdir, '*.jsonl'))]
-        files += [(p, True) for p in glob.glob(os.path.join(pdir, '*', 'subagents', 'agent-*.jsonl'))]
+        files += [(p, True) for p in unique_records(glob.glob(os.path.join(pdir, '*', 'subagents', 'agent-*.jsonl')))]
         for path, is_sub in sorted(files):
             try:
                 rows = load_rows(path)
@@ -603,6 +733,8 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
                 unreadable += 1
                 continue
             s = scan(rows, since, until, refusals, step_ups=not is_sub)
+            if is_sub:
+                atype, verbatim = agent_type_of(path, agent_names)
             for v, n in s['versions'].items():
                 versions[v] = versions.get(v, 0) + n
             for model, tok in s['usage'].values():
@@ -611,15 +743,20 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
                     local['tokens'] += tok[f]
                     if model:
                         by_model.setdefault(model, _zero())[f] += tok[f]
+                    if is_sub:
+                        by_agent.setdefault(atype, _zero())[f] += tok[f]
             for hook in s['blocks']:
-                key = hook if hook in hook_names else OTHER  # a project's own hook name stays local
+                key = hook if hook in hook_names or hook == MACHINE_LOAD else OTHER  # a project's own hook name stays local; MACHINE_LOAD is a fixed word
                 hook_blocks[key] = hook_blocks.get(key, 0) + 1
                 local_hooks[hook] = local_hooks.get(hook, 0) + 1
             for key in s['backlog']:  # main and subagent transcripts alike: a denial or a trailer is in the one that made it
                 backlog_refusals[key] = backlog_refusals.get(key, 0) + 1
+            for key in s['hang_shapes']:
+                hang_shapes[key] = hang_shapes.get(key, 0) + 1
             followups += s['followups']
             backlog_item_none += sum(item_none(name, inp) for name, inp in s['calls'])
             if not is_sub:  # a subagent's user rows are its parent's prompts, not the user's words
+                typed_rows += s['typed_rows']
                 corrections += [{'project': slug, 'ts': ts, 'text': cut_text(text)} for ts, text in s['corrections']]
             for kind, was, then in s['step_ups']:
                 move = '%s->%s' % (ladder_model(was), ladder_model(then or USER, LADDER + (USER,)))
@@ -641,19 +778,23 @@ def count(projects_root, clone_roots, toolkit_root, since, until, machine):
                     names[key] += 1
             if is_sub and s['first_day'] and in_window(s['first_day'], since, until):
                 model = s['first_model'] or 'unknown'
-                key, verbatim = agent_type_of(path, agent_names)
-                by_type = spawns.setdefault(key, {})
+                by_type = spawns.setdefault(atype, {})
                 by_type[model] = by_type.get(model, 0) + 1
+                if atype in own and rung(model) is not None and rung(model) > rung(own[atype]):
+                    move = '%s->%s' % (own[atype], LADDER[rung(model)])
+                    above.setdefault(atype, {})[move] = above.get(atype, {}).get(move, 0) + 1
                 local['spawns'][verbatim] = local['spawns'].get(verbatim, 0) + 1
     main_total, sub_total = sum(share['main'].values()), sum(share['sub'].values())
     share['sub_share'] = round(sub_total / (main_total + sub_total), 4) if main_total + sub_total else 0.0
     known = toolkit_surfaces(toolkit_root, skill_names, agent_names, hook_names)
     notes, local_notes, notes_malformed, notes_unreadable = read_notes(clone_roots, known, since, until)
     shared = {'schema': SCHEMA, 'machine': machine, 'since': since, 'until': until,
+              'counter_version': counter_version(toolkit_root),
               'claude_code_versions': versions, 'spawns': spawns, 'start_models': spawns, 'step_ups': step_ups,
-              'tokens_by_model': by_model,
+              'starts_above': above, 'tokens_by_model': by_model, 'tokens_by_agent': by_agent,
               'token_share': share, 'toolkit_use': use, 'hook_blocks': hook_blocks,
               'backlog_item_none': backlog_item_none, 'backlog_refusals': backlog_refusals, 'followups': followups,
+              'hang_shape_refusals': hang_shapes, 'typed_user_rows': typed_rows,
               'correction_candidates': len(corrections), 'notes': notes, 'notes_malformed': notes_malformed,
               'jev': jev_counts(clone_roots, since, until), 'unreadable_files': unreadable + notes_unreadable}
     return shared, {'per_project': per_project, 'corrections': corrections, 'notes': local_notes,
@@ -676,11 +817,17 @@ def copy_fixture_clones(dest):
         os.rename(path, os.path.join(os.path.dirname(path), '.git'))
 
 
-def leak_probes(shared, local):
+def leak_probes(shared, local, toolkit_bare_names=()):
     """Lines for every private fixture string found in the shared JSON, with a control for each that
     proves the probe can see the string where it is allowed to be."""
     bad = []
     flat_shared, flat_local = json.dumps(shared), json.dumps(local)
+    for key in ('starts_above', 'tokens_by_agent', 'start_models', 'step_ups'):  # keys built from agent types
+        for kind in shared.get(key, {}):
+            if kind.startswith('project-local ') and kind[len('project-local '):] not in toolkit_bare_names:
+                bad.append('/shared/%s: project-local for a name the toolkit does not ship (%r)' % (key, kind))
+    if OTHER not in shared.get('tokens_by_agent', {}):  # control: the project-only agent's tokens are there, under `other`
+        bad.append('CONTROL FAILED: tokens_by_agent has no `other` row for the project-only agent')
     # (string, why it must not be shared, whether it must be in the local file)
     for needle, what, in_local in (
             ('alpha-db-expert', 'a project-specific agent type', True),
@@ -734,30 +881,45 @@ def measures(data):
             return 'other-model->other-model'
         return '%s->%s' % (ladder_model(sides[0]), ladder_model(sides[1], LADDER + (USER,)))
 
+    def safe_type(kind):  # a type key of a hand-made file must not carry free text or a path into a label
+        if isinstance(kind, str) and kind.startswith('project-local '):
+            return kind if HOOK_NAME_RE.fullmatch(kind[len('project-local '):]) else OTHER
+        return kind if isinstance(kind, str) and SURFACE_RE.fullmatch(kind) else OTHER
+
     # `spawns` is the older name of `start_models`: a file that has both is counted once, under the new name.
     starts = data['start_models'] if 'start_models' in data else data.get('spawns')
     for kind, by_model in _dict(starts).items():
         for model, n in _dict(by_model).items():
-            add('start_models %s %s' % (kind, safe_model(model)), n)
+            add('start_models %s %s' % (safe_type(kind), safe_model(model)), n)
     for kind, by_move in _dict(data.get('step_ups')).items():
         for move, n in _dict(by_move).items():
-            add('step_ups %s %s' % (kind, safe_move(move)), n)
+            add('step_ups %s %s' % (safe_type(kind), safe_move(move)), n)
+    for kind, by_move in _dict(data.get('starts_above')).items():
+        for move, n in _dict(by_move).items():
+            add('starts_above %s %s' % (safe_type(kind), safe_move(move)), n)
+    for kind, by_field in _dict(data.get('tokens_by_agent')).items():
+        for field, n in _dict(by_field).items():
+            if field in {f for f, _ in TOKEN_FIELDS}:
+                add('tokens_by_agent %s %s' % (safe_type(kind), field), n)
     for model, by_field in _dict(data.get('tokens_by_model')).items():
         for field, n in _dict(by_field).items():
-            add('tokens %s %s' % (safe_model(model), field), n)
-    for word, key in (('skill', 'skills'), ('agent', 'agents')):
+            if field in {f for f, _ in TOKEN_FIELDS}:
+                add('tokens %s %s' % (safe_model(model), field), n)
+    for word, key in (('skill', 'skills'), ('agent_calls', 'agents')):
         for name, n in _dict(_dict(data.get('toolkit_use')).get(key)).items():
             rows['%s %s' % (word, name)] = num(n)
     for key in ('hook_blocks', 'jev'):
         for name, n in _dict(data.get(key)).items():
             rows['%s %s' % (key, name)] = num(n)
-    for key in ('correction_candidates', 'notes_malformed', 'unreadable_files', 'backlog_item_none', 'followups'):
+    for key in ('correction_candidates', 'typed_user_rows', 'notes_malformed', 'unreadable_files', 'backlog_item_none', 'followups'):
         rows[key] = num(data.get(key))
     for key, n in _dict(data.get('backlog_refusals')).items():  # a hand-made file: only listed modes and reasons
         sides = key.split('/') if isinstance(key, str) else []
         mode, reason = sides if len(sides) == 2 else (OTHER, OTHER)
         add('backlog_refusals %s/%s' % (mode if mode in BACKLOG_MODES else OTHER,
                                          reason if reason in BACKLOG_REASONS else OTHER), n)
+    for reason, n in _dict(data.get('hang_shape_refusals')).items():  # a hand-made file: only listed reasons
+        add('hang_shapes %s' % (reason if reason in HANG_REASONS else OTHER), n)
     kinds = data.get('correction_kinds')
     for item in kinds if isinstance(kinds, list) else []:
         if isinstance(item, dict) and isinstance(item.get('kind'), str):
@@ -834,6 +996,9 @@ def merge(paths):
         out.append('windows differ: %s' % '; '.join(
             '%s %s..%s' % (cell(x), machines[x]['data']['since'], machines[x]['data'].get('until') or 'open')
             for x in labels))
+    counters = {v if isinstance(v, str) and SURFACE_RE.fullmatch(v) else 'unknown'
+                for v in (m['data'].get('counter_version') for m in machines.values())}
+    out.append('counter versions: %s' % (', '.join(sorted(counters)) or '-'))
     out += ['', '| %s |' % ' | '.join(['measure'] + [cell(x) for x in labels] + ['total']),
             '| %s |' % ' | '.join(['---'] + ['---:'] * (len(labels) + 1))]
     main_sum, sub_sum = sum(m['main'] for m in machines.values()), sum(m['sub'] for m in machines.values())
@@ -882,7 +1047,7 @@ def merge_checks():
         if 'windows differ' in one:
             bad.append('/merge: one machine reports differing windows')
         if '\nwindow: 2026-11-01 .. 2026-12-06\nwindows differ: linux-aaaaaa 2026-11-01..2026-11-30; ' \
-                'windows-bbbbbb 2026-11-08..2026-12-06\n\n' not in want:
+                'windows-bbbbbb 2026-11-08..2026-12-06\ncounter versions: 7.2.1, unknown\n\n' not in want:
             bad.append('/merge: the fixture inbox differs in window but expected-merge.md has no windows-differ line')
         with tempfile.TemporaryDirectory() as tmp:  # one window on two machines: no windows-differ line
             write_json(os.path.join(tmp, 'a.json'), fixture('linux-aaaaaa.json'))
@@ -920,6 +1085,29 @@ def merge_checks():
                 bad.append('/merge: a huge sub_share, an odd version key or a bad date is not handled')
             if 'v 1 2' not in got.split('\n')[0] or not got.split('\n')[1].startswith('window: '):
                 bad.append('/merge: a version with a pipe or a newline breaks the header line')
+        if 'counter versions: 7.2.1, unknown\n' not in want or 'counter versions: unknown\n' not in one:
+            bad.append('/merge: the counter versions line is missing, or a file without the key does not read unknown')
+        with tempfile.TemporaryDirectory() as tmp:  # a hand-made file: free text in a version, a project-local label or an own-model move
+            hand = fixture('windows-bbbbbb.json', counter_version='7.2.1\n|x')
+            hand['start_models'] = {'project-local ZZ free text|x': {'claude-sonnet-5-5': 2}, 'project-local coder': {'unknown': 1}}
+            hand['starts_above'] = {'project-local ZZ free text': {'sonnet->corp.example.com': 1, 'not a move': 1}}
+            hand['tokens_by_agent'] = {'general-purpose': {'input': 1, 'ZZ-free-field': 5, 'cache_write': 2}}
+            hand['step_ups'] = {'project-local ZZ free': {'sonnet->opus': 1}}
+            hand['tokens_by_agent']['project-local ZZ free'] = {'output': 1}
+            hand['tokens_by_model'] = {'claude-opus-5-5': {'/home/u/git/ZZpathfield': 2}}  # a path as a token field name
+            for key in ('/home/u/git/ZZsecretproj', 'ZZ free text agent'):  # a bare path, free text: not a type name
+                hand['start_models'][key] = {'claude-haiku-5-5': 1}
+                hand['step_ups'][key] = {'sonnet->opus': 1}
+                hand['starts_above'][key] = {'sonnet->opus': 1}
+                hand['tokens_by_agent'][key] = {'output': 1}
+            write_json(os.path.join(tmp, 'a.json'), hand)
+            got = merge(inbox_paths(tmp))
+            if 'ZZ' in got or 'corp.example' in got or 'counter versions: unknown\n' not in got \
+                    or '| start_models other claude-sonnet-5-5 | 2 | 2 |' not in got \
+                    or '| start_models project-local coder unknown | 1 | 1 |' not in got \
+                    or '| starts_above other sonnet->other-model | 1 | 1 |' not in got \
+                    or '| tokens_by_agent general-purpose cache_write | 2 | 2 |' not in got:
+                bad.append('/merge: a hand-made version, project-local label, own-model move or token field reaches the table')
         with tempfile.TemporaryDirectory() as tmp:  # a model key from an older or hand-made file is normalised
             leaky = fixture('windows-bbbbbb.json')
             leaky['tokens_by_model'] = {'other-model': {'input': 1, 'cache_read': 0, 'output': 0},
@@ -950,6 +1138,12 @@ def merge_checks():
                     or '| backlog_refusals file/other | 3 | 3 |' not in got \
                     or '| backlog_refusals other/other | 3 | 3 |' not in got:
                 bad.append('/merge: a backlog refusal key is not normalised and summed, or a free text reaches the table')
+            leaky['hang_shape_refusals'] = {'poll': 2, 'ZZ-free-text': 3, 'corp.example': 1, 'other': 1}
+            write_json(os.path.join(tmp, 'a.json'), leaky)
+            got = merge(inbox_paths(tmp))
+            if 'corp.example' in got or 'ZZ-free-text' in got or '| hang_shapes poll | 2 | 2 |' not in got \
+                    or '| hang_shapes other | 5 | 5 |' not in got:
+                bad.append('/merge: a hang-shape reason is not normalised and summed, or a free text reaches the table')
     except Exception as exc:  # a crash must read as a failed test, not a traceback
         bad.append('/merge: exception %s: %s' % (type(exc).__name__, exc))
     return bad
@@ -1004,14 +1198,56 @@ def self_test():
         bad.append('/merge: toolkit_use has keys merge() does not handle: %s' % sorted(set(shared['toolkit_use'])))
     # compare() ignores keys the expectation lacks; these maps must hold exactly the expected keys,
     # all the way down (so "one model per spawn" is pinned too).
-    for key in ('claude_code_versions', 'spawns', 'start_models', 'step_ups', 'tokens_by_model', 'toolkit_use', 'hook_blocks',
-                'backlog_refusals', 'notes', 'jev'):
+    for key in ('claude_code_versions', 'spawns', 'start_models', 'starts_above', 'step_ups', 'tokens_by_model', 'tokens_by_agent', 'toolkit_use', 'hook_blocks',
+                'backlog_refusals', 'hang_shape_refusals', 'notes', 'jev'):
         bad += key_diffs(shared.get(key), expected[key], '/' + key)
-    want_local = {'-home-u-git-alpha': {'spawns': {'cct:coder': 1, 'Explore': 1, 'alpha-db-expert': 1, 'unknown': 2},
-                                        'tokens': 9127}}
+    want_local = {'-home-u-git-alpha': {'spawns': {'cct:coder': 2, 'Explore': 1, 'alpha-db-expert': 1, 'unknown': 2,
+                                                   'general-purpose': 2, 'coder': 1, 'web-fetch': 1},
+                                        'tokens': 11414}}
     if local['per_project'] != want_local:
         bad.append('/per_project: got %s' % local['per_project'])
-    bad += leak_probes(shared, local)
+    # B-34: one record per file name in a project; the largest copy wins, a tie goes to the first in sorted order,
+    # an unreadable size counts as -1.
+    with tempfile.TemporaryDirectory() as tmp:
+        def rec(folder, name, size):
+            d = os.path.join(tmp, folder)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, name), 'wb') as fh:
+                fh.write(b'x' * size)
+            return os.path.join(d, name)
+        a1, b1 = rec('a', 'agent-1.jsonl', 5), rec('b', 'agent-1.jsonl', 9)
+        a2, b2 = rec('a', 'agent-2.jsonl', 4), rec('b', 'agent-2.jsonl', 4)
+        a3 = rec('a', 'agent-3.jsonl', 1)
+        gone = os.path.join(tmp, 'a', 'agent-4.jsonl')
+        b4 = rec('b', 'agent-4.jsonl', 0)
+        for what, paths, want in (
+                ('the largest of one name', [a1, b1], [b1]),
+                ('equal sizes: the first in sorted order', [b2, a2], [a2]),
+                ('different names are all kept', [a3, a1], sorted([a3, a1])),
+                ('a winner from a later folder keeps the result sorted', [a1, a3, b1], [a3, b1]),
+                ('an unreadable size loses to a readable one', [gone, b4], [b4]),
+                ('an unreadable size alone is kept', [gone], [gone])):
+            got = unique_records(paths)
+            if got != want:
+                bad.append('/unique_records: %s: want %r, got %r' % (what, want, got))
+    # the type of a record is read from the meta file beside the copy that is counted (the longest), not another copy's
+    with tempfile.TemporaryDirectory() as tmp:
+        def sub(folder):
+            return os.path.join(tmp, 'projects', 'proj', folder, 'subagents')
+        row = {'type': 'assistant', 'timestamp': '2026-11-10T10:00:00Z',
+               'message': {'id': 'm1', 'role': 'assistant', 'model': 'claude-sonnet-5-5', 'content': 'x'}}
+        for folder, rows, meta in (('s1', [row], True), ('s2', [row, dict(row, timestamp='2026-11-10T10:01:00Z')], False)):
+            os.makedirs(sub(folder))
+            with open(os.path.join(sub(folder), 'agent-x.jsonl'), 'w', encoding='utf-8') as fh:
+                fh.write(''.join(json.dumps(r) + '\n' for r in rows))
+            if meta:
+                with open(os.path.join(sub(folder), 'agent-x.meta.json'), 'w', encoding='utf-8') as fh:
+                    fh.write('{"agentType": "cct:coder"}')
+        got = count(os.path.join(tmp, 'projects'), [tmp], os.path.join(FIXTURES, 'toolkit'),
+                    '2026-11-01', '2026-11-30', 'fixture')[0]['start_models']
+        if got != {'unknown': {'claude-sonnet-5-5': 1}}:
+            bad.append('/count: the meta is not read beside the counted copy: got %s' % got)
+    bad += leak_probes(shared, local, {n.rpartition(':')[2] for n in toolkit_names(os.path.join(FIXTURES, 'toolkit'))[1]})
     # v7.0.0: a language plugin's agent counts by `<plugin>:<name>` (the plugin is the folder under plugins/);
     # a name the repo's own files do not hold stays 'other'.
     fixture_agents = toolkit_names(os.path.join(FIXTURES, 'toolkit'))[1]
@@ -1026,6 +1262,68 @@ def self_test():
             (OTHER, type_key('foo-tools:foo-coder', fixture_agents), 'an unknown plugin agent as a spawn type')):
         if got != want:
             bad.append('/plugin agents: %s: want %r, got %r' % (what, want, got))
+    # B-35: ladder places of aliases and full ids, own models from the agent files' frontmatter, project-local types
+    for model, want in (('opus', 2), ('claude-opus-5-5', 2), ('claude-opus-5-5[1m]', 2), ('claude-3-5-sonnet-20241022', 1),
+                        ('us.anthropic.claude-haiku-5-5-v1:0', 0), ('claude-fable-5', 3), ('inherit', None), ('unknown', None),
+                        ('other-model', None), ('claude-instant-1', None), ('claude-gateway.corp.example.com', None)):
+        if rung(model) != want:
+            bad.append('/rung(%r): want %s, got %s' % (model, want, rung(model)))
+    # the fixture coder.md names a full id (it maps to sonnet); dotnet-coder says `inherit` in its frontmatter and
+    # `model: opus` in its body (no entry); Explore.md has no frontmatter at all
+    if own_models(os.path.join(FIXTURES, 'toolkit'), fixture_agents) != {'general-purpose': 'sonnet', 'cct:coder': 'sonnet'}:
+        bad.append('/own_models: got %s' % own_models(os.path.join(FIXTURES, 'toolkit'), fixture_agents))
+    with tempfile.TemporaryDirectory() as tmp:
+        for text, want, what in (('---\nmodel: opus\n---\n', 'opus', 'an alias'),
+                                 ('---\nname: x\nmodel: "opus"\n---\n', None, 'a quoted alias (never guess)'),
+                                 ('---\n  model: opus\n---\n', None, 'an indented line'),
+                                 ('---\nname: x\n---\nmodel: opus\n', None, 'a line after the frontmatter'),
+                                 ('---\nmodel: opus\n', None, 'a frontmatter that never closes'),
+                                 ('model: opus\n---\n', None, 'no opening line'),
+                                 ('---\nmodel: gpt-x\n---\n', None, 'a model off the ladder')):
+            path = os.path.join(tmp, 'a.md')
+            with open(path, 'w', encoding='utf-8', newline='\n') as fh:
+                fh.write(text)
+            if file_model(path) != want:
+                bad.append('/file_model(%s): want %s, got %s' % (what, want, file_model(path)))
+        if file_model(os.path.join(tmp, 'missing.md')) is not None:
+            bad.append('/file_model: a missing file must give None')
+    with tempfile.TemporaryDirectory() as tmp:  # a plugin agent's own model: keyed `<plugin>:<name>`, read from plugins/<plugin>/agents/
+        os.makedirs(os.path.join(tmp, 'plugins', 'p', 'agents'))
+        with open(os.path.join(tmp, 'plugins', 'p', 'agents', 'a.md'), 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write('---\nmodel: opus\n---\n')
+        got = own_models(tmp, toolkit_names(tmp)[1])
+        if got != {'general-purpose': 'sonnet', 'p:a': 'opus'}:
+            bad.append('/own_models: a plugin agent: got %s' % got)
+    with tempfile.TemporaryDirectory() as tmp:  # a start below the own model is not "above"
+        d = os.path.join(tmp, 'projects', 'proj', 's1', 'subagents')
+        os.makedirs(d)
+        with open(os.path.join(d, 'agent-x.jsonl'), 'w', encoding='utf-8') as fh:
+            fh.write(json.dumps({'type': 'assistant', 'timestamp': '2026-11-10T10:00:00Z',
+                                 'message': {'id': 'm1', 'role': 'assistant', 'model': 'claude-haiku-5-5', 'content': 'x'}}) + '\n')
+        with open(os.path.join(d, 'agent-x.meta.json'), 'w', encoding='utf-8') as fh:
+            fh.write('{"agentType": "general-purpose"}')
+        got = count(os.path.join(tmp, 'projects'), [tmp], os.path.join(FIXTURES, 'toolkit'),
+                    '2026-11-01', '2026-11-30', 'fixture')[0]
+        if got['start_models'] != {'general-purpose': {'claude-haiku-5-5': 1}} or got['starts_above'] != {}:
+            bad.append('/count: a start below the own model: got %s, %s' % (got['start_models'], got['starts_above']))
+    with tempfile.TemporaryDirectory() as tmp:  # counter_version: the first word, a name only; no file is unknown
+        for text, want in ((None, 'unknown'), ('7.2.1 extra words\n', '7.2.1'), ('/home/u/git/x 7.2.1\n', 'unknown')):
+            if text is not None:
+                with open(os.path.join(tmp, 'VERSION'), 'w', encoding='utf-8') as fh:
+                    fh.write(text)
+            if counter_version(tmp) != want:
+                bad.append('/counter_version(%r): want %s, got %s' % (text, want, counter_version(tmp)))
+    for want, got, what in (
+            ('project-local coder', type_key('coder', fixture_agents), 'an unprefixed toolkit agent name'),
+            ('project-local dotnet-coder', type_key('dotnet-coder', fixture_agents), 'the bare name of a plugin agent'),
+            (OTHER, type_key('alpha-db-expert', fixture_agents), 'a name the toolkit does not ship'),
+            (OTHER, type_key('x:coder', fixture_agents), 'a prefixed name that is not the toolkit\'s'),
+            (OTHER, type_key('coder ', fixture_agents), 'a name that only starts like a toolkit agent'),
+            ('Explore', type_key('Explore', fixture_agents), 'a built-in that is also a toolkit file'),
+            ('web-fetch', type_key('web-fetch', fixture_agents), 'a built-in'),
+            ('cct:coder', type_key('cct:coder', fixture_agents), 'a toolkit agent')):
+        if got != want:
+            bad.append('/type_key: %s: want %r, got %r' % (what, want, got))
     # v6.3: a skill in an optional plugin counts by `<plugin>:<name>` (the plugin is the folder under plugins/);
     # a name the repo's own files do not hold stays unknown, and so does the old cct: name of a moved skill.
     fixture_skills = toolkit_names(os.path.join(FIXTURES, 'toolkit'))[0]
@@ -1111,9 +1409,9 @@ def self_test():
             bad.append('/num(%r): want 0, got %s' % (value, num(value)))
     if num(7) != 7 or num(7.9) != 7:
         bad.append('/num: a finite number must pass through')
-    if sorted(local.get('hook_blocks', {}).items()) != [('<unattributed>', 1), ('backlog-item-check', 13),
-                                                        ('deny-hang-shapes', 2), ('gate-before-merge', 4),
-                                                        ('other', 1), ('seal-guard', 1)]:
+    if sorted(local.get('hook_blocks', {}).items()) != [('<unattributed>', 1), ('backlog-item-check', 18),
+                                                        ('deny-hang-shapes', 5), ('gate-before-merge', 4),
+                                                        ('machine-load', 1), ('other', 1), ('seal-guard', 1)]:
         bad.append('/local/hook_blocks: got %s' % local.get('hook_blocks'))
     pre = 'PreToolUse:Bash hook error: '
     fixture_hooks = os.path.join(FIXTURES, 'toolkit')
@@ -1143,6 +1441,15 @@ def self_test():
             (pre + '[command hook 3]: BLOCKED: seal-guard.sh: no', True, 'seal-guard'),
             (pre + '[command hook 4]: BLOCKED: No gate artifact found.', True, 'no'),
             (pre + '[inline]: refused', True, '<unattributed>'),
+            ('PreToolUse:Bash hook error: System under resource pressure (red): mem_avail_mb 7144 <= 8192; holding red: 1/3', True,
+             MACHINE_LOAD),
+            (pre + '[command hook 2]: System under resource pressure (red): mem_avail_mb 7144', True, MACHINE_LOAD),
+            (pre + '[command hook 2]: BLOCKED: System under resource pressure (red)', True, 'system'),
+            ('PreToolUse:Bash hook error: BLOCKED: foo: System under resource pressure (red)', True, '<unattributed>'),
+            (pre + '[f="${P}/hooks/seal-guard.sh"; bash "$f"]: System under resource pressure (red)', True, 'seal-guard'),
+            ('PreToolUse:Bash hook error: System under resource pressure (red)', False, None),
+            ('Error: System under resource pressure (red)', True, None),
+            ('     1\tSystem under resource pressure (a file read)', None, None),
             (pre + '[f="${P}/hooks/run-hook.sh"; [ -r "$f" ] || exit 2; exec "$f" deny-hang-shapes]: BLOCKED: use', True,
              'deny-hang-shapes'),
             (pre + '[bash "${P}/hooks/run-hook.sh" Gate-Before-Merge.sh]: BLOCKED: gate-before-merge refuses', True,
@@ -1170,13 +1477,59 @@ def self_test():
             ("the body of this gh pr create cannot be read from the command (--body, -b)", 'other/body-unreadable'),
             ("the body file '/x' holds a $, a backtick, a glob character or a leading ~, so this check cannot tell which file it is: use a plain path.",
              'other/body-unreadable'),
-            ('title holds a flag-shaped word (a word that starts with -): reword the title (write "to" instead of "->").', 'other/other'),
-            ('--base has no value: pass --base <branch>.', 'other/other'),
-            ('the hook payload did not parse, or no JSON parser (node, python3 or jq) is on PATH', 'other/other'),
-            ('hooks/lib/git-cmd.sh missing -- run /cct:sync-template step 6b', 'other/other'),
+            ('the title holds a flag-shaped word (a word that starts with -): reword the title (write "to" instead of "->").',
+             'other/title'),
+            ('--base has no value: pass --base <branch>.', 'other/command-shape'),
+            ('this command mentions gh pr together with create/new/merge; run gh pr create/merge alone', 'other/command-shape'),
+            ('a value flag (--base, --head) is given more than once, so this check cannot tell which value counts', 'other/command-shape'),
+            ('the hook payload did not parse, or no JSON parser (node, python3 or jq) is on PATH', 'other/payload'),
+            ("the tool input did not parse: cannot read the PR's head, base and body.", 'other/payload'),
+            ('the payload carries a command this guard could not read, so it cannot rule out a gh pr create', 'other/payload'),
+            ("tool 'x' is not one this guard knows (a Bash or PowerShell command)", 'other/payload'),
+            ('hooks/lib/git-cmd.sh missing -- run /cct:sync-template step 6b', 'other/missing-lib'),
+            ('hooks/lib/git-cmd.sh is present but corrupt (gc_current_branch undefined) -- refusing', 'other/missing-lib'),
+            ("the git gates cannot check $'...' or $\"...\" quoting -- use plain quotes, and printf for escapes.",
+             'other/command-shape'),
+            ("a script this command runs uses $'...' or $\"...\" quoting with a git or gh word -- the gates cannot check it",
+             'other/command-shape'),
+            ('a directory change in a command with gh pr merge cannot be checked -- use a single leading `cd <absolute dir> && ...`.',
+             'other/command-shape'),
+            ('a directory change in a command with commit cannot be checked -- use `git -C <dir> commit`, or a single leading `cd',
+             'other/command-shape'),
+            ('a text no table row holds', 'other/other'),
             ('', 'other/other')):
         if backlog_refusal(text) != want:
             bad.append('/backlog_refusal(%r): want %s, got %s' % (text[:50], want, backlog_refusal(text)))
+    for text, want in (('BLOCKED: deny-hang-shapes: a heredoc written into a file can hang', 'heredoc'),
+                       ("BLOCKED: deny-hang-shapes: don't poll: run the command", 'poll'),
+                       ('BLOCKED: deny-hang-shapes: use absolute paths or git -C <dir>, instead of a leading cd before', 'cd'),
+                       ('BLOCKED: deny-hang-shapes: use absolute paths', OTHER), ('', OTHER)):
+        if hang_shape_refusal(text) != want:
+            bad.append('/hang_shape_refusal(%r): want %s, got %s' % (text[:50], want, hang_shape_refusal(text)))
+    # the REAL hooks of the checkout this script lives in: every refusal text they print holds a fixed substring of its table,
+    # so a new refusal text cannot land in `other` unnoticed (the fixture toolkit's hooks are stubs)
+    real_hooks = os.path.join(os.path.dirname(HERE), 'hooks')
+    for name, call, table_needles in (('deny-hang-shapes.sh', DH_REFUSE_RE, [n for n, _ in HANG_REFUSALS]),
+                                      ('backlog-item-check.sh', BIC_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS]),
+                                      ('lib/git-cmd.sh', GC_GATE_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS])):
+        try:
+            with open(os.path.join(real_hooks, name), encoding='utf-8') as fh:
+                texts = [t for hit in call.finditer(fh.read()) for t in hit.groups() if t]
+        except OSError as exc:
+            bad.append('/real hook %s: %s' % (name, type(exc).__name__))
+            continue
+        if not texts:
+            bad.append('/real hook %s: no refusal text found, the pattern is stale' % name)
+        for t in texts:
+            if not any(needle in t for needle in table_needles):
+                bad.append('/real hook %s: a refusal text holds no fixed substring of the table: %r' % (name, t[:60]))
+        # BIC_REFUSE_RE skips `bic_refuse "$X"`: only variables whose assignments it reads may be passed that way
+        if name == 'backlog-item-check.sh':
+            with open(os.path.join(real_hooks, name), encoding='utf-8') as fh:
+                skipped = set(BIC_REFUSE_VAR_RE.findall(fh.read()))
+            if not skipped <= {'BIC_MSG', 'BIC_FIX'}:
+                bad.append('/real hook %s: bic_refuse is given a variable the self-test does not read: %s'
+                           % (name, sorted(skipped - {'BIC_MSG', 'BIC_FIX'})))
     for command, want in (('git commit -m "feat: x" -m "Item: none\nCo-Authored-By: A <a@b>"', True),
                           ('git commit -m "feat: x" -m "Item: none"', True),
                           ('git commit -m "$(cat <<\'EOF\'\nfeat: x\n\nItem: none\nCo-Authored-By: A <a@b>\nEOF\n)"', True),
