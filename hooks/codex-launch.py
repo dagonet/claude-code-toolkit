@@ -2,49 +2,72 @@
 """Run the toolkit plugins' own hook registrations under OpenAI Codex.
 
 Codex trusts only a machine-level hooks file, which calls this launcher once
-per event: `codex-launch.py <Event>` with the payload on stdin. The launcher
-reads the newest cached version of every enabled `dagonet` plugin, runs each
-registration of that event whose matcher matches, and merges the answers by
-Claude's hook contract (exit 2 / permissionDecision deny / decision block /
-additionalContext). The plugins' hooks.json stay the only registration source.
+per event: `codex-launch.py [--codex-home DIR] <Event>` with the payload on
+stdin. The launcher reads the newest cached version of every enabled `dagonet`
+plugin, runs each registration of that event whose matcher matches, and merges
+the answers by Claude's hook contract. The plugins' hooks.json stay the only
+registration source; a plugin that ships no hooks.json has no registrations.
 
-Fail-closed: on PreToolUse, no plugin found, an unreadable hooks.json, or a
-registration that fails or times out is exit 2. Other events warn and go on.
-Stdlib only, Python 3.11+. Never prints environment values.
+Codex blocks a tool on exit 2 + stderr (measured); a JSON deny is not measured
+there. So on PreToolUse a registration's `permissionDecision: "deny"` or
+`decision: "block"` answer leaves as exit 2 with its reason on stderr. On other
+events those answers are forwarded as JSON (exit 0). `additionalContext`
+values are joined by a blank line; on SessionStart and UserPromptSubmit the
+plain stdout of a registration that exited 0 is context too.
+
+Fail-closed on PreToolUse: no enabled plugin with a hooks.json, an unreadable
+hooks.json, an invalid matcher, a payload without a string tool_name, no bash,
+a registration that times out, one with `"onFailure": "block"` that exits
+other than 0/2, or any launcher error is exit 2. Other events warn on stderr
+and go on (exit 0). A registration exiting other than 0/2 without
+`onFailure: block` only warns. Stdlib only, Python 3.11+. Never prints
+environment values.
 """
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 MARKETPLACE = "dagonet"
 DEFAULT_TIMEOUT = 600
+TOOL_EVENTS = ("PreToolUse", "PostToolUse")
+PLAIN_CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit")
 # Codex tool name -> Claude tool names whose registrations also apply to it.
 ALIASES = {
     "apply_patch": ["Edit", "Write", "MultiEdit", "NotebookEdit"],
     "collaborationspawn_agent": ["Agent"],
 }
+ACTIVE = None  # the registration process running now, killed with its tree on a signal
 
 
 def warn(msg):
     print(f"codex-launch: {msg}", file=sys.stderr)
 
 
-def codex_home(argv):
-    if "--codex-home" in argv:
-        i = argv.index("--codex-home")
-        value = argv[i + 1]
-        del argv[i:i + 2]
-        return Path(value)
-    env = os.environ.get("CODEX_HOME")
-    return Path(env) if env else Path.home() / ".codex"
+def parse_args(argv):
+    """Return (codex home, event); ValueError on a bad command line."""
+    args = list(argv[1:])
+    home = None
+    if "--codex-home" in args:
+        i = args.index("--codex-home")
+        if i + 1 >= len(args):
+            raise ValueError("--codex-home needs a directory")
+        home = Path(args[i + 1])
+        del args[i:i + 2]
+    if len(args) != 1:
+        raise ValueError("usage: codex-launch.py [--codex-home DIR] <Event>")
+    if home is None:
+        env = os.environ.get("CODEX_HOME")
+        home = Path(env) if env else Path.home() / ".codex"
+    return home, args[0]
 
 
 def enabled_plugins(home):
+    import tomllib  # here, so Python < 3.11 lands in the guarded error path
     try:
         cfg = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
@@ -70,43 +93,48 @@ def newest_version_dir(home, plugin):
     return max(found)[1] if found else None
 
 
-def matches(matcher, subjects):
-    if matcher in (None, "", "*"):
-        return True
-    try:
-        return any(re.fullmatch(matcher, s) for s in subjects)
-    except re.error:
-        return False
-
-
-def registrations(plugin_dir, event):
-    """Yield (command, timeout, matcher) of one plugin; raises on bad hooks.json."""
-    data = json.loads((plugin_dir / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+def registrations(data, event):
+    """Return [(command, timeout, matcher, on_failure)] of one hooks.json; raises on a bad shape."""
+    if not isinstance(data, dict):
+        raise ValueError("not a JSON object")
+    regs = []
     for group in data.get("hooks", {}).get(event, []):
         for hook in group.get("hooks", []):
             if hook.get("type", "command") == "command" and hook.get("command"):
-                yield hook["command"], hook.get("timeout", DEFAULT_TIMEOUT), group.get("matcher")
+                timeout = hook.get("timeout", DEFAULT_TIMEOUT)
+                if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+                    raise ValueError(f"timeout is not a number: {timeout!r}"[:120])
+                regs.append((hook["command"], timeout, group.get("matcher"), hook.get("onFailure")))
+    return regs
 
 
-def run_one(command, timeout, plugin_dir, payload):
-    """Return (rc, stdout, stderr); rc None on timeout, -1 if it cannot start."""
+def kill_tree(proc):
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    else:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_one(bash, command, timeout, plugin_dir, payload):
+    """Return (rc, stdout, stderr); rc None on timeout. Raises OSError if it cannot start."""
+    global ACTIVE
     env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin_dir), PLUGIN_ROOT=str(plugin_dir))
-    posix = os.name == "posix"
-    try:
-        proc = subprocess.Popen(["bash", "-c", command], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env=env, start_new_session=posix)
-    except OSError as exc:
-        return -1, "", str(exc)
+    proc = subprocess.Popen([bash, "-c", command], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env, start_new_session=os.name == "posix")
+    ACTIVE = proc
     try:
         out, err = proc.communicate(payload, timeout=timeout)
     except subprocess.TimeoutExpired:
-        if posix:
-            os.killpg(proc.pid, signal.SIGKILL)
-        else:
-            proc.kill()
+        kill_tree(proc)
         proc.communicate()
         return None, "", ""
+    finally:
+        ACTIVE = None
     return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
@@ -118,22 +146,16 @@ def parse_json(text):
     return val if isinstance(val, dict) else None
 
 
-def finish(event, contexts):
-    if contexts:
-        out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n\n".join(contexts)}}
-        print(json.dumps(out, separators=(",", ":")))
-    return 0
+def matches(matcher, subjects):
+    """True if the matcher applies; raises re.error on an invalid one."""
+    if matcher in (None, "", "*"):
+        return True
+    return any(re.fullmatch(matcher, s) for s in subjects)
 
 
-def main(argv):
-    home = codex_home(argv)
-    if len(argv) < 2:
-        warn("usage: codex-launch.py [--codex-home DIR] <Event>")
-        return 2
-    event = argv[1]
+def main(home, event):
     closed = event == "PreToolUse"
     raw = sys.stdin.buffer.read()
-    payload = parse_json(raw.decode("utf-8", "replace")) or {}
 
     def problem(msg):
         if closed:
@@ -142,10 +164,33 @@ def main(argv):
         warn(msg)
         return 0
 
-    plugins = [(p, newest_version_dir(home, p)) for p in enabled_plugins(home)]
-    plugins = [(p, d) for p, d in plugins if d]
-    if not plugins:
-        return problem(f"no enabled {MARKETPLACE} toolkit plugin under {home}")
+    payload = parse_json(raw.decode("utf-8", "replace"))
+    if payload is None:
+        return problem("the event payload is not a JSON object")
+    if event in TOOL_EVENTS and not isinstance(payload.get("tool_name"), str):
+        return problem("the event payload has no string tool_name")
+
+    sources = []
+    for plugin in enabled_plugins(home):
+        pdir = newest_version_dir(home, plugin)
+        if not pdir:
+            continue
+        try:
+            text = (pdir / "hooks" / "hooks.json").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue  # a plugin without hooks.json registers nothing
+        except OSError as exc:
+            rc = problem(f"cannot read hooks.json of {plugin}: {exc}")
+            if rc:
+                return rc
+            continue
+        sources.append((plugin, pdir, text))
+    if not sources:
+        return problem(f"no enabled {MARKETPLACE} toolkit plugin with a hooks.json under {home}")
+
+    bash = shutil.which("bash")
+    if not bash:
+        return problem("bash not found on PATH")
 
     if event == "SessionStart":
         subjects = [str(payload.get("source", ""))]
@@ -154,38 +199,93 @@ def main(argv):
         subjects = [name] + ALIASES.get(name, [])
 
     contexts = []
-    for plugin, pdir in plugins:
+    for plugin, pdir, text in sources:
         try:
-            regs = list(registrations(pdir, event))
-        except (OSError, ValueError, AttributeError) as exc:
+            regs = registrations(json.loads(text), event)
+        except (ValueError, AttributeError, TypeError) as exc:
             rc = problem(f"cannot read hooks.json of {plugin}: {exc}")
             if rc:
                 return rc
             continue
-        for command, timeout, matcher in regs:
-            if not matches(matcher, subjects):
+        for command, timeout, matcher, on_failure in regs:
+            try:
+                if not matches(matcher, subjects):
+                    continue
+            except (re.error, TypeError) as exc:
+                rc = problem(f"invalid matcher {matcher!r} in {plugin}: {exc}"[:200])
+                if rc:
+                    return rc
                 continue
-            rc, out, err = run_one(command, timeout, pdir, raw)
+            try:
+                rc, out, err = run_one(bash, command, timeout, pdir, raw)
+            except OSError as exc:
+                res = problem(f"cannot start a {plugin} registration: {exc}")
+                if res:
+                    return res
+                continue
             if rc == 2:
                 sys.stderr.write(err)
                 return 2
             if rc != 0:
                 why = "timed out" if rc is None else f"failed (exit {rc})"
-                res = problem(f"a {plugin} registration {why}: {command[:80]}")
-                if res:
-                    return res
+                msg = f"a {plugin} registration {why}: {command[:80]}"
+                if rc is None or on_failure == "block":
+                    res = problem(msg)
+                    if res:
+                        return res
+                else:
+                    warn(msg)
                 continue
             ans = parse_json(out)
-            if not ans:
+            if ans is None:
+                if event in PLAIN_CONTEXT_EVENTS and out.strip():
+                    contexts.append(out.strip())
                 continue
-            spec = ans.get("hookSpecificOutput") or {}
-            if spec.get("permissionDecision") == "deny" or ans.get("decision") == "block":
+            spec = ans.get("hookSpecificOutput")
+            spec = spec if isinstance(spec, dict) else {}
+            denied = spec.get("permissionDecision") == "deny"
+            if denied or ans.get("decision") == "block":
+                if closed:
+                    reason = spec.get("permissionDecisionReason") if denied else ans.get("reason")
+                    print(str(reason) if reason else f"BLOCKED by a {plugin} rule", file=sys.stderr)
+                    return 2
                 print(out.strip())
                 return 0
             if spec.get("additionalContext"):
                 contexts.append(str(spec["additionalContext"]))
-    return finish(event, contexts)
+    if contexts:
+        out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "\n\n".join(contexts)}}
+        print(json.dumps(out, separators=(",", ":")))
+    return 0
+
+
+def run(argv):
+    """Entry point: maps every launcher failure to Claude's contract (exit 2 on PreToolUse)."""
+    closed = "PreToolUse" in argv[1:]
+
+    def on_signal(signum, _frame):
+        proc = ACTIVE
+        if proc is not None:
+            kill_tree(proc)
+        warn(f"stopped by signal {signum}")
+        sys.stderr.flush()
+        os._exit(2 if closed else 0)
+
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            signal.signal(sig, on_signal)
+    try:
+        home, event = parse_args(argv)
+        return main(home, event)
+    except Exception as exc:  # noqa: BLE001 -- a launcher that cannot do its job must answer
+        msg = f"launcher error: {type(exc).__name__}: {exc}"[:200]
+        if closed:
+            print(f"BLOCKED: toolkit rules not found/failed: {msg}", file=sys.stderr)
+            return 2
+        warn(msg)
+        return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(run(sys.argv))

@@ -14208,68 +14208,113 @@ expect "codex layer: payload without transcript_path is not Codex" "1|" "$(cx_ru
 # ---- end Codex payload layer
 
 # ---- Codex launcher (hooks/codex-launch.py): runs the plugins' own hooks.json registrations
-CXH="$TMPROOT/cxh"; CXH0="$TMPROOT/cxh-empty"; CXL_LOG="$TMPROOT/cxl.log"; export CXL_LOG
-rm -rf "$CXH" "$CXH0"; mkdir -p "$CXH0"
+CXH="$TMPROOT/cxh"; CXH0="$TMPROOT/cxh-empty"; CXH1="$TMPROOT/cxh-nohooks"; CXH2="$TMPROOT/cxh-badcfg"
+CXL_LOG="$TMPROOT/cxl.log"; CXL_PIDF="$TMPROOT/cxl.pid"; export CXL_LOG CXL_PIDF
+rm -rf "$CXH" "$CXH0" "$CXH1" "$CXH2"; mkdir -p "$CXH0" "$CXH1/plugins/cache/dagonet/cct-helpers/1.0.0" "$CXH2"
 cx_stub='#!/bin/bash
 echo "$(basename "$CLAUDE_PLUGIN_ROOT"):$1" >> "$CXL_LOG"
 cat > /dev/null
 case $1 in
   deny) printf "%s" "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no\"}}" ;;
+  denybare) printf "%s" "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\"}}" ;;
   exit2) echo "blocked by stub" >&2; exit 2 ;;
   fail) exit 1 ;;
   slow) sleep 5 ;;
+  hang) sleep 30 & echo $! > "$CXL_PIDF"; wait ;;
+  plain) echo "plain text" ;;
   ctx1|ctx2) printf "%s" "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"$1\"}}" ;;
   block) printf "%s" "{\"decision\":\"block\",\"reason\":\"r\"}" ;;
 esac
 exit 0
 '
-for cx_v in cct/7.2.1 cct/7.3.0 cct/latest cct-guards/1.0.0; do
+for cx_v in cct/7.2.1 cct/7.9.0 cct/7.10.0 cct/latest cct-guards/1.0.0; do
   mkdir -p "$CXH/plugins/cache/dagonet/$cx_v/hooks"; printf '%s' "$cx_stub" > "$CXH/plugins/cache/dagonet/$cx_v/stub.sh"
 done
-cx_reg() { # <matcher> <name> [timeout] -> one hooks.json group
-  printf '{"matcher":"%s","hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/stub.sh %s"%s}]}' "$1" "$2" "${3:+,\"timeout\":$3}"
+mkdir -p "$CXH/plugins/cache/dagonet/cct-helpers/1.0.0" # ships no hooks.json, like 8 of the 12 dagonet plugins
+cx_reg() { # <matcher> <name> [timeout] [extra hook field] -> one hooks.json group
+  printf '{"matcher":"%s","hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/stub.sh %s"%s%s}]}' "$1" "$2" "${3:+,\"timeout\":$3}" "${4:+,$4}"
 }
 cx_p="$CXH/plugins/cache/dagonet"
-printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg Bash old)" > "$cx_p/cct/7.2.1/hooks/hooks.json"
-printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg Bash old)" > "$cx_p/cct/latest/hooks/hooks.json"
+for cx_v in 7.2.1 7.9.0 latest; do # older and non-numeric versions register Edit too: running them shows in the log
+  printf '{"hooks":{"PreToolUse":[%s,%s]}}' "$(cx_reg Bash old)" "$(cx_reg 'Edit|Write' old)" > "$cx_p/cct/$cx_v/hooks/hooks.json"
+done
 printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg Bash guards)" > "$cx_p/cct-guards/1.0.0/hooks/hooks.json"
-printf '{"hooks":{"PreToolUse":[%s,%s,%s,%s,%s,%s,%s,%s,%s],"SessionStart":[%s,%s,%s,%s],"SubagentStop":[%s],"Stop":[%s]}}' \
+printf '{"hooks":{"PreToolUse":[%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s],"SessionStart":[%s,%s,%s,%s,%s],"SubagentStop":[%s],"Stop":[%s]}}' \
   "$(cx_reg 'Edit|Write' edit)" "$(cx_reg Agent agent)" "$(cx_reg Bash allow)" "$(cx_reg Bash deny)" \
   "$(cx_reg Read exit2)" "$(cx_reg Grep fail)" "$(cx_reg Glob slow 1)" "$(cx_reg Notebook notmatch)" "$(cx_reg '' always)" \
-  "$(cx_reg '' ctx1)" "$(cx_reg '*' ctx2)" "$(cx_reg compact compact)" "$(cx_reg 'start.*' startre)" \
-  "$(cx_reg '' block)" "$(cx_reg '' fail)" > "$cx_p/cct/7.3.0/hooks/hooks.json"
-printf '[plugins."cct@dagonet"]\nenabled = true\n[plugins."cct-guards@dagonet"]\nenabled = false\n' > "$CXH/config.toml"
+  "$(cx_reg FailBlock fail '' '"onFailure":"block"')" "$(cx_reg DenyBare denybare)" "$(cx_reg Blk block)" "$(cx_reg Plain plain)" "$(cx_reg Hang hang)" \
+  "$(cx_reg '' ctx1)" "$(cx_reg '*' ctx2)" "$(cx_reg compact compact)" "$(cx_reg 'start.*' startre)" "$(cx_reg resume plain)" \
+  "$(cx_reg '' block)" "$(cx_reg '' fail)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n[plugins."cct-helpers@dagonet"]\nenabled = true\n[plugins."cct-guards@dagonet"]\nenabled = false\n' > "$CXH/config.toml"
+printf '[plugins."cct-helpers@dagonet"]\nenabled = true\n' > "$CXH1/config.toml"
+printf 'plugins = 5\n' > "$CXH2/config.toml"
 cxl() { # <home> <event> <payload> -> "rc|stdout|stderr-first-line"; log reset first
   : > "$CXL_LOG"
   local o rc; o=$(printf '%s' "$3" | python3 "$ROOT/hooks/codex-launch.py" --codex-home "$1" "$2" 2>"$TMPROOT/cxl.err"); rc=$?
   printf '%s|%s|%s' "$rc" "$o" "$(head -n1 "$TMPROOT/cxl.err")"
 }
 cxlog() { tr '\n' ' ' < "$CXL_LOG"; }
-expect "codex launcher: unmatched tool runs only the matcher-less registration" "0|| 7.3.0:always " "$(cxl "$CXH" PreToolUse '{"tool_name":"Task"}')$(cxlog | sed 's/^/ /')"
+cxw() { awk -F'|' '{print $1 "|" $2 "|" ($3 != "")}'; } # rc|stdout|warning-present
+expect "codex launcher: unmatched tool runs only the matcher-less registration" "0|| 7.10.0:always " "$(cxl "$CXH" PreToolUse '{"tool_name":"Task"}')$(cxlog | sed 's/^/ /')"
 cxl "$CXH" PreToolUse '{"tool_name":"Edit"}' >/dev/null
-expect "codex launcher: newest version runs, older ignored" "7.3.0:edit 7.3.0:always " "$(cxlog)"
+expect "codex launcher: newest version (numeric sort) runs, older ignored" "7.10.0:edit 7.10.0:always " "$(cxlog)"
+expect "codex launcher: an enabled plugin without hooks.json registers nothing" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Edit"}')"
+expect "codex launcher: only plugins without hooks.json enabled is exit 2 on PreToolUse" "2|1" "$(cxl "$CXH1" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
 cxl "$CXH" PreToolUse '{"tool_name":"apply_patch"}' >/dev/null
-expect "codex launcher: apply_patch matches the Edit|Write registration" "7.3.0:edit 7.3.0:always " "$(cxlog)"
+expect "codex launcher: apply_patch matches the Edit|Write registration" "7.10.0:edit 7.10.0:always " "$(cxlog)"
 cxl "$CXH" PreToolUse '{"tool_name":"collaborationspawn_agent"}' >/dev/null
-expect "codex launcher: collaborationspawn_agent matches Agent" "7.3.0:agent 7.3.0:always " "$(cxlog)"
+expect "codex launcher: collaborationspawn_agent matches Agent" "7.10.0:agent 7.10.0:always " "$(cxlog)"
 cxl "$CXH" PreToolUse '{"tool_name":"Edi"}' >/dev/null
-expect "codex launcher: matcher must match the whole tool name" "7.3.0:always " "$(cxlog)"
-expect "codex launcher: a deny from one of two registrations is forwarded" \
-  '0|{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}|' "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}')"
-expect "codex launcher: a plugin not enabled in config.toml is skipped" "7.3.0:allow 7.3.0:deny " "$(cxlog)"
+expect "codex launcher: matcher must match the whole tool name" "7.10.0:always " "$(cxlog)"
+expect "codex launcher: a JSON deny on PreToolUse is exit 2 with its reason" "2||no" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}')"
+expect "codex launcher: a plugin not enabled in config.toml is skipped" "7.10.0:allow 7.10.0:deny " "$(cxlog)"
+expect "codex launcher: a JSON deny without a reason is exit 2 with a fixed one" "2||BLOCKED by a cct rule" "$(cxl "$CXH" PreToolUse '{"tool_name":"DenyBare"}')"
+expect "codex launcher: decision block on PreToolUse is exit 2 with its reason" "2||r" "$(cxl "$CXH" PreToolUse '{"tool_name":"Blk"}')"
+expect "codex launcher: plain stdout on PreToolUse is ignored" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Plain"}')"
 expect "codex launcher: exit 2 wins and its stderr is forwarded" "2||blocked by stub" "$(cxl "$CXH" PreToolUse '{"tool_name":"Read"}')"
-expect "codex launcher: a failing PreToolUse registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Grep"}' | cut -d'|' -f1)"
+expect "codex launcher: a failing registration without onFailure warns and allows" "0||1" "$(cxl "$CXH" PreToolUse '{"tool_name":"Grep"}' | cxw)"
+expect "codex launcher: a failing onFailure:block registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"FailBlock"}' | cut -d'|' -f1)"
 expect "codex launcher: a timed-out PreToolUse registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Glob"}' | cut -d'|' -f1)"
+expect "codex launcher: non-JSON payload on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse 'not json' | cut -d'|' -f1)|$(cxlog)"
+expect "codex launcher: payload without tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{}' | cut -d'|' -f1)"
+expect "codex launcher: non-string tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":5}' | cut -d'|' -f1)"
+expect "codex launcher: non-JSON payload on PostToolUse warns, exit 0" "0||1" "$(cxl "$CXH" PostToolUse 'not json' | cxw)"
+expect "codex launcher: non-object payload on Stop warns, nothing runs" "0||1|" "$(cxl "$CXH" Stop '[1]' | cxw)|$(cxlog)"
+expect "codex launcher: bad argv on PreToolUse is exit 2" "2" "$(printf '{}' | python3 "$ROOT/hooks/codex-launch.py" PreToolUse --codex-home 2>/dev/null; echo $?)"
+expect "codex launcher: launcher error on PreToolUse is exit 2" "2|1" "$(cxl "$CXH2" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
+expect "codex launcher: launcher error on Stop warns, exit 0" "0||1" "$(cxl "$CXH2" Stop '{}' | cxw)"
+if [ "$T_MSYS" = 1 ]; then
+  skip_host "codex launcher: killed launcher takes its registration's tree along" "POSIX signal row; Windows uses taskkill /T"
+else
+  rm -f "$CXL_PIDF"; : > "$CXL_LOG"
+  python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH" PreToolUse <<<'{"tool_name":"Hang"}' 2>/dev/null & cx_lp=$!
+  for _ in $(seq 100); do [ -s "$CXL_PIDF" ] && break; sleep 0.1; done
+  kill -TERM "$cx_lp" 2>/dev/null; wait "$cx_lp"; cx_rc=$?
+  cx_sp=$(cat "$CXL_PIDF" 2>/dev/null); cx_alive=0
+  if [ -n "$cx_sp" ]; then
+    for _ in $(seq 30); do cx_alive=0; kill -0 "$cx_sp" 2>/dev/null && cx_alive=1; [ "$cx_alive" = 0 ] && break; sleep 0.1; done
+    kill -9 "$cx_sp" 2>/dev/null
+  fi
+  expect "codex launcher: killed launcher takes its registration's tree along" "2|${cx_sp:+started}|0" "$cx_rc|${cx_sp:+started}|$cx_alive"
+fi
 expect "codex launcher: no plugins on PreToolUse is exit 2" "2" "$(cxl "$CXH0" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
 expect "codex launcher: no plugins on SessionStart is exit 0 with a warning" "0|1" "$(cxl "$CXH0" SessionStart '{"source":"startup"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
 expect "codex launcher: two additionalContext values are joined by a blank line" \
   '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1\n\nctx2"}}|' "$(cxl "$CXH" SessionStart '{"source":"startup"}')"
-expect "codex launcher: SessionStart matcher is compared to the source" "7.3.0:startre " "$(cxl "$CXH" SessionStart '{"source":"startup"}' >/dev/null; grep -v ctx "$CXL_LOG" | tr '\n' ' ')"
+expect "codex launcher: SessionStart plain stdout joins the context" \
+  '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1\n\nctx2\n\nplain text"}}|' "$(cxl "$CXH" SessionStart '{"source":"resume"}')"
+expect "codex launcher: SessionStart matcher is compared to the source" "7.10.0:startre " "$(cxl "$CXH" SessionStart '{"source":"startup"}' >/dev/null; grep -v ctx "$CXL_LOG" | tr '\n' ' ')"
 cxl "$CXH" SessionStart '{"source":"compact"}' >/dev/null
-expect "codex launcher: source compact runs the compact registration" "7.3.0:ctx1 7.3.0:ctx2 7.3.0:compact " "$(cxlog)"
+expect "codex launcher: source compact runs the compact registration" "7.10.0:ctx1 7.10.0:ctx2 7.10.0:compact " "$(cxlog)"
 expect "codex launcher: SubagentStop block is forwarded" '0|{"decision":"block","reason":"r"}|' "$(cxl "$CXH" SubagentStop '{}')"
-expect "codex launcher: a failure on Stop warns and exits 0" "0||1" "$(cxl "$CXH" Stop '{}' | awk -F'|' '{print $1 "|" $2 "|" ($3 != "")}')"
-printf '{bad' > "$cx_p/cct/7.3.0/hooks/hooks.json"
+expect "codex launcher: a failure on Stop warns and exits 0" "0||1" "$(cxl "$CXH" Stop '{}' | cxw)"
+printf '{"hooks":{"PreToolUse":[%s,%s],"SessionStart":[%s,%s]}}' "$(cx_reg '(' bad)" "$(cx_reg '' always)" "$(cx_reg '(' bad)" "$(cx_reg '' ctx1)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+expect "codex launcher: invalid matcher on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+expect "codex launcher: invalid matcher on SessionStart warns and is skipped" \
+  '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1"}}|1' "$(cxl "$CXH" SessionStart '{"source":"startup"}' | cxw)"
+printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' always '"abc"')" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+expect "codex launcher: non-numeric timeout on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
+printf '{bad' > "$cx_p/cct/7.10.0/hooks/hooks.json"
 expect "codex launcher: unreadable hooks.json on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
 # ---- end Codex launcher
 
