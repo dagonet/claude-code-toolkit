@@ -1,8 +1,8 @@
 # Changelog
 
-## v7.2.1 — 2026-12-18
+## v7.2.1 — 2026-12-19
 
-Patch. The self-review counter counts each sub-agent record once per project (B-34) and prints the rows the last three reports asked for (B-35). Counting only: no hook, rule, template or agent file changed. Backlog items: B-34, B-35. Design and plan: `docs/plans/2026-12-13-v7.2.1-design.md` and `docs/plans/2026-12-13-v7.2.1-plan.md`. The report of 2026-12-11 (`docs/self-review/2026-12-11.md`) carries a dated correction block (2026-12-13) that names the Linux figures that were about twice too high.
+Patch. The self-review counter counts each sub-agent record once per project (B-34) and prints the rows the last three reports asked for (B-35). Counting only: no hook, rule, template or agent file changed; one hook-suite row gets a test-only fix. Backlog items: B-34, B-35. Design and plan: `docs/plans/2026-12-13-v7.2.1-design.md` and `docs/plans/2026-12-13-v7.2.1-plan.md`. The report of 2026-12-11 (`docs/self-review/2026-12-11.md`) carries a dated correction block (2026-12-13) that names the Linux figures that were about twice too high.
 
 **Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. No template changed and no server source changed (only the mirrored `server/src/template_sync/VERSION`), so the sync server needs no reinstall. The sync-template `SKILL.md` marker and `server/src/template_sync/VERSION` move to v7.2.1 because consistency checks 21c-2g and 44 require them to equal `VERSION`.
 
@@ -35,6 +35,7 @@ Rows of the merged table (README: `docs/self-review/README.md`); the shared JSON
 
 ### Tests
 - `python3 scripts/self-review-count.py --self-test` (run by the consistency script) gains two-sided fixtures: a copy of an agent record in a second session folder and a longer copy (one start, the tokens of the longest file), and one fixture per new row, including a start at the type's own model, a refusal that only quotes the machine-load words, and a usage row without the cache-write field.
+- `scripts/test-hooks.sh`, row `v5.2.1 session end: only rm on PATH -> marker removed`: its stub `rm` is now built from the first `rm` on PATH outside Claude Code's own rm wrapper (`.../rm-guard/<id>/rm`, first on PATH since Claude Code 2.1.347). Built from that wrapper, the stub and the wrapper exec each other forever, because the wrapper runs the next `rm` on a PATH that holds only the stub; the suite hung there for 14 hours on 2026-12-18. The row's call now runs under `timeout 10` where `timeout` exists, so a loop of that kind fails the row instead of hanging the suite. Measured both ways: the row passes in under a second, and with the stub forced back to the wrapper it fails with rc 124 after 10 s. Test-only: `hooks/cct-session.sh` is unchanged, and in a real session it finds the real `rm` behind the wrapper.
 
 ### Known gaps
 - Main-session rows still repeat by about 1 % (a resumed transcript replays a few rows of its parent); not fixed here.
@@ -50,11 +51,11 @@ Rows of the merged table (README: `docs/self-review/README.md`); the shared JSON
 4. No sync server reinstall and no user-level `CLAUDE.md` change.
 
 ### Measured
-Taken from the full gate at 9c07a69 on agent-host-1 (`GATE PASS`), the last commit that changes code, tests or versions; the commit after it changes only this section, the release date, the self-review report and the backlog's state line.
+Taken from the full gate at 9c07a69 on agent-host-1 (`GATE PASS`), the last commit that changes code or versions. A later commit fixes the stub of one hook-suite row (Tests above) and changes no hook; the gate at the head of the release branch is reported in the pull request.
 - **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED, with the counter's `--self-test` inside it (`SELF-TEST PASS: sub_share 0.6428, 7 spawn types; control fires`).
-- **`bash scripts/test-hooks.sh`:** 7179 passed, 0 failed, 6 skipped (7185 assertions), equal to v7.2.0: no hook and no hook test changed.
+- **`bash scripts/test-hooks.sh`:** 7179 passed, 0 failed, 6 skipped (7185 assertions) at 9c07a69, equal to v7.2.0: no hook changed.
 - **`bash scripts/test-server.sh`:** 664 passed, 9 skipped, equal to v7.2.0: nothing under `server/` changed but the mirrored version.
-- **Parser matrix:** not run for this release. Nothing under `hooks/` changed, so the v7.2.0 run stands.
+- **Parser matrix:** not run for this release. Nothing under `hooks/` changed, and the one fixed suite row runs the same way in all three configurations (it needs no JSON parser), so the v7.2.0 run stands.
 - **Windows (Git Bash on the PC, a separate worktree at 9c07a69):** `--self-test` passed with the same last line; the fixture merge is byte-equal to `scripts/fixtures/self-review/expected-merge.md`; one count of the PC's own records ran without an error. A census there found 3,267 agent record files with 3,267 distinct names per project: the double count did not exist on Windows, as the correction block says. The hook suite was not run on Windows for this release.
 - **On real records, with the fixed counter (window 2026-12-11 to 2026-12-18):** on the Linux machine the Agent calls and the agents that started agree for every toolkit type (reviewer 117 calls and 116 starts, coder 18 and 18, ops 6 and 6, Python coder 9 and 9); with the v7.2.0 counter the starts were about twice the calls.
 - **Review:** `cct:code-reviewer` on every task and on the whole branch. Task 1 passed with three minor test gaps, closed in 02b963f. Task 2 (e33ff10) let a row label from a hand-made shared file reach the table and lacked tests for the plugin agents' own models, fixed in c8a609a and reviewed again. Task 3 (f4e2fc3) counted typed rows the correction filter cannot match and missed the refusal texts the shared directory rule prints, fixed in 17ca6a1 and 0766678 and reviewed again. The whole-branch review found a token field of a hand-made file that reached the table and release notes that claimed more than the code checks, fixed in 9c07a69 and reviewed again in scope. First versions were written on Sonnet, the last two fix rounds on Opus.
