@@ -1,0 +1,84 @@
+# Codex measurements for the Codex-sessions plan (2026-12-19, Codex CLI 0.179.0, Linux)
+
+Method for every run: a throwaway Claude-format plugin from a scratch marketplace (installed with `codex plugin`,
+removed after), a logging hook, `codex exec` in a scratch folder. `~/.codex/config.toml` was backed up before each run
+and was byte-identical afterwards every time. No env values were logged.
+
+## M1 spawn_agent input
+
+- Tool name in hooks: **`collaborationspawn_agent`** (not `spawn_agent`); `wait_agent` is `collaborationwait_agent`.
+- `tool_input`: `task_name`, `message` (**encrypted** text: a hook cannot read the prompt), optional `agent_type`
+  (lists the custom agent types from `~/.codex/agents/*.toml`), `model`, `reasoning_effort`, `fork_turns`.
+- Without `model`, the spawned agent inherits the parent's model; a custom agent type's TOML `model` applies.
+- Whether Codex honours a PreToolUse `updatedInput` rewrite is not measured; Task 3 refuses instead of rewriting.
+
+## M2 sub-agent marker
+
+- **Present.** Every hook payload from inside a sub-agent carries `agent_id` and `agent_type` (same keys as Claude);
+  main-session payloads have neither. Stop point S1 did not fire.
+
+## M3 SubagentStop payload
+
+- `{"agent_transcript_path", "hook_event_name":"SubagentStop", "stop_hook_active", "agent_id", "agent_type",
+  "last_assistant_message"}`. The sub-agent's final answer arrives directly in `last_assistant_message`; the transcript
+  is Codex's own `rollout-*.jsonl` format, so a contract check reads `last_assistant_message`, not the transcript.
+- `SubagentStart` also fires: `{"agent_id","agent_type"}`.
+
+## M4 SessionStart context
+
+- **Works.** `hookSpecificOutput.additionalContext` from a plugin SessionStart hook reached the model (it repeated the
+  marker word). Stop point S2 did not fire. SessionStart payload: `session_id, transcript_path, cwd, hook_event_name,
+  model, permission_mode, source` (`source: "startup"`), no `turn_id`.
+
+## M5 plugin .mcp.json
+
+- **Loaded.** A `.mcp.json` in a Claude-format plugin appears in `codex mcp list` under its own server name. So the
+  toolkit's tool-server plugins reach Codex as they are; the installer only adds the `disabled_tools` for git-tools.
+
+## M6 managed-hook trust
+
+- Docs (learn.chatgpt.com/docs/hooks, /codex/enterprise/managed-configuration): hooks in `/etc/codex/hooks.json`
+  (Windows `%ProgramData%\OpenAI\Codex\hooks.json`) and `requirements.toml` are managed and trusted by policy. **No
+  policy key trusts plugin hooks** (no plugin or hash allowlist). Identical commands from two sources both run (no
+  dedup). Untrusted plugin hooks are skipped until reviewed in `/hooks`.
+- Consequence: the original idea ("policy trusts the plugin's hooks") does not exist. Candidate (pending run E): one
+  stable managed `hooks.json`, one entry per event with matcher `*`, calling a user-owned launcher that resolves the
+  newest installed toolkit plugins and runs their registered hooks itself; the plugin's own Codex registrations stay
+  untrusted and therefore skipped, so each rule runs once. The root file never changes after the one-time setup.
+- Run E (17:32, user placed a test `/etc/codex/hooks.json`, matcher `*`, command `bash <script> PreToolUse`), no
+  bypass flag: the managed hook ran **exactly once per call** (2 calls, 2 log lines) and blocked the marker command; the
+  throwaway plugin's own untrusted `Bash` hook was **skipped** (0 calls). After the script behind the managed command
+  was changed, a second run still ran it once per call: policy trust does not depend on the script's content, so a
+  toolkit update needs no new root step. Stop point S3 did not fire.
+
+## M7 sandbox roots
+
+- Default `workspace-write`: `git commit` fails (`.git/index.lock: Read-only file system`), writing `.git/gate/` fails,
+  writing under `~/git/.worktrees/` fails. `/tmp` (hook markers) is writable by default.
+- With `sandbox_workspace_write.writable_roots = ["<repo>/.git", "~/git/.worktrees"]` all three succeed.
+- A user-level config cannot name "the repo's .git" generically: the installer lists each clone's git directory under
+  the clone root (`~/git/*/.git`) plus `~/git/.worktrees`; a new clone needs the installer re-run, which the drift
+  probe reports.
+
+## M8 apply_patch input
+
+- `tool_name: "apply_patch"`, `tool_input: {"command": "*** Begin Patch\n*** Add File: notes.txt\n+hello\n*** End Patch"}`
+  — the patch text is in **`tool_input.command`**. Extra key `tool_target_is_remote: false`.
+
+## M9 Windows bash hooks
+
+- **Works** (PC helper, 16:46-16:47, user's go on its dashboard #157, motorsport OK). Codex 0.179.0 on Windows runs a
+  Claude-format plugin hook `bash "${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh"` (Git Bash found), exit 2 blocks, shell tool is
+  `tool_name: "Bash"`. Payload paths are Windows-native with backslashes (`C:\\Users\\...\\rollout-*.jsonl`). Stop point
+  S4 did not fire. Config byte-identical afterwards.
+
+## M10 Codex detection
+
+- No `CODEX*` variable reaches a hook. Codex payloads: `transcript_path` basename starts with `rollout-` (all events);
+  tool events add `turn_id`, and edits `tool_target_is_remote`. Rule: Codex ⇔ basename of `transcript_path` matches
+  `rollout-*.jsonl`.
+
+## Matchers (run C)
+
+- `Bash` matches Codex's shell tool. `Edit|Write|MultiEdit|NotebookEdit` matches `apply_patch` (main and sub-agent).
+- **`Agent` does NOT match `collaborationspawn_agent`** (0 hits) — the docs' alias claim does not hold in 0.179.0.

@@ -33,6 +33,59 @@
 4. A user's existing `~/.codex/config.toml` with their own MCP servers, model and comments → kept byte-for-byte outside the toolkit-owned tables, backup written (Task 7).
 5. A payload with an edit-shaped tool name the layer does not know (a future Codex rename) → path guards refuse with a message naming the tool (Task 2).
 
+## Amendment after Task 0 (2026-12-19 17:33; measurements in `docs/plans/2026-12-19-codex-measurements.md`)
+
+No stop point fired. These measured facts override the `⟨M#⟩` placeholders and change two things in scope:
+
+- **Delivery of the rules (M6, scope change):** no Codex policy can trust a plugin's hooks. Codex runs rules exactly
+  once and without review when they come from the machine-level file `/etc/codex/hooks.json` (Windows
+  `%ProgramData%\OpenAI\Codex\hooks.json`); the plugin's own registrations stay untrusted and are skipped. So a new
+  **Task 1a** adds a launcher: the root file (written once by the user) has one entry per event, matcher `*`, command
+  `bash <home>/.codex/cct/launch.sh <Event>`; the launcher reads the installed toolkit plugins' own `hooks.json`
+  (newest cached version of each enabled toolkit plugin), runs every registration whose matcher matches, with
+  `CLAUDE_PLUGIN_ROOT` set, and merges the answers. The plugins' `hooks.json` stay the only registration source.
+- **Tool-name aliases live in the launcher (run C):** Codex `apply_patch` matches registrations for
+  `Edit|Write|MultiEdit|NotebookEdit`; `collaborationspawn_agent` matches `Agent` (Codex's own `Agent` matcher does
+  not); `Bash` and `mcp__*` match as they are. No `hooks.json` matcher is widened (Tasks 2 and 3 drop that edit).
+- M1: spawn `tool_name` = `collaborationspawn_agent`; `tool_input` keys `task_name`, `message` (encrypted), `agent_type`,
+  `model`, `reasoning_effort`, `fork_turns`.
+- M2: sub-agent payloads carry `agent_id` and `agent_type`; main-session payloads do not.
+- M3: SubagentStop carries `last_assistant_message`, `agent_id`, `agent_type`, `agent_transcript_path` (Codex rollout
+  format) — Task 5 reads `last_assistant_message`.
+- M4: SessionStart `additionalContext` reaches the model.
+- M5: plugin `.mcp.json` loads in Codex — Task 7 does not register tool servers, it only adds `disabled_tools` for the
+  git-tools write tools to the server entry Codex created.
+- M7: `writable_roots` = every clone's git directory under `~/git` (`~/git/*/.git`; PC `G:/git/*/.git`) plus
+  `~/git/.worktrees` (PC `G:/git/.worktrees`); `/tmp` is writable already.
+- M8: `apply_patch` patch text is in `tool_input.command`.
+- M9: Windows Codex runs bash plugin hooks; payload paths use backslashes — `cx_patch_paths` and `cx_project_root`
+  accept both separators.
+- M10: Codex ⇔ basename of `transcript_path` matches `rollout-*.jsonl`.
+
+### Task 1a: Codex launcher
+
+**Files:**
+- Create: `hooks/codex-launch.py` (shipped in the cct plugin; stdlib only)
+- Test: `scripts/test-hooks.sh` section `codex launcher`
+
+**Interfaces:**
+- Consumes: the installed plugins' `hooks/hooks.json`; Codex cache layout `<codex-home>/plugins/cache/dagonet/<plugin>/<version>/`.
+- Produces: `codex-launch.py <Event>` reading the payload on stdin; exit and output follow Claude's hook contract:
+  - any registration exits 2 → exit 2, its stderr forwarded (first one wins);
+  - any JSON `permissionDecision: "deny"` → that JSON forwarded;
+  - `additionalContext` outputs joined with a blank line;
+  - no toolkit plugin found, unreadable `hooks.json`, or a registration that times out (its own `timeout`) on
+    PreToolUse → exit 2, "toolkit rules not found/failed" (fail-closed); other events → exit 0 with a stderr warning.
+- Task 7 copies a fixed shim to `<codex-home>/cct/launch.sh` that execs the newest installed `codex-launch.py`, and
+  writes the root file text for `--print-root-steps`.
+
+- [ ] **Step 1: failing tests** (fake codex-home with two toolkit plugin versions 7.2.1 and 7.3.0): newest version's
+  registrations run, older ignored; `apply_patch` payload runs `Edit|Write` registrations; `collaborationspawn_agent`
+  runs `Agent` registrations; a deny from one of two registrations → exit 2; no plugins → PreToolUse exit 2; two
+  `additionalContext` → both in output; a plugin not enabled in `config.toml` → its registrations skipped.
+- [ ] **Step 2–4:** fail, implement, pass.
+- [ ] **Step 5:** commit `feat(codex): launcher runs the toolkit's registered rules under Codex`.
+
 ---
 
 ### Task 0: Measure the open Codex facts (throwaway runs, stop points)
@@ -86,7 +139,7 @@ Each run: logging hook as in the 2026-12-19 spike (`/tmp/claude-1000/s/973649489
 ### Task 2: Path guards understand `apply_patch`
 
 **Files:**
-- Modify: `hooks/deny-claude-md-writes.sh`, `hooks/enforce-delegation.sh`, `hooks/hooks.json` (matchers: add `apply_patch` where `Edit|Write|...` appears, only if Task 0 shows the existing matcher misses)
+- Modify: `hooks/deny-claude-md-writes.sh`, `hooks/enforce-delegation.sh` (no matcher change: the launcher aliases tool names)
 - Test: `scripts/test-hooks.sh`
 
 **Interfaces:**
@@ -115,7 +168,7 @@ Each run: logging hook as in the 2026-12-19 spike (`/tmp/claude-1000/s/973649489
 
 - [ ] **Step 1: fixtures** (`codex: ...`), Codex-shaped payloads, same verdict as the Claude row: `no-push-main` (push to main refused), `deny-hang-shapes` (a `while ...; sleep` loop refused), `deny-secret-reads` Bash branch (`cat .env` refused), `pre-commit-test`, `git-pre-push`, `gate-before-merge` and `backlog-item-check` via `mcp__MCP_DOCKER__merge_pull_request`; `model-floor` with a `spawn_agent` payload without a model (field names from M1).
 - [ ] **Step 2:** run; record which fail.
-- [ ] **Step 3:** fix only the failing guards. `model-floor` under Codex: if M1 shows Codex honours `updatedInput`, set the floor model from the model table; otherwise refuse a spawn with no model, message naming the rung's Codex model.
+- [ ] **Step 3:** fix only the failing guards. `model-floor` under Codex: a `collaborationspawn_agent` with neither `model` nor an `agent_type` that has its own generated TOML is refused, the message naming the sonnet-rung Codex model from the table (no input rewrite: unmeasured in Codex).
 - [ ] **Step 4:** run → PASS; full suite green.
 - [ ] **Step 5:** commit `feat(hooks): shell, merge and spawn guards proven on Codex input`.
 
@@ -137,11 +190,11 @@ Each run: logging hook as in the 2026-12-19 spike (`/tmp/claude-1000/s/973649489
 ### Task 5: Agent contract at SubagentStop
 
 **Files:**
-- Modify: `hooks/enforce-agent-contract.sh` (Codex reader) — or, if M3 shows no usable transcript, `CHANGELOG.md` gap entry plus a `codex-guards.txt` line `enforce-agent-contract n/a: <M3 reason>`
+- Modify: `hooks/enforce-agent-contract.sh` (under Codex, check `last_assistant_message` instead of the transcript; M3)
 - Test: `scripts/test-hooks.sh`
 
 - [ ] **Step 1:** fixture from the M3 payload and transcript excerpt: a sub-agent that ends without its required report → blocked, same verdict as the Claude row.
-- [ ] **Step 2–4:** fail, implement the Codex transcript reader beside the Claude one, pass.
+- [ ] **Step 2–4:** fail, implement the Codex branch beside the Claude one, pass.
 - [ ] **Step 5:** commit `feat(hooks): agent contract checked for Codex sub-agents`.
 
 ### Task 6: Coverage list, user-only skills, consistency checks
@@ -166,8 +219,9 @@ Each run: logging hook as in the 2026-12-19 spike (`/tmp/claude-1000/s/973649489
 - Produces: `codex-setup.py [--codex-home DIR] [--check] [--print-root-steps]`; exit 0 = in sync / applied, 1 = drift (with one line per drift item), 2 = usage error. Writes:
   - `<codex-home>/agents/<name>.toml` per agent (`name`, `description`, `developer_instructions` = body, `model`/`model_reasoning_effort` from the table by the agent's `model:` rung);
   - `<codex-home>/AGENTS.md` = rendered user `CLAUDE.md` + the pm-report rules;
-  - in `config.toml`: marketplace + the plugin set (via `codex plugin` CLI when present), `[mcp_servers.<same name>]` with `disabled_tools` (only if M5 shows `.mcp.json` is not loaded), sandbox writable roots per M7;
-  - `--print-root-steps`: the root command text for the M6 trust policy, OS-specific.
+  - in `config.toml`: marketplace + the plugin set (via `codex plugin` CLI when present), `disabled_tools` for the git-tools write tools on the server entry the plugin's `.mcp.json` creates (M5), sandbox writable roots per M7;
+  - `<codex-home>/cct/launch.sh` (the Task 1a shim);
+  - `--print-root-steps`: writes the machine-level `hooks.json` text (events SessionStart, PreToolUse, PostToolUse, SubagentStop, SessionEnd; matcher `*`; command `bash <codex-home>/cct/launch.sh <Event>`) to a temp file and prints the one `sudo install -D -m 644 <temp> /etc/codex/hooks.json` line (Windows: an elevated `Copy-Item` to `%ProgramData%\OpenAI\Codex\hooks.json`). The user runs it in a real terminal (sudo needs a tty).
 
 - [ ] **Step 1: failing tests:**
   - fresh temp home → `--check` exit 1; after apply → `--check` exit 0;
@@ -182,7 +236,7 @@ Each run: logging hook as in the 2026-12-19 spike (`/tmp/claude-1000/s/973649489
 ### Task 8: Installer and drift probe
 
 **Files:**
-- Modify: `scripts/install-user-level-linux.sh` (`--codex` flag → runs `codex-setup.py`, then prints `--print-root-steps` if the policy is absent), `scripts/verify-user-level-drift.sh` (Codex section when `command -v codex`: `codex-setup.py --check`, plugin versions via `codex plugin list` equal `VERSION`, trust policy present)
+- Modify: `scripts/install-user-level-linux.sh` (`--codex` flag → runs `codex-setup.py`, then prints `--print-root-steps` if the policy is absent), `scripts/verify-user-level-drift.sh` (Codex section when `command -v codex`: `codex-setup.py --check`, plugin versions via `codex plugin list` equal `VERSION`, the machine-level `hooks.json` equal to the `--print-root-steps` text — absent or different = drift, because then no rule runs)
 - Test: `scripts/test-hooks.sh` rows for both flags with a stub `codex` on PATH (stub resolves the real tools by skipping `*/rm-guard/*` dirs, as in the v5.2.1 row, and runs under `timeout`)
 
 - [ ] **Step 1–4:** failing rows (installer without `--codex` touches no Codex path; with it, `--check` then exit 0; drift probe reports a missing trust policy as drift), implement, pass.
