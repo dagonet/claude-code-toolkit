@@ -5682,6 +5682,28 @@ expect "PO write surface: placeholder behaves as none" "deny" "$got"
 expect "PO write surface: placeholder reported on stderr" 1 \
   "$(grep -c 'unfilled placeholder' "$PHERR")"
 
+# ---- Codex apply_patch rows: each asserts the verdict of the Claude Edit row for the same file.
+printf -- '- **PO write surface**: none\n' > "$DELEGREPO/PROJECT_CONTEXT.md"
+cx_deleg() { # <patch body, JSON-escaped> [extra members, leading comma] -> pass|deny
+  local o
+  o=$(printf '{"session_id":"s","turn_id":"t","transcript_path":"/h/.codex/sessions/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}' \
+    "$(jesc "$DELEGREPO")" "$1" "${2:-}" \
+    | CLAUDE_PROJECT_DIR="$DELEGREPO" bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null)
+  case "$o" in *'"permissionDecision":"deny"'*) echo deny ;; *) echo pass ;; esac
+}
+expect "codex: enforce-delegation main-session patch on a source file denies (as Edit)" "deny" "$(cx_deleg '*** Update File: src/x.py\n@@\n-a\n+b')"
+expect "codex: enforce-delegation the same patch from a sub-agent passes (as Edit)" "pass" "$(cx_deleg '*** Update File: src/x.py\n@@\n-a\n+b' ',"agent_id":"a1","agent_type":"cct:coder"')"
+expect "codex: enforce-delegation patch on docs/plans/ passes (as Edit)" "pass" "$(cx_deleg '*** Add File: docs/plans/p.md\n+x')"
+expect "codex: enforce-delegation third of three files is a source file denies" "deny" "$(cx_deleg '*** Add File: docs/plans/p.md\n+x\n*** Update File: PROJECT_STATE.md\n@@\n-a\n+b\n*** Update File: src/x.py\n@@\n-a\n+b')"
+expect "codex: enforce-delegation Move to a source file denies" "deny" "$(cx_deleg '*** Update File: docs/plans/p.md\n*** Move to: src/p.md\n@@\n-a\n+b')"
+expect "codex: enforce-delegation Move from a source file denies" "deny" "$(cx_deleg '*** Update File: src/p.md\n*** Move to: docs/plans/p.md\n@@\n-a\n+b')"
+expect "codex: enforce-delegation all files on the PO surface passes" "pass" "$(cx_deleg '*** Add File: docs/plans/p.md\n+x\n*** Update File: .claude/x.json\n@@\n-a\n+b')"
+expect "codex: enforce-delegation absolute path outside the repo passes (as Edit)" "pass" "$(cx_deleg '*** Add File: /tmp/cx-out/x.py\n+x')"
+expect "codex: enforce-delegation unreadable patch stays fail-open (as Edit)" "pass" "$(cx_deleg '*** Update File: src/x.py\n*** Rename File: y')"
+printf '%s' '{"transcript_path":"/h/.claude/projects/p/abc.jsonl","cwd":"/r","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: src/x.py\n*** End Patch"}}' \
+  | CLAUDE_PROJECT_DIR="$DELEGREPO" bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null | grep -q deny
+expect "codex: enforce-delegation a non-Codex apply_patch payload is left alone" "1" "$?"
+
 rm -f "$DELEGREPO/PROJECT_CONTEXT.md"
 else
 skip "enforce-delegation git/gh exemption cases" "no node on this host" 38
@@ -6846,6 +6868,52 @@ check "(R-L) v3: deny-claude-md-writes allows CLAUDE.md"      "$DCM" 0 "$DCM_V3_
 out=$(printf '%s' "$DCM_V3_PAYLOAD" | bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null)
 case "$out" in *'"permissionDecision":"deny"'*) got=deny ;; *) got=pass ;; esac
 expect "(R-L) v3: enforce-delegation also allows (both hooks agree)" "pass" "$got"
+
+# ---- Codex apply_patch rows: each asserts the verdict of the Claude row for the same file.
+mkjson_cxpatch() { # <cwd> <patch body, JSON-escaped> [tool_name] [extra members, leading comma]
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}\n' \
+    "$(jesc "$(natpath "$1")")" "${3:-apply_patch}" "$2" "${4:-}"
+}
+check "codex: deny-claude-md-writes Update CLAUDE.md under v4 (as Edit)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes third of three files is CLAUDE.md" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Add File: a.txt\n+x\n*** Update File: docs/b.md\n@@\n-a\n+b\n*** Delete File: CLAUDE.md')"
+check "codex: deny-claude-md-writes Move to CLAUDE.md" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: old.md\n*** Move to: CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes CLAUDE.md from a subdirectory cwd (../)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO/docs" '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes absolute CLAUDE.md path" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" "*** Update File: $(jesc "$(natpath "$DCMREPO/CLAUDE.md")")\\n@@\\n-a\\n+b")"
+check_msg "codex: deny-claude-md-writes names the remedy path" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" ".claude/project-instructions.md"
+check "codex: deny-claude-md-writes allows nested docs/CLAUDE.md (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes allows .claude/project-instructions.md (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: .claude/project-instructions.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes allows CLAUDE.md under manifest v3 (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO_V3" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes allows CLAUDE.md with no manifest (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO_NOMAN" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
+check_msg "codex: deny-claude-md-writes refuses an unreadable manifest" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO_BAD" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" "cannot determine manifest version"
+check_msg "codex: deny-claude-md-writes refuses a patch it cannot read" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n*** Rename File: CLAUDE.md')" "cannot read"
+check_msg "codex: deny-claude-md-writes refuses a missing patch" "$ROOT/$DCM" 2 \
+  '{"transcript_path":"/h/rollout-1.jsonl","cwd":"/r","tool_name":"apply_patch","tool_input":{}}' "cannot read"
+check_msg "codex: deny-claude-md-writes refuses an unknown edit tool and names it" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b' apply_patch_v2)" "apply_patch_v2"
+check_msg "codex: deny-claude-md-writes refuses a relative cwd" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "docs" '*** Update File: a.md\n@@\n-a\n+b')" "cannot read"
+printf '%s' "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR=relative/root bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes refuses a relative CLAUDE_PROJECT_DIR" "2" "$?"
+printf '%s' "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR=//server/share/r bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes refuses a // CLAUDE_PROJECT_DIR" "2" "$?"
+DCM_WINROOT=$(mkrepo dcm-win main)
+mkdir -p "$DCM_WINROOT/.claude"; printf '{"manifest_version":4}\n' > "$DCM_WINROOT/.claude/template-manifest.json"
+printf '%s' "$(mkjson_cxpatch "$DCM_WINROOT" '*** Update File: claude.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR="$DCM_WINROOT" bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes: claude.md is a different file on a POSIX root (allow, as Edit)" "0" "$?"
+check "codex: deny-claude-md-writes does not read a Claude payload as Codex (Bash passes)" "$DCM" 0 \
+  "$(mkjson_dcm Bash command "$DCMREPO/CLAUDE.md" "$DCMREPO")"
 
 # ===========================================================================
 # v4.1.1 #23/#24 -- deny-claude-md-writes.sh: ONE path normaliser for the
