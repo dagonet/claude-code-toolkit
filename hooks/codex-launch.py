@@ -7,6 +7,9 @@ stdin. The launcher reads the newest cached version of every enabled `dagonet`
 plugin, runs each registration of that event whose matcher matches, and merges
 the answers by Claude's hook contract. The plugins' hooks.json stay the only
 registration source; a plugin that ships no hooks.json has no registrations.
+Each registration runs with CLAUDE_PLUGIN_ROOT and with CLAUDE_PROJECT_DIR set to
+the git toplevel of the payload's cwd (else that cwd); an inherited
+CLAUDE_PROJECT_DIR is dropped, it names another session's project.
 
 Codex blocks a tool on exit 2 + stderr (measured); a JSON deny is not measured
 there. So on PreToolUse a registration's `permissionDecision: "deny"` or
@@ -119,10 +122,28 @@ def kill_tree(proc):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def run_one(bash, command, timeout, plugin_dir, payload):
+def project_dir(cwd):
+    """The CLAUDE_PROJECT_DIR a registration sees: the git toplevel of the payload's
+    cwd, else that cwd; None when cwd is not an absolute path. Codex sets none, so an
+    inherited value would name another session's project (hooks/lib/hook-class.sh
+    would then skip a project guard)."""
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or cwd.replace("\\", "/").startswith("//"):
+        return None
+    try:
+        top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, timeout=30).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        top = ""
+    return top or cwd
+
+
+def run_one(bash, command, timeout, plugin_dir, payload, proj):
     """Return (rc, stdout, stderr); rc None on timeout. Raises OSError if it cannot start."""
     global ACTIVE
     env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin_dir), PLUGIN_ROOT=str(plugin_dir))
+    env.pop("CLAUDE_PROJECT_DIR", None)
+    if proj:
+        env["CLAUDE_PROJECT_DIR"] = proj
     proc = subprocess.Popen([bash, "-c", command], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env=env, start_new_session=os.name == "posix")
@@ -198,6 +219,7 @@ def main(home, event):
         name = str(payload.get("tool_name", ""))
         subjects = [name] + ALIASES.get(name, [])
 
+    proj = project_dir(payload.get("cwd"))
     contexts = []
     for plugin, pdir, text in sources:
         try:
@@ -217,7 +239,7 @@ def main(home, event):
                     return rc
                 continue
             try:
-                rc, out, err = run_one(bash, command, timeout, pdir, raw)
+                rc, out, err = run_one(bash, command, timeout, pdir, raw, proj)
             except OSError as exc:
                 res = problem(f"cannot start a {plugin} registration: {exc}")
                 if res:

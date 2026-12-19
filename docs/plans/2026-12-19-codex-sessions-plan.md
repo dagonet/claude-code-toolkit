@@ -123,7 +123,7 @@ Each run: logging hook as in the 2026-12-19 spike (`/tmp/claude-1000/s/973649489
 - Produces (sourced by guards):
   - `cx_is_codex <payload>` → rc 0 when the payload is Codex's (rule from M10).
   - `cx_patch_paths <payload>` → prints every path an `apply_patch` touches, one per line (Add, Update, Delete, and both sides of a Move), relative paths resolved against `cwd`; rc 3 when the patch text cannot be parsed.
-  - `cx_project_root <payload>` → `CLAUDE_PROJECT_DIR` if set, else `git -C <cwd> rev-parse --show-toplevel`, else `cwd`.
+  - `cx_project_root <payload>` → `git -C <cwd> rev-parse --show-toplevel` of the payload's absolute `cwd`; non-zero when it cannot. `CLAUDE_PROJECT_DIR` is not read: Codex never sets it, so a value there is inherited from another session (Task 2 fix round 1). The launcher sets `CLAUDE_PROJECT_DIR` for its registrations to that toplevel (else `cwd`), so `run-hook.sh` and `dispatch.sh` find the project under Codex.
 
 - [ ] **Step 1: failing tests** — rows labelled `codex layer: ...`:
   - patch with Add `a.txt`, Update `src/b.py`, Delete `c.md` → three paths;

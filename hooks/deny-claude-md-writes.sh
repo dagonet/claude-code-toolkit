@@ -246,26 +246,31 @@ dcm_codex_refuse() {
 
 # Codex (hooks/lib/codex.sh): the launcher hands an `apply_patch` call here with
 # the patch in tool_input.command. EVERY file the patch touches (both sides of a
-# Move) is checked against <root>/CLAUDE.md. Anything unreadable is refused: the
-# patch, the cwd, the root (CLAUDE_PROJECT_DIR included: relative or `//` is no
-# root). A Windows root (x:/...) compares case-insensitively, as the Claude path does.
+# Move) is checked against <root>/CLAUDE.md. The root is the git toplevel of the
+# payload cwd, else the cwd itself (as the Claude path); CLAUDE_PROJECT_DIR is not
+# read. Anything unreadable is refused: the patch, a cwd that is empty, relative or
+# `//`. Case is folded by the same rule as dcm_norm: when the filesystem at the
+# root treats `.GIT` and `.git` as one name; drive letters are lower case already.
 dcm_codex() {
-  local cxlib="$(dirname "$0")/lib/codex.sh" paths root p want got
+  local cxlib="$(dirname "$0")/lib/codex.sh" paths root p want got fold=0
   [ -f "$cxlib" ] || { echo "BLOCKED: $cxlib missing — run /cct:sync-template step 6b (hooks/lib/codex.sh)" >&2; exit 2; }
   # shellcheck source=lib/codex.sh
   . "$cxlib"
   paths=$(cx_patch_paths "$DCM_JSON") || dcm_codex_refuse "cannot read the apply_patch patch (unparseable patch, unknown header or unresolvable path)"
-  root=$(cx_project_root "$DCM_JSON") || dcm_codex_refuse "cannot read the project root (cwd empty, relative or a // path)"
-  case "$root" in
-    //*) dcm_codex_refuse "cannot read the project root ($root starts with //)" ;;
-    /* | [a-z]:/*) ;;
-    *) dcm_codex_refuse "cannot read the project root ($root is not absolute)" ;;
-  esac
+  if ! root=$(cx_project_root "$DCM_JSON"); then
+    case "${DCM_CWD//\\//}" in
+      //*) dcm_codex_refuse "cannot read the project root (cwd is a // path)" ;;
+      /* | [A-Za-z]:/*) root=$(_cx_slash "$DCM_CWD") ;;
+      *) dcm_codex_refuse "cannot read the project root (cwd empty or relative)" ;;
+    esac
+  fi
   root=${root%/}
+  [ -e "$root/.GIT" ] && [ -e "$root/.git" ] && fold=1
   want="$root/CLAUDE.md"
-  case "$root" in [a-z]:*) want=$(printf '%s' "$want" | tr 'A-Z' 'a-z') ;; esac
+  [ "$fold" = 1 ] && want=$(printf '%s' "$want" | tr 'A-Z' 'a-z')
   while IFS= read -r p; do
-    case "$root" in [a-z]:*) got=$(printf '%s' "$p" | tr 'A-Z' 'a-z') ;; *) got=$p ;; esac
+    got=$p
+    [ "$fold" = 1 ] && got=$(printf '%s' "$p" | tr 'A-Z' 'a-z')
     [ "$got" = "$want" ] && dcm_manifest_deny "$root"
   done <<< "$paths"
   exit 0
@@ -280,8 +285,11 @@ case "$DCM_TOOL" in
   NotebookEdit)         DCM_RAW=$DCM_NBPATH ;;
   *)
     # An edit-shaped tool this hook does not know, under Codex, is refused by name.
-    . "$(dirname "$0")/lib/codex.sh" 2>/dev/null && cx_is_codex "$DCM_JSON" \
-      && dcm_codex_refuse "unknown edit tool '$DCM_TOOL' under Codex"
+    # Without codex.sh it cannot tell a Codex payload, so it refuses as dcm_codex does.
+    DCM_CXLIB="$(dirname "$0")/lib/codex.sh"
+    [ -f "$DCM_CXLIB" ] || { echo "BLOCKED: $DCM_CXLIB missing — run /cct:sync-template step 6b (hooks/lib/codex.sh)" >&2; exit 2; }
+    . "$DCM_CXLIB"
+    cx_is_codex "$DCM_JSON" && dcm_codex_refuse "unknown edit tool '$DCM_TOOL' under Codex"
     exit 0 ;;
 esac
 

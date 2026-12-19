@@ -5703,6 +5703,28 @@ expect "codex: enforce-delegation unreadable patch stays fail-open (as Edit)" "p
 printf '%s' '{"transcript_path":"/h/.claude/projects/p/abc.jsonl","cwd":"/r","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: src/x.py\n*** End Patch"}}' \
   | CLAUDE_PROJECT_DIR="$DELEGREPO" bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null | grep -q deny
 expect "codex: enforce-delegation a non-Codex apply_patch payload is left alone" "1" "$?"
+o=$(printf '{"transcript_path":"/h/.codex/sessions/rollout-1.jsonl","cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Update File: src/x.py\\n*** Rename File: y\\n*** End Patch"}}' "$(jesc "$DELEGREPO")" \
+  | CLAUDE_PROJECT_DIR="$DELEGREPO" bash "$ROOT/hooks/enforce-delegation.sh" 2>"$TMPROOT/cxdeleg.err")
+case "$o" in *'"permissionDecision":"deny"'*) got=deny ;; *) got=pass ;; esac
+expect "codex: enforce-delegation unreadable patch passes with one WARN line" "pass|1" "$got|$(grep -c '^WARN: enforce-delegation' "$TMPROOT/cxdeleg.err")"
+# Windows: git answers C:/..., Codex paths carry c:/... A stub git first on PATH plays the Windows git.
+CXD_SG="$TMPROOT/cxdeleg-stubgit"; mkdir -p "$CXD_SG"; printf '#!/bin/sh\necho C:/Users/u/repo\n' > "$CXD_SG/git"; chmod +x "$CXD_SG/git"
+cx_deleg_win() { # <path, JSON-escaped> -> "<Claude Edit verdict>|<Codex apply_patch verdict>", cwd C:\Users\u\repo
+  local t pl o v=""
+  for t in Edit apply_patch; do
+    if [ "$t" = Edit ]; then
+      pl=$(printf '{"transcript_path":"/h/.claude/projects/p/a.jsonl","cwd":"C:\\\\Users\\\\u\\\\repo","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1")
+    else
+      pl=$(printf '{"transcript_path":"/h/.codex/sessions/rollout-1.jsonl","cwd":"C:\\\\Users\\\\u\\\\repo","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Update File: %s\\n*** End Patch"}}' "$1")
+    fi
+    o=$(printf '%s' "$pl" | env -u CLAUDE_PROJECT_DIR PATH="$CXD_SG:$PATH" timeout 30 bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null)
+    case "$o" in *'"permissionDecision":"deny"'*) v="$v|deny" ;; *) v="$v|pass" ;; esac
+  done
+  printf '%s' "${v#|}"
+}
+expect "codex: enforce-delegation C:/ git root, src/x.py denies (as Edit)" "deny|deny" "$(cx_deleg_win src/x.py)"
+expect "codex: enforce-delegation C:/ git root, absolute docs/plans passes (as Edit)" "pass|pass" "$(cx_deleg_win 'C:\\Users\\u\\repo\\docs\\plans\\x.md')"
+expect "codex: enforce-delegation C:/ git root, another repo passes (as Edit)" "pass|pass" "$(cx_deleg_win C:/Users/u/other/x.py)"
 
 rm -f "$DELEGREPO/PROJECT_CONTEXT.md"
 else
@@ -6904,14 +6926,31 @@ check_msg "codex: deny-claude-md-writes refuses an unknown edit tool and names i
   "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b' apply_patch_v2)" "apply_patch_v2"
 check_msg "codex: deny-claude-md-writes refuses a relative cwd" "$ROOT/$DCM" 2 \
   "$(mkjson_cxpatch "docs" '*** Update File: a.md\n@@\n-a\n+b')" "cannot read"
-printf '%s' "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR=relative/root bash "$ROOT/$DCM" >/dev/null 2>&1
-expect "codex: deny-claude-md-writes refuses a relative CLAUDE_PROJECT_DIR" "2" "$?"
-printf '%s' "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR=//server/share/r bash "$ROOT/$DCM" >/dev/null 2>&1
-expect "codex: deny-claude-md-writes refuses a // CLAUDE_PROJECT_DIR" "2" "$?"
+printf '%s' "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR="$DCMREPO_NOMAN" bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes ignores a CLAUDE_PROJECT_DIR naming a repo without manifest" "2" "$?"
+printf '%s' "$(mkjson_cxpatch "$DCMREPO_NOMAN" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR="$DCMREPO" bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes ignores a CLAUDE_PROJECT_DIR naming a v4 repo" "0" "$?"
+DCM_NOGIT="$TMPROOT/dcm-nogit"; mkdir -p "$DCM_NOGIT"
+printf '%s' "$(mkjson_cxpatch "$DCM_NOGIT" '*** Update File: src/x.py\n@@\n-a\n+b')" | env -u CLAUDE_PROJECT_DIR GIT_CEILING_DIRECTORIES="$TMPROOT" bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes allows a file outside git (root = cwd, as Edit)" "0" "$?"
 DCM_WINROOT=$(mkrepo dcm-win main)
 mkdir -p "$DCM_WINROOT/.claude"; printf '{"manifest_version":4}\n' > "$DCM_WINROOT/.claude/template-manifest.json"
-printf '%s' "$(mkjson_cxpatch "$DCM_WINROOT" '*** Update File: claude.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR="$DCM_WINROOT" bash "$ROOT/$DCM" >/dev/null 2>&1
-expect "codex: deny-claude-md-writes: claude.md is a different file on a POSIX root (allow, as Edit)" "0" "$?"
+check "codex: deny-claude-md-writes: claude.md is a different file on a case-sensitive root (allow, as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCM_WINROOT" '*** Update File: claude.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes: the Claude Edit row for the same claude.md" "$DCM" 0 \
+  "$(mkjson_dcm Edit file_path "$DCM_WINROOT/claude.md" "$DCM_WINROOT")"
+# A case-insensitive filesystem (APFS, NTFS) answers for .GIT as for .git: a .GIT file plays it here.
+# No Claude Edit twin on this fake: the Claude path reads the manifest under the lower-cased root, which
+# a really case-sensitive filesystem does not find when $TMPROOT has capitals. The host-filesystem pair
+# next to the #1 rows below compares the two on a real filesystem.
+DCM_CIROOT=$(mkrepo dcm-ci main)
+mkdir -p "$DCM_CIROOT/.claude"; printf '{"manifest_version":4}\n' > "$DCM_CIROOT/.claude/template-manifest.json"; : > "$DCM_CIROOT/.GIT"
+check "codex: deny-claude-md-writes: claude.md where .GIT resolves is CLAUDE.md (deny)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCM_CIROOT" '*** Update File: claude.md\n@@\n-a\n+b')"
+DCM_NOCX="$TMPROOT/dcm-nocx"; rm -rf "$DCM_NOCX"; mkdir -p "$DCM_NOCX/lib"
+cp "$ROOT/$DCM" "$DCM_NOCX/"; cp "$ROOT/hooks/lib/json.sh" "$DCM_NOCX/lib/"
+check_msg "codex: deny-claude-md-writes unknown edit tool with codex.sh missing refuses" "$DCM_NOCX/deny-claude-md-writes.sh" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b' apply_patch_v2)" "codex.sh missing"
 check "codex: deny-claude-md-writes does not read a Claude payload as Codex (Bash passes)" "$DCM" 0 \
   "$(mkjson_dcm Bash command "$DCMREPO/CLAUDE.md" "$DCMREPO")"
 
@@ -6990,9 +7029,13 @@ fi
 if [ -e "$DCMREPO/.GIT" ]; then
 check "#1 claude.md on a case-INSENSITIVE fs: denied" "$DCM" 2 \
   "$(mkjson_dcm_raw Edit file_path "$DCMREPO/claude.md" "$DCMREPO")"
+check "codex: deny-claude-md-writes claude.md patch on a case-INSENSITIVE fs: denied (as #1 Edit)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: claude.md\n@@\n-a\n+b')"
 else
 check "#1 claude.md on a case-sensitive fs: claude.md is a different file" "$DCM" 0 \
   "$(mkjson_dcm_raw Edit file_path "$DCMREPO/claude.md" "$DCMREPO")"
+check "codex: deny-claude-md-writes claude.md patch on a case-sensitive fs: a different file (as #1 Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: claude.md\n@@\n-a\n+b')"
 fi
 
 # --- #23: cwd=<root>/docs + a RELATIVE CLAUDE.md resolves against cwd, not
@@ -14260,13 +14303,13 @@ expect "codex layer: drive letter is lower-cased" "0|c:/r/x,d:/y" "$(cx_run cx_p
 CX_REPO="$TMPROOT/cx-repo"; rm -rf "$CX_REPO"; mkdir -p "$CX_REPO/sub/dir"; git -C "$CX_REPO" init -q 2>/dev/null
 CX_RP="{\"cwd\":\"$CX_REPO/sub/dir\"}"
 expect "codex layer: root is the git toplevel of a subdir cwd" "0|$(git -C "$CX_REPO" rev-parse --show-toplevel)" "$(cx_run cx_project_root "$CX_RP")"
-expect "codex layer: CLAUDE_PROJECT_DIR wins for the root" "/pinned" "$(printf '%s' "$CX_RP" | env CLAUDE_PROJECT_DIR=/pinned bash -c '. "$1"; cx_project_root "$(cat)"' _ "$CXL")"
 CX_NG="$TMPROOT/cx-nogit"; mkdir -p "$CX_NG"
-expect "codex layer: root falls back to cwd outside git" "0|$CX_NG" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cx_run cx_project_root "{\"cwd\":\"$CX_NG\"}")"
+expect "codex layer: CLAUDE_PROJECT_DIR naming another directory is ignored" "$(git -C "$CX_REPO" rev-parse --show-toplevel)|rc=0" "$(printf '%s' "$CX_RP" | env CLAUDE_PROJECT_DIR="$CX_NG" bash -c '. "$1"; cx_project_root "$(cat)"; echo "|rc=$?"' _ "$CXL" | tr -d '\n')"
+expect "codex layer: root outside git is rc 1" "1|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cx_run cx_project_root "{\"cwd\":\"$CX_NG\"}")"
 expect "codex layer: root with no cwd is rc 1" "1|" "$(cx_run cx_project_root '{}')"
 expect "codex layer: root of invalid JSON is rc 1" "1|" "$(cx_run cx_project_root 'not json')"
-expect "codex layer: CLAUDE_PROJECT_DIR wins over an empty cwd" "/pinned" "$(printf '%s' '{}' | env CLAUDE_PROJECT_DIR=/pinned bash -c '. "$1"; cx_project_root "$(cat)"' _ "$CXL")"
-expect "codex layer: root of a Windows cwd outside git has / separators" "0|c:/Users/u/nogit" "$(cx_run cx_project_root '{"cwd":"C:\\Users\\u\\nogit\\"}')"
+expect "codex layer: CLAUDE_PROJECT_DIR does not stand in for an empty cwd" "|rc=1" "$(printf '%s' '{}' | env CLAUDE_PROJECT_DIR="$CX_REPO" bash -c '. "$1"; cx_project_root "$(cat)"; echo "|rc=$?"' _ "$CXL" | tr -d '\n')"
+expect "codex layer: root of a Windows cwd outside git is rc 1" "1|" "$(cx_run cx_project_root '{"cwd":"C:\\Users\\u\\nogit\\"}')"
 expect "codex layer: root of a relative cwd is rc 1" "1|" "$(cx_run cx_project_root '{"cwd":"hooks"}')"
 expect "codex layer: root of a UNC cwd is rc 1" "1|" "$(cx_run cx_project_root '{"cwd":"\\\\server\\share\\repo"}')"
 expect "codex layer: Codex payload is recognised" "0|" "$(cx_run cx_is_codex "$CX_P1")"
@@ -14384,6 +14427,20 @@ printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' always '"abc"')" > "$cx_p/cc
 expect "codex launcher: non-numeric timeout on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
 printf '{bad' > "$cx_p/cct/7.10.0/hooks/hooks.json"
 expect "codex launcher: unreadable hooks.json on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+# The project hc_skip checks for a manifest is the payload cwd's git toplevel, never the launcher's own
+# directory or an inherited CLAUDE_PROJECT_DIR: the real deny-claude-md-writes runs through run-hook.sh.
+CXH3="$TMPROOT/cxh-dcm"; rm -rf "$CXH3"; mkdir -p "$CXH3/plugins/cache/dagonet/cct/1.0.0/hooks" "$TMPROOT/cxh-dcm-home"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"bash \\"%s/hooks/run-hook.sh\\" deny-claude-md-writes"}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH3/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH3/config.toml"
+cxl_dcm() { # <inherited CLAUDE_PROJECT_DIR or ""> <patch body, JSON-escaped> -> launcher rc; payload cwd $DCMREPO/docs, run from $TMPROOT
+  (cd "$TMPROOT" && printf '%s' "$(mkjson_cxpatch "$DCMREPO/docs" "$2")" \
+    | env -u CLAUDE_PROJECT_DIR ${1:+CLAUDE_PROJECT_DIR="$1"} HOME="$TMPROOT/cxh-dcm-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH3" PreToolUse >/dev/null 2>&1
+   echo $?)
+}
+expect "codex launcher: no CLAUDE_PROJECT_DIR, subdir cwd of a v4 repo: CLAUDE.md patch refused" "2" "$(cxl_dcm '' '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+expect "codex launcher: inherited CLAUDE_PROJECT_DIR of a repo without manifest: still refused" "2" "$(cxl_dcm "$DCMREPO_NOMAN" '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+expect "codex launcher: the same setup allows a patch on another file" "0" "$(cxl_dcm '' '*** Update File: a.md\n@@\n-a\n+b')"
 # ---- end Codex launcher
 
 

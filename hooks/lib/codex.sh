@@ -143,16 +143,13 @@ _cx_slash() {
   printf '%s\n' "$_CX_D"
 }
 
-# cx_project_root <payload> -- CLAUDE_PROJECT_DIR if set, else the git
-# toplevel of cwd, else cwd; `/` separators, lower-case drive letter, no
-# trailing separator. Non-zero when the payload cannot be read, or its cwd is
-# empty, relative (git would resolve it against the hook's own directory) or
-# starts with `//`.
+# cx_project_root <payload> -- the git toplevel of the payload's cwd; `/`
+# separators, lower-case drive letter, no trailing separator.
+# CLAUDE_PROJECT_DIR is not read: Codex never sets it, so a value there was
+# inherited and may name another session's project. Non-zero when the payload
+# cannot be read, its cwd is empty, relative (git would resolve it against the
+# hook's own directory) or starts with `//`, or cwd is in no git work tree.
 cx_project_root() {
-  if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
-    _cx_slash "$CLAUDE_PROJECT_DIR"
-    return 0
-  fi
   json_fields "$1" cwd || return 1
   local _cx_cwd=${JF[0]} _cx_top
   case "${_cx_cwd//\\//}" in
@@ -160,9 +157,6 @@ cx_project_root() {
     /* | [A-Za-z]:/*) ;;
     *) return 1 ;;
   esac
-  if _cx_top=$(git -C "$_cx_cwd" rev-parse --show-toplevel 2>/dev/null) && [ -n "$_cx_top" ]; then
-    _cx_slash "$_cx_top"
-  else
-    _cx_slash "$_cx_cwd"
-  fi
+  _cx_top=$(git -C "$_cx_cwd" rev-parse --show-toplevel 2>/dev/null) && [ -n "$_cx_top" ] || return 1
+  _cx_slash "$_cx_top"
 }

@@ -116,7 +116,7 @@ command -v node >/dev/null 2>&1 || exit 0
 
 # Codex: an apply_patch call names its files inside the patch text. The paths are
 # read by hooks/lib/codex.sh and handed to the program below, which judges each one
-# like an Edit path. An unreadable patch stays fail-open (this hook's posture).
+# like an Edit path. An unreadable patch stays fail-open (this hook's posture), with a WARN line.
 # The substring test keeps Claude payloads off this path entirely.
 CCTD_CX_PATHS=""
 case $INPUT in
@@ -124,7 +124,10 @@ case $INPUT in
     if [ -f "$cctg_dir/lib/codex.sh" ]; then
       . "$cctg_dir/lib/codex.sh"
       if json_fields "$INPUT" tool_name agent_id && [ "${JF[0]}" = apply_patch ] && [ -z "${JF[1]}" ] && cx_is_codex "$INPUT"; then
-        CCTD_CX_PATHS=$(cx_patch_paths "$INPUT") || exit 0
+        CCTD_CX_PATHS=$(cx_patch_paths "$INPUT") || {
+          echo "WARN: enforce-delegation: cannot read the apply_patch patch -- not checked (fail-open)" >&2
+          exit 0
+        }
       fi
     fi ;;
 esac
@@ -281,7 +284,9 @@ process.stdin.on("end", () => {
   // PROJECT_CONTEXT.md, the first occurrence wins (the regex above has no
   // `g` flag).
   p = path.posix.normalize(p);
-  const root = (process.env.CLAUDE_PROJECT_DIR || cwd).replace(/\\/g, "/").replace(/\/+$/, "");
+  let root = (process.env.CLAUDE_PROJECT_DIR || cwd).replace(/\\/g, "/").replace(/\/+$/, "");
+  // Codex paths carry a lower-case drive letter (hooks/lib/codex.sh): the root must too.
+  if (tool === "apply_patch") root = root.replace(/^[A-Z]:/, (d) => d.toLowerCase());
   let rel = p;
   if (/^(\/|[A-Za-z]:\/)/.test(p)) {
     if (p === root || p.startsWith(root + "/")) {
@@ -339,6 +344,8 @@ esac
 
 # Kill-switch at the repo root of the session cwd (gates BOTH deny paths).
 REPO_ROOT=$(git -C "$HOOK_CWD" rev-parse --show-toplevel 2>/dev/null | tr '\\' '/')
+# Codex paths carry a lower-case drive letter (codex.sh); compare the root the same way.
+if [ -n "$CCTD_CX_PATHS" ]; then _cx_lcdrive "$REPO_ROOT"; REPO_ROOT=$_CX_D; fi
 if [ -n "$REPO_ROOT" ] && [ -f "$REPO_ROOT/.claude/delegation-off" ]; then
   exit 0
 fi
