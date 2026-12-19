@@ -14150,6 +14150,36 @@ $ON_MAP
 EOF
 expect "ON5 ... and names no old part itself (the one exemption from check 76 is the script)" "" "$on_named"
 # ---- end v7.0.0 old-name warning
+# ---- Codex payload layer (hooks/lib/codex.sh)
+CXL="$ROOT/hooks/lib/codex.sh"
+cx_run() { # <function> <payload> -- runs it in a clean subshell, prints "rc|stdout"
+  local out rc
+  out=$(env -u CLAUDE_PROJECT_DIR bash -c '. "$1"; shift; "$@"' _ "$CXL" "$1" "$2" 2>/dev/null); rc=$?
+  printf '%s|%s' "$rc" "$(printf '%s' "$out" | tr '\n' ',')"
+}
+CX_TP='/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl'
+CX_P1="{\"session_id\":\"s\",\"turn_id\":\"t\",\"transcript_path\":\"$CX_TP\",\"cwd\":\"/repo/sub\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"apply_patch\",\"tool_input\":{\"command\":\"*** Begin Patch\\n*** Add File: a.txt\\n+hi\\n*** Update File: src/b.py\\n@@\\n-x\\n+y\\n*** Delete File: c.md\\n*** End Patch\"}}"
+expect "codex layer: Add/Update/Delete give three paths" "0|/repo/sub/a.txt,/repo/sub/src/b.py,/repo/sub/c.md" "$(cx_run cx_patch_paths "$CX_P1")"
+CX_P2='{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Update File: x\n*** Move to: CLAUDE.md\n@@\n-a\n+b\n*** End Patch"}}'
+expect "codex layer: Move gives both sides" "0|/repo/x,/repo/CLAUDE.md" "$(cx_run cx_patch_paths "$CX_P2")"
+CX_P3='{"cwd":"/repo","tool_input":{"command":"*** Update File: x\n@@\n-a\n+b"}}'
+expect "codex layer: no Begin Patch is rc 3" "3|" "$(cx_run cx_patch_paths "$CX_P3")"
+CX_P4='{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Add File: a.txt\n+hi"}}'
+expect "codex layer: truncated (no End Patch) is rc 3" "3|" "$(cx_run cx_patch_paths "$CX_P4")"
+CX_P5='{"cwd":"C:\\Users\\u\\repo","tool_input":{"command":"*** Begin Patch\r\n*** Add File: C:\\abs\\a.txt\r\n*** Add File: /abs/b.txt\r\n*** End Patch"}}'
+expect "codex layer: absolute paths and CRLF kept" "0|C:\\abs\\a.txt,/abs/b.txt" "$(cx_run cx_patch_paths "$CX_P5")"
+CX_REPO="$TMPROOT/cx-repo"; rm -rf "$CX_REPO"; mkdir -p "$CX_REPO/sub/dir"; git -C "$CX_REPO" init -q 2>/dev/null
+CX_RP="{\"cwd\":\"$CX_REPO/sub/dir\"}"
+expect "codex layer: root is the git toplevel of a subdir cwd" "0|$(git -C "$CX_REPO" rev-parse --show-toplevel)" "$(cx_run cx_project_root "$CX_RP")"
+expect "codex layer: CLAUDE_PROJECT_DIR wins for the root" "/pinned" "$(printf '%s' "$CX_RP" | env CLAUDE_PROJECT_DIR=/pinned bash -c '. "$1"; cx_project_root "$(cat)"' _ "$CXL")"
+CX_NG="$TMPROOT/cx-nogit"; mkdir -p "$CX_NG"
+expect "codex layer: root falls back to cwd outside git" "0|$CX_NG" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cx_run cx_project_root "{\"cwd\":\"$CX_NG\"}")"
+expect "codex layer: Codex payload is recognised" "0|" "$(cx_run cx_is_codex "$CX_P1")"
+expect "codex layer: Windows transcript path is recognised" "0|" "$(cx_run cx_is_codex '{"transcript_path":"C:\\Users\\u\\.codex\\sessions\\rollout-2026-12-19T16-38-27-abc.jsonl"}')"
+expect "codex layer: Claude Edit payload is not Codex" "1|" "$(cx_run cx_is_codex '{"session_id":"s","transcript_path":"/home/u/.claude/projects/p/abc.jsonl","tool_name":"Edit","tool_input":{"file_path":"/r/a"}}')"
+expect "codex layer: payload without transcript_path is not Codex" "1|" "$(cx_run cx_is_codex '{"tool_name":"Edit"}')"
+# ---- end Codex payload layer
+
 
 echo "----------------------------------------------------------------"
 # The total is printed so a wrong `skip <n>` count is visible immediately: it
