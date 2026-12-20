@@ -9,8 +9,10 @@ the answers by Claude's hook contract. The plugins' hooks.json stay the only
 registration source; a plugin that ships no hooks.json has no registrations.
 Each registration runs with CLAUDE_PLUGIN_ROOT, with CCT_CODEX_LAUNCHER=1 (Codex
 runs no project or user settings.json registration, so hooks/lib/hook-class.sh
-must not step aside for one) and with CLAUDE_PROJECT_DIR set by project_dir();
-an inherited CLAUDE_PROJECT_DIR is dropped, it names another session's project.
+must not step aside for one), with CODEX_HOME set to the launcher's Codex home
+(Codex passes no CODEX* variable to hooks; model-floor.sh reads agents/ there)
+and with CLAUDE_PROJECT_DIR set by project_dir(); an inherited
+CLAUDE_PROJECT_DIR is dropped, it names another session's project.
 
 Codex blocks a tool on exit 2 + stderr (measured); a JSON deny is not measured
 there. So on PreToolUse a registration's `permissionDecision: "deny"` or
@@ -158,11 +160,12 @@ def project_dir(cwd):
         d = parent
 
 
-def run_one(bash, command, timeout, plugin_dir, payload, proj):
+def run_one(bash, command, timeout, plugin_dir, payload, proj, home):
     """Return (rc, stdout, stderr); rc None on timeout. Raises OSError if it cannot start."""
     global ACTIVE
     env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin_dir), PLUGIN_ROOT=str(plugin_dir))
     env["CCT_CODEX_LAUNCHER"] = "1"
+    env["CODEX_HOME"] = str(home)  # Codex passes no CODEX* var to hooks (M10); model-floor reads agents/ here
     env.pop("CLAUDE_PROJECT_DIR", None)
     if proj:
         env["CLAUDE_PROJECT_DIR"] = proj
@@ -267,7 +270,7 @@ def main(home, event):
                     return rc
                 continue
             try:
-                rc, out, err = run_one(bash, command, timeout, pdir, raw, proj)
+                rc, out, err = run_one(bash, command, timeout, pdir, raw, proj, home)
             except OSError as exc:
                 res = problem(f"cannot start a {plugin} registration: {exc}")
                 if res:

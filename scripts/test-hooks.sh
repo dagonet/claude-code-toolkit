@@ -8960,7 +8960,6 @@ c1_floor() { # <label> <pathdir|-> <type|-> <want model>
 }
 c1_got() { floor_model "$C1_RC" "$C1OUTF" "$C1ERRF"; }
 
-# row 1 / 4: the same refusal under EACH parser path (node, python3, jq)
 # Codex spawn (M1): tool collaborationspawn_agent; model / agent_type under tool_input; a generated TOML is
 # ${CODEX_HOME}/agents/<agent_type>.toml. CODEX_HOME is a temp dir, never the real ~/.codex.
 cx_mf_home="$TMPROOT/cxmf-home"; mkdir -p "$cx_mf_home/agents"; : > "$cx_mf_home/agents/cct-coder.toml"
@@ -8972,11 +8971,19 @@ cx_mf "$cx_mf_home" ''; expect "codex: model-floor spawn with no model and no ag
 expect "codex: model-floor refusal names the sonnet-rung Codex model" 1 "$(grep -c 'gpt-6.2-sol' "$C1ERRF")"
 expect "codex: model-floor refusal is one stderr line, empty stdout" "1|0" "$(wc -l < "$C1ERRF" | tr -d ' ')|$(wc -c < "$C1OUTF" | tr -d ' ')"
 cx_mf "$cx_mf_home" ',"agent_type":"nogen"'; expect "codex: model-floor agent_type without a TOML refused" 2 "$?"
+expect "codex: model-floor no-TOML refusal names gpt-6.2-sol on one line" "1|1" "$(grep -c 'gpt-6.2-sol' "$C1ERRF")|$(wc -l < "$C1ERRF" | tr -d ' ')"
+CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 cx_mf "$cx_mf_home" ''
+expect "codex: model-floor ignores CLAUDE_CODE_SUBAGENT_MODEL_FORCE" 2 "$?"
+: > "$cx_mf_home/config.toml"
+cx_mf "$cx_mf_home" ',"agent_type":"../config"'; expect "codex: model-floor agent_type ../config (a TOML outside agents/) refused" 2 "$?"
+cx_mf "$cx_mf_home" ',"agent_type":"a\nb"'
+expect "codex: model-floor agent_type with a newline refused on one stderr line" "2|1" "$?|$(wc -l < "$C1ERRF" | tr -d ' ')"
 cx_mf "$cx_mf_home" ',"model":"gpt-6.2-sol"'; expect "codex: model-floor spawn with a model passes" 0 "$?"
 cx_mf "$cx_mf_home" ',"agent_type":"cct-coder"'; expect "codex: model-floor agent_type with its own TOML passes" 0 "$?"
-cx_mf "$cx_mf_home" '' agent; expect "codex: model-floor non-spawn tool passes" 0 "$?"
+cx_mf "$cx_mf_home" '' collaborationwait_agent; expect "codex: model-floor non-spawn tool passes" 0 "$?"
 printf '{"session_id":"s","cwd":"%s","tool_name":"collaborationspawn_agent","tool_input":{"task_name":"w"}}' "$(jesc "$C1CWD")" | CODEX_HOME="$cx_mf_home" HOME="$C1HOME" "$C1_BASH" "$ROOT/hooks/model-floor.sh" >/dev/null 2>&1
 expect "codex: model-floor spawn tool name without a Codex transcript is left alone" 0 "$?"
+# row 1 / 4: the same refusal under EACH parser path (node, python3, jq)
 c1_floor "C1 row1 general-purpose (default parser)" - general-purpose sonnet
 c1_floor "C1 row4 inherit (default parser)"         - inh sonnet
 # Each forced-parser PATH is self-checked FIRST: a row that still sees node would
@@ -13813,6 +13820,7 @@ check_msg "codex: backlog-item-check merge_pull_request without an item refused"
 BIC_R=$(bic_mk bic-mt "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" "$BIC_TRAILER"; bic_push "$BIC_R"
 check_nomsg "backlog-item-check: file mode merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" "BLOCKED"
+check_nomsg "codex: backlog-item-check merge_pull_request with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" "BLOCKED"
 
 # issue mode
 BIC_R=$(bic_mk bic-is "github-issues" bare originhead)
@@ -14612,6 +14620,20 @@ expect "codex launcher: Codex commit in a repo with neither manifest nor registr
 expect "codex launcher: Codex merge in a repo with neither manifest nor registration: gate-before-merge still skipped" "0|" "$(cxl_own gate-before-merge 'git merge feature' "$CXSA2")"
 expect "codex launcher: Claude path, same repo: the plugin's pre-commit-test is skipped as before (no manifest)" "0|" "$(cxl_own_claude pre-commit-test "$CXOWN")"
 expect "codex launcher: Claude path, same repo: the plugin's gate-before-merge is skipped as before (no manifest)" "0|" "$(cxl_own_claude gate-before-merge "$CXOWN")"
+# -- Task 3 fix round 1: the launcher passes its own Codex home as CODEX_HOME (no CODEX* var reaches a hook, M10),
+# so model-floor finds agents/<type>.toml in a non-default home; HOME has no .codex at all.
+CXH7="$TMPROOT/cxh-mf"; rm -rf "$CXH7"; mkdir -p "$CXH7/plugins/cache/dagonet/cct/1.0.0/hooks" "$CXH7/agents" "$TMPROOT/cxh-mf-home"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","command":"bash \\"%s/hooks/model-floor.sh\\""}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH7/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH7/config.toml"; : > "$CXH7/agents/cct-coder.toml"
+cxl_mf() { # <agent_type> -> launcher rc for a Codex spawn without a model
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/rollout-1.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"collaborationspawn_agent","tool_input":{"task_name":"w","message":"m","agent_type":"%s"}}' \
+    "$(jesc "$(natpath "$TMPROOT")")" "$1" \
+    | env -u CODEX_HOME -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER HOME="$TMPROOT/cxh-mf-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH7" PreToolUse >/dev/null 2>&1
+  echo $?
+}
+expect "codex launcher: a typed spawn without a model passes when the launcher's Codex home has its agents/<type>.toml" "0" "$(cxl_mf cct-coder)"
+expect "codex launcher: control: the same spawn with a type that has no TOML there is refused" "2" "$(cxl_mf nogen)"
 # ---- end Codex launcher
 
 

@@ -37,7 +37,6 @@ amlib="$(dirname "$0")/lib/agent-model.sh"
 # shellcheck source=lib/agent-model.sh
 . "$amlib"
 MF_JSON=$(cat)
-am_env_forced && exit 0
 case "$MF_JSON" in "$JSON_BOM"*) MF_JSON=${MF_JSON#"$JSON_BOM"} ;; esac
 # tool_input must be an object: the field reader cannot tell one from null, an array or a missing key,
 # so test the raw text (a string value cannot fake this: a quote inside a JSON string is escaped)
@@ -60,10 +59,13 @@ if [ "$MF_TN" = collaborationspawn_agent ]; then
   . "$(dirname "$0")/lib/codex.sh" 2>/dev/null || exit 0
   cx_is_codex "$MF_JSON" || exit 0
   [ -n "$MF_MODEL" ] && exit 0
-  [ -n "$MF_ATYPE" ] && [ -f "${CODEX_HOME:-$HOME/.codex}/agents/$MF_ATYPE.toml" ] && exit 0
+  # only a plain name may reach the path test (no ../, no newline); anything else counts as no TOML
+  [[ $MF_ATYPE =~ ^[A-Za-z0-9_-]+$ ]] && [ -f "${CODEX_HOME:-$HOME/.codex}/agents/$MF_ATYPE.toml" ] && exit 0
+  MF_ATYPE=${MF_ATYPE//[^A-Za-z0-9_.\/-]/?}   # the refusal stays one line
   printf 'BLOCKED: this spawn names no model and %s has no agent file of its own. Send it again with "model": "gpt-6.2-sol" or with the model the task needs.\n' "${MF_ATYPE:-the spawn}" >&2
   exit 2
 fi
+am_env_forced && exit 0   # Claude only (S-30): after the Codex branch, which the Claude env pair does not cover
 [ "$MF_TN" = "Agent" ] || exit 0
 [ -n "$MF_MODEL" ] && exit 0
 [ -n "$MF_TYPE" ] || MF_TYPE=general-purpose
