@@ -181,7 +181,7 @@ Each run: logging hook as in the 2026-12-19 spike (`/tmp/claude-1000/s/973649489
 
 **Interfaces:**
 - Consumes: `cx_is_codex`, `cx_project_root`; M4.
-- Produces: under Codex only, JSON `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":<CLAUDE.md + "\n\n" + .claude/project-instructions.md>}}`; under Claude, no output and rc 0.
+- Produces: under Codex only, JSON `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":<CLAUDE.md + "\n\n" + .claude/project-instructions.md + each unscoped .claude/rules/*.md (no `paths:` frontmatter), "\n\n"-joined>}}`; under Claude, no output and rc 0. (Widened in the Task 4 fix round: Claude Code loads unscoped rules at every start.)
 
 - [ ] **Step 1: failing tests:** Claude payload → empty output; Codex payload in a fixture repo with both files → context contains a marker line from each; repo without `project-instructions.md` → only `CLAUDE.md`; repo without `CLAUDE.md` → no output, rc 0.
 - [ ] **Step 2–4:** fail, implement, pass.
