@@ -5863,6 +5863,61 @@ elif [ -n "$c88_probs" ]; then ko "check 88: a pinned plugin copy differs from c
 else ok "check 88: $c88_counts (plugins|files): every pinned copy equals cct's original (hook-class.sh outside its class table); controls fire on a changed byte, a changed hc_skip line, a changed default arm, an added *) arm and a deleted lib, flag a deleted run-hook.sh exactly once, and stay quiet on a changed table line"
 fi
 
+# ---------------------------------------------------------------------------
+# 89: a user-only skill stays user-only under Codex. Claude's `disable-model-invocation: true` means nothing to Codex,
+# which offers every skill to the model; a sibling agents/openai.yaml with `allow_implicit_invocation: false` says it.
+# Only the shipped skills are scanned (skills/ and plugins/*/skills/); the repo-local .claude/skills never reach Codex.
+c89_eval() { # <root> -> one PROBLEM line per user-only skill without the yaml, then "COUNT <user-only skills>"
+  local r=$1 f n=0
+  for f in "$r"/skills/*/SKILL.md "$r"/plugins/*/skills/*/SKILL.md; do
+    [ -f "$f" ] || continue
+    grep -q '^disable-model-invocation: true' "$f" || continue
+    n=$((n + 1))
+    grep -q 'allow_implicit_invocation: false' "$(dirname "$f")/agents/openai.yaml" 2>/dev/null \
+      || printf 'PROBLEM %s: no agents/openai.yaml with allow_implicit_invocation: false\n' "${f#"$r"/}"
+  done
+  printf 'COUNT %s\n' "$n"
+}
+c89_out=$(c89_eval .); c89_n=$(printf '%s\n' "$c89_out" | sed -n 's/^COUNT //p'); c89_probs=$(printf '%s\n' "$c89_out" | grep '^PROBLEM' | tr '\n' ';')
+if [ "$c89_n" -lt 6 ]; then ko "check 89: expected at least 6 user-only skills (sync-template, sprint, jev, commit, contribute-upstream, retro-review), found $c89_n"
+elif [ -n "$c89_probs" ]; then ko "check 89: a user-only skill is not user-only under Codex: $c89_probs"
+else ok "check 89: all $c89_n user-only skills carry agents/openai.yaml with allow_implicit_invocation: false"
+fi
+
+# ---------------------------------------------------------------------------
+# 90: every hook script a tracked hooks.json registers has exactly one line in scripts/lib/codex-guards.txt (`applies`
+# or `n/a: <reason>`), and every `applies` script has at least one test-hooks.sh row labelled `codex: <script> ...`.
+# Registered = named after run-hook.sh or the "$f" launcher, a bare hooks/<x>.sh, or in a dispatch.sh table.
+c90_eval() { # <root> -> one PROBLEM line per disagreement, then "COUNT <registered scripts>"
+  local r=$1 reg s n=0 l w
+  reg=$( { for f in "$r"/hooks/hooks.json "$r"/plugins/*/hooks/hooks.json; do
+      [ -f "$f" ] || continue
+      grep -oE '(run-hook\.sh|\$f)\\" [a-z][a-z-]*' "$f" | sed 's/.* //'
+      grep -oE 'hooks/[a-z-]+\.sh' "$f" | sed 's|hooks/||; s|\.sh$||' | grep -vE '^(run-hook|dispatch)$'
+      grep -q 'dispatch\.sh' "$f" && grep -oE "cctd_tab='[^']*'" "$r/hooks/dispatch.sh" | sed "s/^cctd_tab='//; s/'$//" | tr ' ' '\n'
+    done; } | grep -vxE 'bash|powershell' | grep . | sort -u) # bash|powershell are the dispatch.sh table names
+  for s in $reg; do
+    n=$((n + 1))
+    l=$(grep -E "^$s " "$r/scripts/lib/codex-guards.txt" | wc -l | tr -d ' ')
+    [ "$l" = 1 ] || { printf 'PROBLEM %s: %s lines in codex-guards.txt, want 1\n' "$s" "$l"; continue; }
+    w=$(grep -E "^$s " "$r/scripts/lib/codex-guards.txt" | cut -d' ' -f2-)
+    case $w in
+      applies) grep -qE "\"codex: $s[ :]" "$r/scripts/test-hooks.sh" || printf 'PROBLEM %s: applies, but no test-hooks.sh row is labelled "codex: %s ..."\n' "$s" "$s" ;;
+      'n/a: '?*) : ;;
+      *) printf 'PROBLEM %s: the line must say "applies" or "n/a: <reason>"\n' "$s" ;;
+    esac
+  done
+  for s in $(grep -vE '^(#|$)' "$r/scripts/lib/codex-guards.txt" | cut -d' ' -f1); do
+    printf '%s\n' "$reg" | grep -qx "$s" || printf 'PROBLEM %s: in codex-guards.txt but registered in no hooks.json\n' "$s"
+  done
+  printf 'COUNT %s\n' "$n"
+}
+c90_out=$(c90_eval .); c90_n=$(printf '%s\n' "$c90_out" | sed -n 's/^COUNT //p'); c90_probs=$(printf '%s\n' "$c90_out" | grep '^PROBLEM' | tr '\n' ';')
+if [ "$c90_n" -lt 20 ]; then ko "check 90: expected at least 20 registered hook scripts, found $c90_n (did the registration shape change?)"
+elif [ -n "$c90_probs" ]; then ko "check 90: Codex coverage is incomplete: $c90_probs"
+else ok "check 90: all $c90_n registered hook scripts have one line in codex-guards.txt; every applies script has a codex: row in test-hooks.sh"
+fi
+
 
 # ---------------------------------------------------------------------------
 echo

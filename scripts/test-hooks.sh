@@ -14376,17 +14376,17 @@ printf 'MARK-ONLY just this\n' > "$CC_ONLY/CLAUDE.md"
 mkdir -p "$CC_NONE/.claude"; printf 'MARK-PI orphan\n' > "$CC_NONE/.claude/project-instructions.md"
 cc_pl() { printf '{"session_id":"s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","model":"m","permission_mode":"default","source":"startup"}' "$1" "$2"; }
 CC_WANT_BOTH=$(printf 'SessionStart:# Proj\nMARK-CLAUDE say "hi" back\\slash\ttab caf\303\251 \342\202\254\n\n\nMARK-PI second "file"')
-expect "codex context: Claude payload prints nothing" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_BOTH")")"
-expect "codex context: both files, quotes/backslash/tab/non-ASCII survive" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")")"
-expect "codex context: a subdirectory cwd finds the git toplevel's files" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH/sub")")"
-expect "codex context: without project-instructions.md only CLAUDE.md" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")")"
-expect "codex context: without CLAUDE.md nothing is printed" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_NONE")")"
-expect "codex context: outside git and no launcher dir prints nothing" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")")"
-expect "codex context: the launcher's CLAUDE_PROJECT_DIR is used" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
-expect "codex context: CLAUDE_PROJECT_DIR is ignored without the launcher marker" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CLAUDE_PROJECT_DIR="$CC_ONLY")"
-expect "codex context: a launcher dir that is not a directory falls back to the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$TMPROOT/cc-missing")"
-expect "codex context: unreadable payload prints nothing" "0|" "$(cc_run 'not json')"
-expect "codex context: registered on SessionStart in hooks.json" "1" "$(grep -c 'run-hook.sh\\" codex-context' "$ROOT/hooks/hooks.json")"
+expect "codex: codex-context Claude payload prints nothing" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_BOTH")")"
+expect "codex: codex-context both files, quotes/backslash/tab/non-ASCII survive" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")")"
+expect "codex: codex-context a subdirectory cwd finds the git toplevel's files" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH/sub")")"
+expect "codex: codex-context without project-instructions.md only CLAUDE.md" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")")"
+expect "codex: codex-context without CLAUDE.md nothing is printed" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_NONE")")"
+expect "codex: codex-context outside git and no launcher dir prints nothing" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")")"
+expect "codex: codex-context the launcher's CLAUDE_PROJECT_DIR is used" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex: codex-context CLAUDE_PROJECT_DIR is ignored without the launcher marker" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex: codex-context a launcher dir that is not a directory falls back to the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$TMPROOT/cc-missing")"
+expect "codex: codex-context unreadable payload prints nothing" "0|" "$(cc_run 'not json')"
+expect "codex: codex-context registered on SessionStart in hooks.json" "1" "$(grep -c 'run-hook.sh\\" codex-context' "$ROOT/hooks/hooks.json")"
 # fix round 1: the Codex check itself, launcher precedence, unreadable/empty CLAUDE.md, unscoped rules
 CC_ROLL="$TMPROOT/cc-rollout-repo"; CC_EMPTY="$TMPROOT/cc-empty"; CC_UNR="$TMPROOT/cc-unreadable"; CC_RULES="$TMPROOT/cc-rules"
 rm -rf "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES"; mkdir -p "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES/.claude/rules"
@@ -14397,14 +14397,14 @@ printf 'MARK-R-CLAUDE\n' > "$CC_RULES/CLAUDE.md"; printf 'MARK-R-PI\n' > "$CC_RU
 printf 'MARK-RULE-Z unscoped, no frontmatter\n' > "$CC_RULES/.claude/rules/z-last.md"
 printf -- '---\ndescription: d\n---\nMARK-RULE-A unscoped, frontmatter\n' > "$CC_RULES/.claude/rules/a-first.md"
 printf -- '---\ndescription: d\npaths:\n  - "src/**"\n---\nMARK-RULE-SCOPED\n' > "$CC_RULES/.claude/rules/m-scoped.md"
-expect "codex context: a Claude payload whose cwd holds rollout- prints nothing (the Codex check, not the cheap filter)" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_ROLL")")"
-expect "codex context: the launcher's CLAUDE_PROJECT_DIR wins over the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
-expect "codex context: an empty CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_EMPTY")")"
-if [ -r "$CC_UNR/CLAUDE.md" ]; then skip "codex context: an unreadable CLAUDE.md prints nothing" "chmod 000 does not stop this user reading"
-else expect "codex context: an unreadable CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_UNR")")"; fi
+expect "codex: codex-context a Claude payload whose cwd holds rollout- prints nothing (the Codex check, not the cheap filter)" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_ROLL")")"
+expect "codex: codex-context the launcher's CLAUDE_PROJECT_DIR wins over the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex: codex-context an empty CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_EMPTY")")"
+if [ -r "$CC_UNR/CLAUDE.md" ]; then skip "codex: codex-context an unreadable CLAUDE.md prints nothing" "chmod 000 does not stop this user reading"
+else expect "codex: codex-context an unreadable CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_UNR")")"; fi
 chmod 644 "$CC_UNR/CLAUDE.md"
 CC_WANT_RULES=$(printf 'SessionStart:MARK-R-CLAUDE\n\n\nMARK-R-PI\n\n\n---\ndescription: d\n---\nMARK-RULE-A unscoped, frontmatter\n\n\nMARK-RULE-Z unscoped, no frontmatter')
-expect "codex context: unscoped rules follow project-instructions.md in filename order; a paths: rule is left out" "0|$CC_WANT_RULES" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_RULES")")"
+expect "codex: codex-context unscoped rules follow project-instructions.md in filename order; a paths: rule is left out" "0|$CC_WANT_RULES" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_RULES")")"
 # ---- end Codex session context
 
 # ---- Codex launcher (hooks/codex-launch.py): runs the plugins' own hooks.json registrations
@@ -14535,24 +14535,24 @@ if [ -n "$HAVE_NODE" ]; then
   rm -rf "$TMPROOT/cxa-tmp"; mkdir -p "$TMPROOT/cxa-tmp"
   CXA_OK='"- [pass] 1. item\nCommit: none — x\nGate: none — y\nConcerns: none"'
   CXA_V='2|CONTRACT VIOLATION: your final report is'
-  expect "codex contract: a coder ending without its report is blocked, as on Claude" "$CXA_V" "$(cxa cxa1 coder '"All done."')"
-  expect "codex contract: blocked once, then the same agent passes through (sticky marker)" "$CXA_V/0|CONTRACT-ENFORCER: coder/cxa2 ended with" "$(cxa cxa2 coder '"All done."')/$(cxa cxa2 coder '"All done."')"
-  expect "codex contract: a coder with the short report passes" "0|" "$(cxa cxa3 coder "$CXA_OK")"
-  expect "codex contract: a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa cxa4 code-reviewer '"looks fine to me"')"
-  expect "codex contract: a code-reviewer answering clean passes" "0|" "$(cxa cxa5 code-reviewer '"clean"')"
-  expect "codex contract: an agent type with no contract is a no-op" "0|" "$(cxa cxa6 explorer '"no report"')"
-  expect "codex contract: a path-shaped agent type is a no-op" "0|" "$(cxa cxa7 '../coder' '"no report"')"
-  expect "codex contract: a path-shaped language coder name is a no-op" "0|" "$(cxa cxa8 '../python-coder' '"no report"')"
-  expect "codex contract: a language coder (python-coder) without its report is blocked, as python-tools:python-coder" "$CXA_V" "$(cxa cxa9 python-coder '"All done."')"
-  expect "codex contract: a language coder with the short report passes" "0|" "$(cxa cxa10 rust-coder "$CXA_OK")"
-  expect "codex contract: a -coder name that is no table row is a no-op" "0|" "$(cxa cxa11 foo-coder '"All done."')"
-  expect "codex contract: stop_hook_active true: blocked once, then passes on the marker" "$CXA_V/0" "$(cxa cxa12 coder '"All done."' true)/$(cxa cxa12 coder '"All done."' true | cut -d'|' -f1)"
-  expect "codex contract: no last_assistant_message key is not enough information (fail-open)" "0|" "$(cxa cxa13 coder -)"
-  expect "codex contract: a null last_assistant_message is no report" "$CXA_V" "$(cxa cxa14 coder null)"
-  expect "codex contract: an empty last_assistant_message is no report" "$CXA_V" "$(cxa cxa15 coder '""')"
-  expect "codex contract: the same agent_id in another rollout file is prodded again" "$CXA_V/$CXA_V" \
+  expect "codex: enforce-agent-contract a coder ending without its report is blocked, as on Claude" "$CXA_V" "$(cxa cxa1 coder '"All done."')"
+  expect "codex: enforce-agent-contract blocked once, then the same agent passes through (sticky marker)" "$CXA_V/0|CONTRACT-ENFORCER: coder/cxa2 ended with" "$(cxa cxa2 coder '"All done."')/$(cxa cxa2 coder '"All done."')"
+  expect "codex: enforce-agent-contract a coder with the short report passes" "0|" "$(cxa cxa3 coder "$CXA_OK")"
+  expect "codex: enforce-agent-contract a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa cxa4 code-reviewer '"looks fine to me"')"
+  expect "codex: enforce-agent-contract a code-reviewer answering clean passes" "0|" "$(cxa cxa5 code-reviewer '"clean"')"
+  expect "codex: enforce-agent-contract an agent type with no contract is a no-op" "0|" "$(cxa cxa6 explorer '"no report"')"
+  expect "codex: enforce-agent-contract a path-shaped agent type is a no-op" "0|" "$(cxa cxa7 '../coder' '"no report"')"
+  expect "codex: enforce-agent-contract a path-shaped language coder name is a no-op" "0|" "$(cxa cxa8 '../python-coder' '"no report"')"
+  expect "codex: enforce-agent-contract a language coder (python-coder) without its report is blocked, as python-tools:python-coder" "$CXA_V" "$(cxa cxa9 python-coder '"All done."')"
+  expect "codex: enforce-agent-contract a language coder with the short report passes" "0|" "$(cxa cxa10 rust-coder "$CXA_OK")"
+  expect "codex: enforce-agent-contract a -coder name that is no table row is a no-op" "0|" "$(cxa cxa11 foo-coder '"All done."')"
+  expect "codex: enforce-agent-contract stop_hook_active true: blocked once, then passes on the marker" "$CXA_V/0" "$(cxa cxa12 coder '"All done."' true)/$(cxa cxa12 coder '"All done."' true | cut -d'|' -f1)"
+  expect "codex: enforce-agent-contract no last_assistant_message key is not enough information (fail-open)" "0|" "$(cxa cxa13 coder -)"
+  expect "codex: enforce-agent-contract a null last_assistant_message is no report" "$CXA_V" "$(cxa cxa14 coder null)"
+  expect "codex: enforce-agent-contract an empty last_assistant_message is no report" "$CXA_V" "$(cxa cxa15 coder '""')"
+  expect "codex: enforce-agent-contract the same agent_id in another rollout file is prodded again" "$CXA_V/$CXA_V" \
     "$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-a.jsonl)/$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-b.jsonl)"
-  expect "codex contract: a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa cxa17 cct:coder '"All done."' false /home/u/.claude/projects/p/missing.jsonl)"
+  expect "codex: enforce-agent-contract a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa cxa17 cct:coder '"All done."' false /home/u/.claude/projects/p/missing.jsonl)"
   # The M3 payload has no cwd: the launcher starts the project walk from its own cwd (Codex's), so the
   # project-class contract runs from a subdirectory of the project too. Real hooks.json, run-hook.sh and agents/.
   CXH7="$TMPROOT/cxh-sas"; rm -rf "$CXH7" "$TMPROOT/cxsas-home"; mkdir -p "$CXH7/plugins/cache/dagonet/cct/1.0.0" "$TMPROOT/cxsas-home"
@@ -14733,6 +14733,30 @@ cxl_mf() { # <agent_type> -> launcher rc for a Codex spawn without a model
 expect "codex launcher: a typed spawn without a model passes when the launcher's Codex home has its agents/<type>.toml" "0" "$(cxl_mf cct-coder)"
 expect "codex launcher: control: the same spawn with a type that has no TOML there is refused" "2" "$(cxl_mf nogen)"
 # ---- end Codex launcher
+# -- Task 6: every other registered hook script gets one Codex-shaped row (consistency check 90 reads the labels)
+CXCOV="$TMPROOT/cxcov"; rm -rf "$CXCOV"; mkdir -p "$CXCOV/home" "$CXCOV/proj"
+cxcov() { # <script path under ROOT> <payload> -> "<exit>|<stdout>" with the Codex session members added, an empty project, own HOME
+  local out rc
+  out=$(printf '%s' "$(cxj "$2")" | env HOME="$CXCOV/home" CLAUDE_PROJECT_DIR="$CXCOV/proj" timeout 60 bash "$ROOT/$1" 2>/dev/null); rc=$?
+  printf '%s|%s' "$rc" "$out"
+}
+cxcov_pay() { # <event> <tool> <extra members, or empty> -> a Codex payload for an event
+  printf '{"session_id":"s","hook_event_name":"%s","tool_name":"%s","tool_input":{"command":"echo hi"},"cwd":"%s"%s}' "$1" "$2" "$(jesc "$CXCOV/proj")" "$3"
+}
+cxcov_ss='{"session_id":"s","hook_event_name":"SessionStart","source":"startup","model":"gpt-6.2-sol","cwd":"'"$(jesc "$CXCOV/proj")"'"}'
+expect "codex: cct-session SessionStart passes silently" "0|" "$(cxcov hooks/cct-session.sh "$cxcov_ss")"
+expect "codex: verify-hooks SessionStart passes" "0" "$(cxcov hooks/verify-hooks.sh "$cxcov_ss" | cut -d'|' -f1)"
+expect "codex: backlog-brief SessionStart in a project without a task source passes silently" "0|" "$(cxcov hooks/backlog-brief.sh "$cxcov_ss")"
+expect "codex: now-brief SessionStart without PROJECT_STATE.md passes silently" "0|" "$(cxcov hooks/now-brief.sh "$cxcov_ss")"
+expect "codex: retro-brief SessionStart without a ledger passes silently" "0|" "$(cxcov plugins/cct-learning/hooks/retro-brief.sh "$cxcov_ss")"
+expect "codex: retro-ledger SubagentStop without a readable transcript passes silently" "0|" "$(cxcov plugins/cct-learning/hooks/retro-ledger.sh "$(cxcov_pay SubagentStop spawn_agent ',"agent_id":"a1","agent_type":"cct-coder"')")"
+expect "codex: agent-budget-warn the first tool call of a Codex session passes silently" "0|" "$(cxcov plugins/cct-guards/hooks/agent-budget-warn.sh "$(cxcov_pay PreToolUse Bash '')")"
+expect "codex: bash-output-guard a small shell output is left alone" "0|" "$(cxcov plugins/cct-guards/hooks/bash-output-guard.sh "$(cxcov_pay PostToolUse Bash ',"tool_response":"hi"')")"
+expect "codex: post-edit-build an apply_patch call in a project without a build passes silently" "0|" "$(cxcov plugins/cct-guards/hooks/post-edit-build.sh "$(cxcov_pay PostToolUse apply_patch '')")"
+expect "codex: agent-result-notes a spawn_agent result without a failure passes silently" "0|" "$(cxcov hooks/agent-result-notes.sh "$(cxcov_pay PostToolUse spawn_agent ',"tool_response":"done"')")"
+CXCOV_R=$(bic_mk cxcov-bic "\`plan-files\`" bare originhead)
+bic_commit "$CXCOV_R" 'feat: work\n'; bic_push "$CXCOV_R"
+check_msg "codex: backlog-item-check a pull request naming no backlog item is refused" "$BIC_HOOK" 2 "$(cxj "$(bic_create "$CXCOV_R" feat main -)")" "BLOCKED: backlog-item-check:"
 
 
 echo "----------------------------------------------------------------"
