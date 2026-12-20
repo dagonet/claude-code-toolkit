@@ -69,6 +69,21 @@ json_require_node enforce-agent-contract "$(json_session "$INPUT")" || exit 0
 
 AGENT_TYPE=$(json_get "$INPUT" agent_type)
 
+# Codex (M3): the payload names the agent by its bare file name (`coder`, as
+# <codex-home>/agents/<name>.toml) and carries the final answer in
+# last_assistant_message; the transcript is Codex's rollout format and is not
+# read. A bare name is a plugin agent here, looked up as cct:<name>; one with no
+# such file has no contract (exit 0), as an unknown Claude type does.
+CODEX=""
+codexlib="$(dirname "$0")/lib/codex.sh"
+if [ -f "$codexlib" ]; then
+  . "$codexlib"
+  if cx_is_codex "$INPUT"; then
+    CODEX=1
+    case "$AGENT_TYPE" in *:*) ;; *) AGENT_TYPE="cct:$AGENT_TYPE" ;; esac
+  fi
+fi
+
 # v3.1 (R17): reject any agent_type containing a path separator or `..`
 # before building the path so this can never read outside .claude/agents/.
 case "$AGENT_TYPE" in
@@ -116,12 +131,18 @@ AGENT_ID=$(json_get "$INPUT" agent_id)
 SESSION_ID=$(json_get "$INPUT" session_id)
 
 # Fail-open: not enough information to enforce.
-if [ -z "$AGENT_TYPE" ] || [ -z "$TRANSCRIPT" ] || [ ! -f "$TRANSCRIPT" ]; then
+if [ -z "$AGENT_TYPE" ]; then
+  exit 0
+fi
+if [ -z "$CODEX" ] && { [ -z "$TRANSCRIPT" ] || [ ! -f "$TRANSCRIPT" ]; }; then
   exit 0
 fi
 
 # Last assistant entry's text blocks (empty when the final entry is tool_use-only —
 # that counts as non-compliant: the agent ended without a report).
+if [ -n "$CODEX" ]; then
+  LAST_TEXT=$(json_get "$INPUT" last_assistant_message)
+else
 LAST_TEXT=$(tail -c 300000 "$TRANSCRIPT" | node -e '
 let d="";
 process.stdin.on("data",c=>d+=c);
@@ -143,6 +164,7 @@ process.stdin.on("end",()=>{
   }
   process.stdout.write(txt);
 });' 2>/dev/null)
+fi
 
 # Verdict per agent type.
 ok=0

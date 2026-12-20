@@ -14519,6 +14519,34 @@ cxl "$CXH" SessionStart '{"source":"compact"}' >/dev/null
 expect "codex launcher: source compact runs the compact registration" "7.10.0:ctx1 7.10.0:ctx2 7.10.0:compact " "$(cxlog)"
 expect "codex launcher: SubagentStop block is forwarded" '0|{"decision":"block","reason":"r"}|' "$(cxl "$CXH" SubagentStop '{}')"
 expect "codex launcher: a failure on Stop warns and exits 0" "0||1" "$(cxl "$CXH" Stop '{}' | cxw)"
+printf '{"hooks":{"SubagentStop":[%s],"Stop":[%s]}}' "$(cx_reg '' exit2)" "$(cx_reg '' exit2)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+expect "codex launcher: a SubagentStop exit 2 + stderr leaves as a JSON block, exit 0" '0|{"decision":"block","reason":"blocked by stub"}|' "$(cxl "$CXH" SubagentStop '{}')"
+expect "codex launcher: a Stop exit 2 + stderr leaves as a JSON block, exit 0" '0|{"decision":"block","reason":"blocked by stub"}|' "$(cxl "$CXH" Stop '{}')"
+expect "codex launcher: a PreToolUse exit 2 stays exit 2 + stderr" "2||" "$(printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' exit2)" > "$cx_p/cct/7.10.0/hooks/hooks.json"; cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "||"}')"
+if [ -n "$HAVE_NODE" ]; then
+  # ---- Codex SubagentStop (M3): the contract is checked on last_assistant_message, agent_type is the bare file name
+  CXA_T='/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl'
+  cxa() { # <agent_type> <last_assistant_message JSON string body> [transcript] [extra JSON field] -> "rc|stderr first 40 chars"
+    local err="$TMPROOT/cxa.err" rc t="${3-$CXA_T}"
+    printf '{"agent_transcript_path":"%s","hook_event_name":"SubagentStop","stop_hook_active":false,"agent_id":"cxa-%s-%s","agent_type":"%s","last_assistant_message":"%s"%s}' \
+      "$t" "$1" "$$" "$1" "$2" "${4:+,$4}" \
+      | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT TMPDIR="$TMPROOT/cxa-tmp" bash "$ROOT/hooks/enforce-agent-contract.sh" >/dev/null 2>"$err"
+    rc=$?; printf '%s|%s' "$rc" "$(head -c 40 "$err")"
+  }
+  rm -rf "$TMPROOT/cxa-tmp"; mkdir -p "$TMPROOT/cxa-tmp"
+  CXA_OK='- [pass] 1. item\nCommit: none — x\nGate: none — y\nConcerns: none'
+  expect "codex contract: a coder ending without its report is blocked, as on Claude" "2|CONTRACT VIOLATION: your final report is" "$(cxa coder 'All done.')"
+  expect "codex contract: the same coder after one prod passes through (sticky marker)" "0|CONTRACT-ENFORCER: coder/cxa-coder-" "$(cxa coder 'All done.' | cut -c1-37)"
+  expect "codex contract: a coder with the short report passes" "0|" "$(cxa coder "$CXA_OK" "$CXA_T" | cut -c1-2)"
+  expect "codex contract: a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa code-reviewer 'looks fine to me')"
+  expect "codex contract: a code-reviewer answering clean passes" "0" "$(cxa code-reviewer clean | cut -d'|' -f1)"
+  expect "codex contract: an agent type with no contract is a no-op" "0" "$(cxa explorer 'no report' | cut -d'|' -f1)"
+  expect "codex contract: a path-shaped agent type is a no-op" "0" "$(cxa '../coder' 'no report' | cut -d'|' -f1)"
+  expect "codex contract: stop_hook_active true is still bounded by the marker" "0" "$(cxa coder 'All done.' "$CXA_T" '"stop_hook_active":true' | cut -d'|' -f1)"
+  expect "codex contract: a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa coder 'All done.' /home/u/.claude/projects/p/missing.jsonl | cut -c1-2)"
+  expect "codex layer: a SubagentStop payload with only agent_transcript_path is Codex" "0|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.codex/sessions/rollout-2026-12-19T16-38-27-abc.jsonl","agent_id":"a"}')"
+  expect "codex layer: a Claude SubagentStop payload is not Codex" "1|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.claude/projects/p/subagents/agent-abc.jsonl","transcript_path":"/home/u/.claude/projects/p/abc.jsonl"}')"
+fi
 printf '{"hooks":{"PreToolUse":[%s,%s],"SessionStart":[%s,%s]}}' "$(cx_reg '(' bad)" "$(cx_reg '' always)" "$(cx_reg '(' bad)" "$(cx_reg '' ctx1)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
 expect "codex launcher: invalid matcher on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
 expect "codex launcher: invalid matcher on SessionStart warns and is skipped" \

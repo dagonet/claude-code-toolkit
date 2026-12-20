@@ -13,14 +13,18 @@ _CX_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$_CX_DIR/json.sh"
 
 # cx_is_codex <payload> -- rc 0 when the payload is Codex's: the basename of
-# transcript_path (either separator) matches rollout-*.jsonl (M10). turn_id is
-# not used, SessionStart payloads have none.
+# transcript_path, or of agent_transcript_path (a SubagentStop payload carries
+# only that one, M3), either separator, matches rollout-*.jsonl (M10). turn_id
+# is not used, SessionStart payloads have none.
 cx_is_codex() {
-  json_fields "$1" transcript_path || return 1
-  local _cx_t=${JF[0]}
-  _cx_t=${_cx_t##*/}
-  _cx_t=${_cx_t##*\\}
-  case "$_cx_t" in rollout-*.jsonl) return 0 ;; esac
+  json_fields "$1" transcript_path agent_transcript_path || return 1
+  local _cx_t _cx_i
+  for _cx_i in 0 1; do
+    _cx_t=${JF[_cx_i]}
+    _cx_t=${_cx_t##*/}
+    _cx_t=${_cx_t##*\\}
+    case "$_cx_t" in rollout-*.jsonl) return 0 ;; esac
+  done
   return 1
 }
 
