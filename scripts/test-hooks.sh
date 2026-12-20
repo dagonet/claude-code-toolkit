@@ -11918,8 +11918,10 @@ if [ "$(uname -s)" = "Linux" ]; then
       "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'github-tools@dagonet is not installed')|$(printf '%s\n' "$CX_O" | grep -c 'git-tools@dagonet is not enabled')"
     cx_fixture "$CXI/fix.json" "$DL_VER"; CX_N0=$(grep -c . "$CXI/calls")
     CX_O=$(cd "$ROOT" && cx_env CCT_CODEX_ROOT_HOOKS="$CXI/root.json" timeout 300 bash scripts/verify-user-level-drift.sh "$(git -C "$ROOT" rev-parse HEAD)" 2>&1)
-    expect "DL-CX tag mode (HEAD): the Codex section runs from the reference's tree and finds the home in sync" "1|0|0" \
-      "$(($(grep -c . "$CXI/calls") - CX_N0))|$(printf '%s\n' "$CX_O" | grep -c 'CODEX')|$(printf '%s\n' "$CX_O" | grep -c 'Codex plugins')"
+    # the home and the fixture are built from the WORKING tree and HEAD is probed, so this row asserts only that the
+    # section ran from HEAD's tree (one plugin-list call, no cannot-run line), never that the two trees agree
+    expect "DL-CX tag mode (HEAD): the Codex section runs from the reference's tree" "1|0" \
+      "$(($(grep -c . "$CXI/calls") - CX_N0))|$(printf '%s\n' "$CX_O" | grep -c 'CODEX: codex-setup.py is not in\|CODEX SETUP ERROR\|CANNOT COMPARE the Codex plugins')"
     cp "$CXH/.codex/config.toml" "$CXI/config.save"; printf '[[[\n' > "$CXH/.codex/config.toml"
     CX_O=$(cx_probe); CX_RC=$?; cp "$CXI/config.save" "$CXH/.codex/config.toml"
     expect "DL-CX codex-setup.py --check exit 2 (a config.toml that does not parse) is drift labelled CODEX SETUP ERROR" "1|1" \
@@ -15023,7 +15025,7 @@ PYEOF
   # the codex CLI rewrites config.toml: it is backed up before the CLI runs, and the backup goes again if the CLI left the file alone
   mkdir -p "$CST/stubw" "$CST/c11"
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CS_ARGV"\ncase "$1 $2" in "plugin add") printf "# rewritten by the cli\\n" >> "$CODEX_HOME/config.toml" ;; esac\nexit 0\n' > "$CST/stubw/codex"; chmod +x "$CST/stubw/codex"
-  csw() { HOME="$CSH" PATH="$1:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$CST/c11" 2>&1; }
+  csw() { HOME="$CSH" PATH="$1:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "${2:-$CST/c11}" 2>&1; } # <stub dir> [<codex home>]
   printf '# mine\nmodel = "x"\n' > "$CST/c11.in"; cp "$CST/c11.in" "$CST/c11/config.toml"
   csw "$CST/stubw" >/dev/null; cs "$CST/c11" --check >/dev/null
   expect "codex-setup: a config.toml the CLI rewrites: the one backup is the user's original, the CLI's lines (one per plugin) are kept" "1|yes|4" \
@@ -15034,7 +15036,7 @@ PYEOF
   rm -f "$CST"/c11/config.toml.bak-*; CS_O=$(csw "$CST/stub")
   expect "codex-setup: a CLI that leaves config.toml alone leaves no backup behind" "0|1" \
     "$(ls "$CST/c11" | grep -c '^config\.toml\.bak-')|$(printf '%s\n' "$CS_O" | grep -c '^backup removed')"
-  CS_O=$(HOME="$CSH" PATH="$CST/stubw:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$CST/c12" 2>&1)
+  CS_O=$(csw "$CST/stubw" "$CST/c12")
   expect "codex-setup: a fresh home whose config.toml apply just created gets no backup, though the CLI rewrites it" "0|0|4" \
     "$(ls "$CST/c12" | grep -c '^config\.toml\.bak-')|$(printf '%s\n' "$CS_O" | grep -c '^backup')|$(grep -c '^# rewritten by the cli$' "$CST/c12/config.toml")"
   CS_O=$(cs "$CST/c5"); expect "codex-setup: without the codex CLI it prints a hint and exits 0" "0|1" "$?|$(printf '%s' "$CS_O" | grep -c 'codex CLI not found')"
