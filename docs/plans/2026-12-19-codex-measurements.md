@@ -64,6 +64,7 @@ and was byte-identical afterwards every time. No env values were logged.
 
 - `tool_name: "apply_patch"`, `tool_input: {"command": "*** Begin Patch\n*** Add File: notes.txt\n+hello\n*** End Patch"}`
   — the patch text is in **`tool_input.command`**. Extra key `tool_target_is_remote: false`.
+- Codex fired PostToolUse after `apply_patch` twice in the run A log.
 
 ## M9 Windows bash hooks
 

@@ -14746,7 +14746,7 @@ cx_ss() { # <source> <cwd> <session id> -> the measured Codex SessionStart paylo
     "$3" "$(jesc "$2")" "$1"
 }
 cxrun() { # <project> <payload> <script under ROOT> [hook name] -> CX_RC; stdout in $CXCOV/out, stderr in $CXCOV/err
-  printf '%s' "$2" | env -u CLAUDE_MEMORY_HOME -u CCT_CODEX_LAUNCHER HOME="$CXCOV/home" CLAUDE_PROJECT_DIR="$1" TMPDIR="$CXCOV/tmp" \
+  printf '%s' "$2" | env -u CLAUDE_MEMORY_HOME CCT_CODEX_LAUNCHER=1 HOME="$CXCOV/home" CLAUDE_PROJECT_DIR="$1" TMPDIR="$CXCOV/tmp" \
     timeout 60 bash "$ROOT/$3" ${4:+"$4"} >"$CXCOV/out" 2>"$CXCOV/err"; CX_RC=$?
 }
 cx_has() { if grep -qF -- "$2" "$CXCOV/$1"; then echo yes; else echo no; fi; } # <out|err> <fixed string> -> yes|no
@@ -14754,10 +14754,6 @@ CXP_S=$(cx_proj p-sess)
 cxrun "$CXP_S" "$(cx_ss startup "$CXP_S" cx-ss-1)" hooks/cct-session.sh
 expect "codex: cct-session a Codex SessionStart writes the session marker, as on Claude" "rc=0 marker=yes err=" \
   "rc=$CX_RC marker=$( [ -f "$CXCOV/tmp/cct-$(id -u)/cx-ss-1" ] && echo yes || echo no) err=$(cat "$CXCOV/err")"
-CXP_N=$(cx_proj p-now); printf '# P\n\n## Now\n\n- **Goal:** cx goal\n\n## Current Sprint\n\nsprint text\n' > "$CXP_N/PROJECT_STATE.md"
-cxrun "$CXP_N" "$(cx_ss compact "$CXP_N" s)" hooks/run-hook.sh now-brief
-expect "codex: now-brief a compact SessionStart re-shows PROJECT_STATE.md ## Now, as on Claude" "rc=0 header=yes goal=yes sprint=no" \
-  "rc=$CX_RC header=$(cx_has out '=== Re-shown after compaction: PROJECT_STATE.md ## Now') goal=$(cx_has out '- **Goal:** cx goal') sprint=$(cx_has out 'sprint text')"
 CXP_B=$(cx_proj p-backlog); printf '# Ctx\n\n- **Task source**: `plan-files`\n' > "$CXP_B/PROJECT_CONTEXT.md"; printf '%b' "$BB_FULL" > "$CXP_B/PROJECT_STATE.md"
 cxrun "$CXP_B" "$(cx_ss startup "$CXP_B" s)" hooks/run-hook.sh backlog-brief
 expect "codex: backlog-brief a Codex SessionStart prints the backlog line, as on Claude" "rc=0 out=$BB_WANT" "rc=$CX_RC out=$(cat "$CXCOV/out")"

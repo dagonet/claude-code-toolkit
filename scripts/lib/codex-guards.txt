@@ -23,7 +23,7 @@ codex-context applies
 cct-session applies
 verify-hooks applies
 backlog-brief applies
-now-brief applies
+now-brief n/a: not enforced in Codex yet: Codex's SessionStart source after a compaction is unmeasured (M4 saw only startup)
 retro-brief applies
 retro-ledger n/a: not enforced in Codex yet: reads the sub-agent transcript in Claude's format; Codex writes its own rollout-*.jsonl (M3)
 read-size-gate n/a: Codex has no Read tool (files are read through the shell, where deny-secret-reads covers them)
