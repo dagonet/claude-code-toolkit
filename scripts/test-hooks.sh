@@ -14924,8 +14924,8 @@ PYEOF
   expect "codex-setup: shim runs the newest numeric-version launcher with the baked --codex-home and the event" "1.10.0 --codex-home $CSX SessionStart" "$(printf '{}' | bash "$CSS" SessionStart 2>&1)"
   mkdir -p "$CST/nopy"; for cs_t in sort tail; do ln -sf "$(command -v "$cs_t")" "$CST/nopy/$cs_t"; done
   CS_O=$(printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" PreToolUse 2>&1 >/dev/null); CS_RC=$?
-  printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" SessionStart >/dev/null 2>&1
-  expect "codex-setup: shim without python3 refuses PreToolUse (exit 2), other events exit 0" "2|1|0" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'python3')|$?"
+  printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" SessionStart >/dev/null 2>&1; CS_R2=$?
+  expect "codex-setup: shim without python3 refuses PreToolUse (exit 2), other events exit 0" "2|1|0" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'python3')|$CS_R2"
 else
   skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 44
 fi
