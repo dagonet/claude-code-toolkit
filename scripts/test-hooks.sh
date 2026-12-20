@@ -37,6 +37,7 @@ set -u
 unset RUN_GATE_ACTIVE
 unset RUN_GATE_TERMINAL
 unset CLAUDE_PLUGIN_ROOT
+unset CCT_CODEX_LAUNCHER
 
 pass=0
 fail=0
@@ -14541,6 +14542,44 @@ cx_hc() { env -i PATH="$PATH" CCT_CODEX_LAUNCHER=1 bash -c '. "$1"; shift; hc_sk
 expect "codex launcher: under the launcher marker hc_skip does not step aside for a project registration" "rc=1" "$(cx_hc no-push-main "$CXSA" "$(cat "$CXSA/.claude/settings.json")" "")"
 expect "codex launcher: under the launcher marker hc_skip does not step aside for a user registration" "rc=1" "$(cx_hc no-push-main "$CXSA2" "" "$(cat "$TMPROOT/cxsa-uhome/.claude/settings.json")")"
 expect "codex launcher: under the launcher marker a project-only guard outside a toolkit project is still skipped" "rc=0" "$(cx_hc pre-commit-test "$CXSA2" "" "")"
+# -- fix round 3: a project-class guard that the project's own settings register runs under the launcher even
+# where there is no .claude/template-manifest.json (this toolkit repo is such a repo): Codex does not run that
+# registration, so skipping the plugin's copy would leave the commit and the merge ungated. Without the marker
+# nothing changes, and under the marker a repo with neither manifest nor registration is still skipped.
+CXOWN=$(mkrepo cxown main); mkdir -p "$CXOWN/.claude"
+printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"bash \"${CLAUDE_PROJECT_DIR}/hooks/pre-commit-test.sh\""},{"command":"bash \"${CLAUDE_PROJECT_DIR}/hooks/gate-before-merge.sh\""}]}]}}' > "$CXOWN/.claude/settings.json"
+CXOWN_S=$(cat "$CXOWN/.claude/settings.json")
+cx_hc_claude() { env -i PATH="$PATH" bash -c '. "$1"; shift; hc_skip "$@"; echo "rc=$?"' _ "$ROOT/hooks/lib/hook-class.sh" "$@"; } # <hc_skip args>, no marker
+for g in pre-commit-test gate-before-merge; do
+  expect "codex launcher: under the marker, own registration of $g and no manifest: hc_skip runs the guard" "rc=1" "$(cx_hc "$g" "$CXOWN" "$CXOWN_S" "")"
+  expect "codex launcher: without the marker, own registration of $g and no manifest: skipped as before" "rc=0" "$(cx_hc_claude "$g" "$CXOWN" "$CXOWN_S" "")"
+  expect "codex launcher: under the marker, neither manifest nor registration of $g: still skipped" "rc=0" "$(cx_hc "$g" "$CXSA2" "" "")"
+  expect "codex launcher: under the marker, a registration of another guard does not turn $g on" "rc=0" "$(cx_hc "$g" "$CXSA" "$(cat "$CXSA/.claude/settings.json")" "")"
+done
+# end to end, through the launcher and the real run-hook.sh; the stand-in guard (CXF, exit 2) records the project dir.
+cp "$CXF/pre-commit-test.sh" "$CXF/gate-before-merge.sh"
+cxl_own() { # <guard> <command> <repo> -> "rc|last component of the project dir the guard saw" (empty: it did not run)
+  local h="$TMPROOT/cxh-own-$1"
+  rm -rf "$h"; mkdir -p "$h/plugins/cache/dagonet/cct/1.0.0/hooks"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \\"%s/run-hook.sh\\" %s"}]}]}}' \
+    "$(jesc "$CXF")" "$1" > "$h/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+  printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$h/config.toml"
+  : > "$CXF_LOG"
+  printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$(jesc "$(natpath "$3")")" "$2" \
+    | env -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER HOME="$TMPROOT/cxsa-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$h" PreToolUse >/dev/null 2>&1
+  printf '%s|%s' "$?" "$(cat "$CXF_LOG")"
+}
+cxl_own_claude() { # <guard> <repo> -> the same for the plugin registration as a Claude session runs it
+  : > "$CXF_LOG"
+  (cd "$2" && printf '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' \
+    | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$2" HOME="$TMPROOT/cxsa-home" timeout 120 bash "$CXF/run-hook.sh" "$1" >/dev/null 2>&1; printf '%s|%s' "$?" "$(cat "$CXF_LOG")")
+}
+expect "codex launcher: Codex commit in a repo with its own pre-commit-test registration and no manifest is gated" "2|cxown" "$(cxl_own pre-commit-test 'git commit -m x' "$CXOWN")"
+expect "codex launcher: Codex merge in a repo with its own gate-before-merge registration and no manifest is gated" "2|cxown" "$(cxl_own gate-before-merge 'git merge feature' "$CXOWN")"
+expect "codex launcher: Codex commit in a repo with neither manifest nor registration: pre-commit-test still skipped" "0|" "$(cxl_own pre-commit-test 'git commit -m x' "$CXSA2")"
+expect "codex launcher: Codex merge in a repo with neither manifest nor registration: gate-before-merge still skipped" "0|" "$(cxl_own gate-before-merge 'git merge feature' "$CXSA2")"
+expect "codex launcher: Claude path, same repo: the plugin's pre-commit-test is skipped as before (no manifest)" "0|" "$(cxl_own_claude pre-commit-test "$CXOWN")"
+expect "codex launcher: Claude path, same repo: the plugin's gate-before-merge is skipped as before (no manifest)" "0|" "$(cxl_own_claude gate-before-merge "$CXOWN")"
 # ---- end Codex launcher
 
 
