@@ -351,10 +351,11 @@ def foreign(kind, have):
         (kind == "agent" and not have.startswith(TOML_MARK + "\n"))
 
 
-def plugin_cli(home, backed_up=False):
+def plugin_cli(home, config_written=False):
     """Marketplace + plugins through the codex CLI when it is on PATH. Returns the number of failures.
-    The CLI rewrites config.toml, so an existing one is backed up first (unless apply just did), and that
-    backup is dropped again when the CLI left the file as it was."""
+    The CLI rewrites config.toml, so an existing one is backed up first (unless apply wrote it in this run:
+    then it either backed it up already or created it), and that backup is dropped again when the CLI left
+    the file as it was."""
     exe = shutil.which("codex")
     if not exe:
         print("codex CLI not found: install the plugins by hand (codex plugin marketplace add "
@@ -363,7 +364,7 @@ def plugin_cli(home, backed_up=False):
     env = dict(os.environ, CODEX_HOME=str(home))
     cfg = home / "config.toml"
     before = read(cfg)
-    bak = backup(cfg) if before is not None and not backed_up else None
+    bak = backup(cfg) if before is not None and not config_written else None
 
     def run(*args):
         return subprocess.run([exe, "plugin", *args], env=env, stdin=subprocess.DEVNULL,
@@ -384,21 +385,21 @@ def plugin_cli(home, backed_up=False):
 
 
 def apply(home):
-    backed_up = False
+    config_written = False
     for path, want, kind in plan(home):
         have = read(path)
         if have == want:
             continue
         if have is not None and foreign(kind, have):
             backup(path)
-            backed_up = backed_up or kind == "config"
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as fh:
             fh.write(want)
         if kind == "shim":
             path.chmod(0o755)
         print(f"wrote: {path}")
-    return 1 if plugin_cli(home, backed_up) else 0
+        config_written = config_written or kind == "config"
+    return 1 if plugin_cli(home, config_written) else 0
 
 
 def main(argv):

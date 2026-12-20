@@ -525,10 +525,10 @@ else
   fi
   if [ -z "$cx_py" ] || [ ! -f "$cx_py" ]; then
     echo "CODEX: codex-setup.py is not in ${REF:-the working tree}; skipped"
-  elif ! command -v python3 >/dev/null 2>&1; then
+  elif ! python3 -c 'import tomllib' >/dev/null 2>&1; then
     drift=$((drift + 1))
     drift_list="$drift_list
-  CODEX CANNOT BE CHECKED: python3 (3.11+) is not on PATH, codex-setup.py needs it"
+  CODEX CANNOT BE CHECKED: Codex setup needs Python 3.11+ (python3 -c 'import tomllib' failed)"
   else
     cx_out=$(python3 "$cx_py" --check 2>&1); cx_rc=$?
     if [ "$cx_rc" -eq 1 ]; then

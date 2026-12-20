@@ -131,8 +131,8 @@ while [ $# -gt 0 ]; do
   [ "$with_n" -gt 0 ] || die "--with needs at least one plugin name"
 done
 if [ -n "$DO_CODEX" ]; then   # checked before anything is removed, like --with
-  command -v python3 >/dev/null 2>&1 && [ -f "$ROOT/scripts/codex-setup.py" ] \
-    || die "--codex needs python3 (3.11+) and scripts/codex-setup.py: $NR"
+  [ -f "$ROOT/scripts/codex-setup.py" ] || die "--codex needs scripts/codex-setup.py: $NR"
+  python3 -c 'import tomllib' >/dev/null 2>&1 || die "Codex setup needs Python 3.11+ (python3 -c 'import tomllib' failed): $NR"
 fi
 CCT_SRC=${CCT_MARKETPLACE:-dagonet/claude-code-toolkit#v$(head -1 "$ROOT/VERSION")}
 # The default source is a release tag. Check it exists BEFORE anything is removed (an upgrade removes the old

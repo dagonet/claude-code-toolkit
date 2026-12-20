@@ -51,6 +51,22 @@ trap 'rm -rf "$TMPROOT"' EXIT
 # Every fixture runs with a private TMPDIR, so a stale or foreign dir under the
 # caller's /tmp (e.g. a root-owned claude-bash-out) cannot change a result.
 export TMPDIR="$TMPROOT/tmp"; mkdir -p "$TMPDIR"
+# The real codex CLI is never reachable from any row: the drift probe and codex-setup.py call `codex` whenever it is on
+# PATH, and from a temp HOME it would act on the real Codex home or read /etc/codex. Every PATH directory holding a
+# codex is swapped, for the whole run, for a link farm without it. Rows that need a codex put a stub first on PATH.
+cx_nopath() {
+  local d out="" i=0 f sh IFS=:
+  for d in $PATH; do
+    if [ -n "$d" ] && [ -x "$d/codex" ]; then
+      i=$((i + 1)); sh="$TMPROOT/nocodex-path-$i"; mkdir -p "$sh"
+      for f in "$d"/*; do [ "${f##*/}" = codex ] || ln -sf "$f" "$sh/${f##*/}"; done
+      d=$sh
+    fi
+    out="$out${out:+:}$d"
+  done
+  printf '%s' "$out"
+}
+PATH=$(cx_nopath); hash -r
 
 # --- fixture builders -------------------------------------------------------
 
@@ -11833,21 +11849,6 @@ rm -rf "$V461OLD"
 # Two-sided: a clean temp HOME reads 0 drift, and each single defect reads drift. On Linux the
 # expected CLAUDE.md is the Linux rendering. Nothing under the real ~/.claude is read or written.
 if [ "$(uname -s)" = "Linux" ]; then
-  # The probe has a Codex section that runs whenever `codex` is on PATH. These rows are about everything else, and a
-  # real codex must never be called from a temp HOME: every directory holding one is swapped for a link farm without it.
-  cx_nopath() {
-    local d out="" i=0 f sh IFS=:
-    for d in $PATH; do
-      if [ -n "$d" ] && [ -x "$d/codex" ]; then
-        i=$((i + 1)); sh="$TMPROOT/nocodex-path-$i"; mkdir -p "$sh"
-        for f in "$d"/*; do [ "${f##*/}" = codex ] || ln -sf "$f" "$sh/${f##*/}"; done
-        d=$sh
-      fi
-      out="$out${out:+:}$d"
-    done
-    printf '%s' "$out"
-  }
-  DL_PATH0=$PATH; PATH=$(cx_nopath); hash -r
   DL_H="$TMPROOT/dl-home"; rm -rf "$DL_H"; mkdir -p "$DL_H/.claude/plugins"
   DL_REF="$ROOT/user-level-reference"; DL_PLAT="$ROOT/scripts/linux/CLAUDE-platform-linux.md"
   DL_VER=$(head -1 "$ROOT/VERSION")
@@ -11876,8 +11877,12 @@ if [ "$(uname -s)" = "Linux" ]; then
   # rm-guard wrapper to loop on) answers `plugin list --json -m dagonet` from a fixture and records every argv.
   # Temp HOME and temp root hooks file only: the real ~/.codex, ~/.claude and /etc/codex are never read or written.
   cx_stub() { # <dir> -> <dir>/codex
-    printf '#!%s\nprintf "%%s\\n" "$*" >> "$CX_CALLS"\ncase "$*" in\n  "plugin list --json -m dagonet") while IFS= read -r l; do printf "%%s\\n" "$l"; done < "$CX_FIXTURE"; exit 0 ;;\n  "plugin add "*) [ -z "${CX_FAIL:-}" ] || exit 1 ;;\nesac\nexit 0\n' "$BASH" > "$1/codex"
+    printf '#!%s\nprintf "%%s\\n" "$*" >> "$CX_CALLS"\ncase "$*" in\n  "plugin list --json -m dagonet") [ -z "${CX_LIST_RC:-}" ] || exit "$CX_LIST_RC"; while IFS= read -r l; do printf "%%s\\n" "$l"; done < "$CX_FIXTURE"; exit 0 ;;\n  "plugin add "*) [ -z "${CX_FAIL:-}" ] || exit 1 ;;\nesac\nexit 0\n' "$BASH" > "$1/codex"
     chmod +x "$1/codex"
+  }
+  cx_pyshim() { # <dir> -> <dir>/python3: the real python3, except that it exits 1 when its argv holds $CX_PYFAIL
+    printf '#!%s\nif [ -n "${CX_PYFAIL:-}" ]; then case " $* " in *"$CX_PYFAIL"*) exit 1 ;; esac; fi\nexec %q "$@"\n' "$BASH" "$(command -v python3)" > "$1/python3"
+    chmod +x "$1/python3"
   }
   cx_fixture() { # <file> <version> [-<plugin> | old:<plugin> | off:<plugin>]...
     local f=$1 v=$2 m p ver en skip sep=""; shift 2
@@ -11911,6 +11916,24 @@ if [ "$(uname -s)" = "Linux" ]; then
     cx_fixture "$CXI/fix.json" "$DL_VER" -github-tools off:git-tools; CX_O=$(cx_probe); CX_RC=$?
     expect "DL-CX a missing and a disabled Codex plugin are both drift" "1|1|1" \
       "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'github-tools@dagonet is not installed')|$(printf '%s\n' "$CX_O" | grep -c 'git-tools@dagonet is not enabled')"
+    cx_fixture "$CXI/fix.json" "$DL_VER"; CX_N0=$(grep -c . "$CXI/calls")
+    CX_O=$(cd "$ROOT" && cx_env CCT_CODEX_ROOT_HOOKS="$CXI/root.json" timeout 300 bash scripts/verify-user-level-drift.sh "$(git -C "$ROOT" rev-parse HEAD)" 2>&1)
+    expect "DL-CX tag mode (HEAD): the Codex section runs from the reference's tree and finds the home in sync" "1|0|0" \
+      "$(($(grep -c . "$CXI/calls") - CX_N0))|$(printf '%s\n' "$CX_O" | grep -c 'CODEX')|$(printf '%s\n' "$CX_O" | grep -c 'Codex plugins')"
+    cp "$CXH/.codex/config.toml" "$CXI/config.save"; printf '[[[\n' > "$CXH/.codex/config.toml"
+    CX_O=$(cx_probe); CX_RC=$?; cp "$CXI/config.save" "$CXH/.codex/config.toml"
+    expect "DL-CX codex-setup.py --check exit 2 (a config.toml that does not parse) is drift labelled CODEX SETUP ERROR" "1|1" \
+      "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX SETUP ERROR (codex-setup.py --check exit 2)')"
+    CX_O=$(CX_LIST_RC=3 cx_probe); CX_RC=$?
+    expect "DL-CX a failing codex plugin list is drift" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX PLUGINS: codex plugin list --json -m dagonet exited 3')"
+    printf 'not json\n' > "$CXI/fix.json"; CX_O=$(cx_probe); CX_RC=$?; cx_fixture "$CXI/fix.json" "$DL_VER"
+    expect "DL-CX an unreadable plugin list is drift" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX PLUGIN DRIFT.*CANNOT READ the plugin list')"
+    mkdir -p "$CXI/py"; cx_pyshim "$CXI/py"
+    CX_O=$(CXB="$CXI/py:$CXI/bin:" CX_PYFAIL=--print-root-steps cx_probe); CX_RC=$?
+    expect "DL-CX a root hooks file that cannot be checked (--print-root-steps fails) is drift" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX ROOT HOOKS CANNOT BE CHECKED')"
+    CX_O=$(CXB="$CXI/py:$CXI/bin:" CX_PYFAIL='import tomllib' cx_probe); CX_RC=$?
+    expect "DL-CX a python3 older than 3.11 (no tomllib) is drift whose fix is Python 3.11+, not install --codex" "1|1|0" \
+      "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX CANNOT BE CHECKED: Codex setup needs Python 3.11+')|$(printf '%s\n' "$CX_O" | grep -c 'CODEX.*install-user-level-linux.sh --codex')"
     cx_fixture "$CXI/fix.json" "$DL_VER"; printf '# hand edit\n' >> "$CXH/.codex/agents/coder.toml"; CX_O=$(cx_probe); CX_RC=$?
     expect "DL-CX codex-setup.py --check drift (a hand-edited agent toml) is drift naming the file" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX DRIFT.*agents/coder\.toml')"
     CX_O=$(CXB= cx_probe); CX_RC=$?
@@ -11918,7 +11941,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     expect "DL-CX the probes wrote nothing: only plugin list calls, the root file unchanged and the absent one still absent" "0|$CX_SUM|no" \
       "$(grep -vcx 'plugin list --json -m dagonet' "$CXI/calls")|$(cksum < "$CXI/root.json")|$([ -e "$CXI/none" ] && echo yes || echo no)"
   else
-    skip "DL-CX Codex section of the drift probe" "needs python3 with tomllib (3.11+)" 8
+    skip "DL-CX Codex section of the drift probe" "needs python3 with tomllib (3.11+)" 14
   fi
   # DL2 wrong plugin version -> drift; back at VERSION -> clean
   dl_plugins "0.0.1"
@@ -12115,9 +12138,8 @@ if [ "$(uname -s)" = "Linux" ]; then
     skip_host "DL10 older tag falls back to the raw comparison" "tag v4.6.0 absent or already carries linux-render.sh" 2
   fi
 else
-  skip_host "DL1-15 drift script (Linux rendering, plugin, sub-plugins, optional plugins, leftovers, stale registration, CRLF)" "not a Linux host" 76
+  skip_host "DL1-15 drift script (Linux rendering, plugin, sub-plugins, optional plugins, leftovers, stale registration, CRLF)" "not a Linux host" 82
 fi
-[ -z "${DL_PATH0:-}" ] || { PATH=$DL_PATH0; hash -r; }
 # ---- end v5.0 drift
 # ---- v5.0: install-user-level-linux.sh never removes anything before cct@dagonet is installed
 # A stub `claude` on PATH (no network, no real plugin store; it writes/removes the marketplace key in settings.json
@@ -12275,8 +12297,8 @@ if [ "$(uname -s)" = "Linux" ] && command -v jq >/dev/null 2>&1; then
   iu_w() { # <name> <jq filter for the seeded settings.json, or -> <installer args...>: a fresh install; sets iu_h, iu_rc
     iu_h=$(iu_home "$1"); : > "$iu_h/calls"; iu_wf=$2; shift 2
     [ "$iu_wf" = - ] || { jq "$iu_wf" "$iu_h/.claude/settings.json" > "$iu_h/s.t" && mv "$iu_h/s.t" "$iu_h/.claude/settings.json"; }
-    ( cd "$TMPROOT" && env -u CLAUDE_CONFIG_DIR HOME="$iu_h" PATH="$IU_GBIN:$IU_BIN:$PATH" IU_MODE="${IU_WMODE:-ok}" IU_HAS=0 IU_TAG=ok IU_LOG="$iu_h/calls" \
-        IU_VER="$(head -1 "$ROOT/VERSION")" CCT_MARKETPLACE=/ok bash "$ROOT/scripts/install-user-level-linux.sh" "$@" >"$iu_h/out" 2>&1 ); iu_rc=$?
+    ( cd "$TMPROOT" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$iu_h" PATH="$IU_GBIN:$IU_BIN:$PATH" IU_MODE="${IU_WMODE:-ok}" IU_HAS=0 IU_TAG=ok IU_LOG="$iu_h/calls" \
+        IU_VER="$(head -1 "$ROOT/VERSION")" CCT_MARKETPLACE=/ok timeout 300 bash "$ROOT/scripts/install-user-level-linux.sh" "$@" >"$iu_h/out" 2>&1 ); iu_rc=$?
   }
   iu_inst() { grep -E '^plugin install [^ ]+@dagonet$' "$iu_h/calls" | sed 's/^plugin install //' | paste -sd, -; }
   iu_nz() { [ "$iu_rc" -ne 0 ] && echo 1 || echo 0; }
@@ -12402,18 +12424,22 @@ if [ "$(uname -s)" = "Linux" ] && command -v jq >/dev/null 2>&1; then
       "$(grep -c '^  sudo install -D -m 644 .* /etc/codex/hooks.json$' "$iu_h/out")|$(grep -c 'never runs sudo' "$iu_h/out")"
     CX_TMP=$(env -u CODEX_HOME HOME="$iu_h" timeout 60 python3 "$ROOT/scripts/codex-setup.py" --print-root-steps | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p')
     cp "$CX_TMP" "$CCT_CODEX_ROOT_HOOKS"; rm -f "$CX_TMP"
-    ( cd "$TMPROOT" && env -u CLAUDE_CONFIG_DIR HOME="$iu_h" PATH="$IU_GBIN:$IU_BIN:$PATH" IU_MODE=ok IU_HAS=0 IU_TAG=ok IU_LOG="$iu_h/calls" \
+    ( cd "$TMPROOT" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$iu_h" PATH="$IU_GBIN:$IU_BIN:$PATH" IU_MODE=ok IU_HAS=0 IU_TAG=ok IU_LOG="$iu_h/calls" \
         IU_VER="$(head -1 "$ROOT/VERSION")" CCT_MARKETPLACE=/ok timeout 300 bash "$ROOT/scripts/install-user-level-linux.sh" --codex >"$iu_h/out2" 2>&1 ); iu_rc=$?
     expect "IU --codex re-run with the root hooks file in place: exit 0, no sudo line" "0|0" "$iu_rc|$(grep -c 'sudo install' "$iu_h/out2")"
+    mkdir -p "$TMPROOT/iu-cx-py"; cx_pyshim "$TMPROOT/iu-cx-py"; : > "$CX_CALLS"
+    PATH="$TMPROOT/iu-cx-py:$PATH" CX_PYFAIL='import tomllib' iu_w cxpy - --codex
+    expect "IU --codex with a python3 older than 3.11: exit non-zero before step 1, says Codex setup needs Python 3.11+, nothing called" "1|1|0|0|0" \
+      "$(iu_nz)|$(grep -c 'Codex setup needs Python 3.11+' "$iu_h/out")|$(grep -c '^1\. ' "$iu_h/out")|$(grep -c . "$iu_h/calls")|$(grep -c . "$CX_CALLS")"
     CX_FAIL=1 iu_w cxfail - --codex
     expect "IU --codex when codex-setup.py fails: exit 1, says so, the Claude side stays installed" "1|1|yes" \
       "$iu_rc|$(grep -c 'codex-setup.py exited 1' "$iu_h/out")|$([ -s "$iu_h/.claude/CLAUDE.md" ] && echo yes || echo no)"
     unset CX_CALLS CX_FIXTURE CCT_CODEX_ROOT_HOOKS
   else
-    skip "IU --codex" "needs python3 with tomllib (3.11+)" 6
+    skip "IU --codex" "needs python3 with tomllib (3.11+)" 7
   fi
 else
-  skip_host "IU installer stops before any removal; merge keeps the user's entries; upgrade sequence" "not a Linux host, or no jq" 95
+  skip_host "IU installer stops before any removal; merge keeps the user's entries; upgrade sequence" "not a Linux host, or no jq" 96
 fi
 # ---- end v5.0 installer
 # ---- v5.0 fix round: a pre-v5.0 tag carries skills/ under user-level-reference/; a released file is not UNRELEASED
@@ -15008,6 +15034,9 @@ PYEOF
   rm -f "$CST"/c11/config.toml.bak-*; CS_O=$(csw "$CST/stub")
   expect "codex-setup: a CLI that leaves config.toml alone leaves no backup behind" "0|1" \
     "$(ls "$CST/c11" | grep -c '^config\.toml\.bak-')|$(printf '%s\n' "$CS_O" | grep -c '^backup removed')"
+  CS_O=$(HOME="$CSH" PATH="$CST/stubw:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$CST/c12" 2>&1)
+  expect "codex-setup: a fresh home whose config.toml apply just created gets no backup, though the CLI rewrites it" "0|0|4" \
+    "$(ls "$CST/c12" | grep -c '^config\.toml\.bak-')|$(printf '%s\n' "$CS_O" | grep -c '^backup')|$(grep -c '^# rewritten by the cli$' "$CST/c12/config.toml")"
   CS_O=$(cs "$CST/c5"); expect "codex-setup: without the codex CLI it prints a hint and exits 0" "0|1" "$?|$(printf '%s' "$CS_O" | grep -c 'codex CLI not found')"
   # a copied repo root: two agent files with one bare name; a rendering that fails its check
   CSR="$CST/root"; rm -rf "$CSR"; mkdir -p "$CSR/scripts/lib" "$CSR/plugins/x-tools/agents"
@@ -15034,7 +15063,7 @@ PYEOF
   printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" SessionStart >/dev/null 2>&1; CS_R2=$?
   expect "codex-setup: shim without python3 refuses PreToolUse (exit 2), other events exit 0" "2|1|0" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'python3')|$CS_R2"
 else
-  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 48
+  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 49
 fi
 # ---- end codex-setup
 
