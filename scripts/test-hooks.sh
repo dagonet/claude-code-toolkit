@@ -14784,6 +14784,91 @@ bic_commit "$CXCOV_R" 'feat: work\n'; bic_push "$CXCOV_R"
 check_msg "codex: backlog-item-check a pull request naming no backlog item is refused" "$BIC_HOOK" 2 "$(cxj "$(bic_create "$CXCOV_R" feat main -)")" "BLOCKED: backlog-item-check:"
 
 
+# ---- codex-setup (scripts/codex-setup.py): temp CODEX_HOME and temp HOME only, never the live ones
+CSP="/usr/bin:/bin" # the real codex CLI must never be reachable from these rows (it would act on the temp home)
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null && ! PATH="$CSP" command -v codex >/dev/null 2>&1 \
+   && PATH="$CSP" command -v python3 >/dev/null 2>&1; then
+  CS="$ROOT/scripts/codex-setup.py"; CST="$TMPROOT/cs"; CSH="$CST/home"; CSX="$CST/codex"
+  rm -rf "$CST"; mkdir -p "$CSH/git/repoa/.git" "$CST/stub" "$CST/nocodex"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CS_ARGV"\nexit 0\n' > "$CST/stub/codex"; chmod +x "$CST/stub/codex"
+  cs() { # <codex home> <args...> -> runs the setup script with the temp HOME, no codex CLI on PATH
+    local h=$1; shift
+    HOME="$CSH" PATH="$CST/nocodex:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$h" "$@" 2>&1
+  }
+  cs "$CSX" --check >/dev/null; expect "codex-setup: a fresh home is drift" "1" "$?"
+  CS_OUT=$(TYPESAFE_API_KEY=cs-secret-value cs "$CSX"); CS_RC=$?
+  expect "codex-setup: apply on a fresh home exits 0" "0" "$CS_RC"
+  cs "$CSX" --check >/dev/null; expect "codex-setup: --check after apply is in sync" "0" "$?"
+  CS_ALL=$CS_OUT$(cs "$CSX" --check)$(cs "$CSX" --print-root-steps)
+  expect "codex-setup: no output line carries an env value or a key assignment" "0" "$(printf '%s' "$CS_ALL" | grep -c 'cs-secret-value\|TYPESAFE\|KEY=\|TOKEN=')"
+  expect "codex-setup: coder.toml names the sonnet model, no effort key" "1|0" "$(grep -c '^model = "gpt-6.2-sol"$' "$CSX/agents/coder.toml")|$(grep -c 'model_reasoning_effort' "$CSX/agents/coder.toml")"
+  expect "codex-setup: code-reviewer.toml names the opus model and medium effort" "1|1" "$(grep -c '^model = "gpt-6.3-astra"$' "$CSX/agents/code-reviewer.toml")|$(grep -c '^model_reasoning_effort = "medium"$' "$CSX/agents/code-reviewer.toml")"
+  expect "codex-setup: Explore (haiku) and python-coder (plugin agent) get a toml" "gpt-6-luna|1" "$(sed -n 's/^model = "\(.*\)"$/\1/p' "$CSX/agents/Explore.toml")|$(grep -c '^name = "python-coder"$' "$CSX/agents/python-coder.toml")"
+  expect "codex-setup: the toml parses and carries the agent body" "coder|yes" "$(python3 -c 'import sys,tomllib;d=tomllib.load(open(sys.argv[1],"rb"));print(d["name"],"yes" if "developer_instructions" in d and d["description"] else "no",sep="|")' "$CSX/agents/coder.toml")"
+  expect "codex-setup: git-tools server lists the five disabled write tools" '1' "$(grep -c '^disabled_tools = \["git_push", "git_commit", "git_reset", "git_rebase", "git_revert"\]$' "$CSX/config.toml")"
+  expect "codex-setup: sandbox roots are each clone's .git, the worktrees dir and the cct temp dir" "1|1|1" "$(grep -c "$CSH/git/repoa/.git" "$CSX/config.toml")|$(grep -c "$CSH/git/.worktrees" "$CSX/config.toml")|$(grep -c "/cct-$(id -u)\"" "$CSX/config.toml")"
+  cs "$CSX" --print-root-steps >/dev/null; CS_RS=$(cs "$CSX" --print-root-steps)
+  CS_RJ=$(printf '%s\n' "$CS_RS" | sed -n 's/^  sudo install -D -m 644 \(.*\) \/etc\/codex\/hooks.json$/\1/p' | tail -n1)
+  expect "codex-setup: --print-root-steps prints the one sudo install line" "1" "$(printf '%s\n' "$CS_RS" | grep -c '^  sudo install -D -m 644 .* /etc/codex/hooks.json$')"
+  expect "codex-setup: the root hooks.json has the five events, matcher *, the shim command, timeout >= the registrations' sum" "SessionStart,PreToolUse,PostToolUse,SubagentStop,SessionEnd|True" "$(python3 - "$CS_RJ" "$CSX" "$ROOT" <<'PYEOF'
+import glob, json, sys
+d = json.load(open(sys.argv[1]))["hooks"]
+ok = True
+for ev, groups in d.items():
+    g, = groups
+    h, = g["hooks"]
+    s = 0
+    for f in [sys.argv[3] + "/hooks/hooks.json"] + glob.glob(sys.argv[3] + "/plugins/*/hooks/hooks.json"):
+        for gr in json.load(open(f)).get("hooks", {}).get(ev, []):
+            s += sum(x.get("timeout", 600) for x in gr["hooks"])
+    ok = ok and g["matcher"] == "*" and h["command"] == "bash %s/cct/launch.sh %s" % (sys.argv[2], ev) and h["timeout"] >= s
+print(",".join(d), ok, sep="|")
+PYEOF
+)"
+  rm -f "$CS_RJ"
+  printf '%s\n' '# my comment' 'model = "x"' '[mcp_servers.mine]' 'command = "foo"' > "$CST/user.toml"
+  mkdir -p "$CST/c2"; cp "$CST/user.toml" "$CST/c2/config.toml"
+  cs "$CST/c2" >/dev/null
+  expect "codex-setup: a user config.toml keeps its lines byte-identical, backup written" "yes|1" "$([ "$(head -c "$(wc -c < "$CST/user.toml")" "$CST/c2/config.toml")" = "$(cat "$CST/user.toml")" ] && echo yes || echo no)|$(ls "$CST/c2" | grep -c '^config\.toml\.bak-[0-9]\{8\}T[0-9]\{6\}Z$')"
+  expect "codex-setup: that backup is the original file" "yes" "$([ "$(cat "$CST"/c2/config.toml.bak-*)" = "$(cat "$CST/user.toml")" ] && echo yes || echo no)"
+  cs "$CST/c2" --check >/dev/null; expect "codex-setup: the merged config is in sync" "0" "$?"
+  printf '[sandbox_workspace_write]\nwritable_roots = ["/x"]\n' > "$CST/c2/config.toml"
+  CS_O=$(cs "$CST/c2"); expect "codex-setup: a user-owned [sandbox_workspace_write] is refused, exit 2" "2|1" "$?|$(printf '%s' "$CS_O" | grep -c 'sandbox_workspace_write')"
+  sed -i 's/^name = "coder"$/name = "coder" # hand edit/' "$CSX/agents/coder.toml"
+  CS_O=$(cs "$CSX" --check); CS_RC=$?
+  expect "codex-setup: a hand-edited agent toml is drift naming that file" "1|1|1" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'drift: .*/agents/coder\.toml')|$(printf '%s\n' "$CS_O" | wc -l | tr -d ' ')"
+  cs "$CSX" >/dev/null; cs "$CSX" --check >/dev/null; expect "codex-setup: apply repairs the hand edit" "0" "$?"
+  expect "codex-setup: AGENTS.md carries the marker, the Linux platform section and the pm-report rules" "1|1|1" "$(head -n1 "$CSX/AGENTS.md" | grep -c '^<!-- generated by claude-code-toolkit codex-setup.py')|$(grep -c '^## Platform: Linux' "$CSX/AGENTS.md")|$(grep -c '^# Reporting to the user' "$CSX/AGENTS.md")"
+  expect "codex-setup: no backup of AGENTS.md or config.toml when nothing foreign was there" "0" "$(ls "$CSX" | grep -c '\.bak-')"
+  mkdir -p "$CST/c3"; printf 'my own instructions\n' > "$CST/c3/AGENTS.md"; cs "$CST/c3" >/dev/null
+  expect "codex-setup: an AGENTS.md without the marker is backed up, then replaced" "my own instructions|1" "$(cat "$CST"/c3/AGENTS.md.bak-*)|$(head -n1 "$CST/c3/AGENTS.md" | grep -c 'generated by claude-code-toolkit')"
+  # plugin CLI: stub codex first on PATH records its argv; absent -> a hint, still exit 0
+  rm -f "$CST/argv"; mkdir -p "$CST/c4"
+  HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$CST/c4" >/dev/null 2>&1
+  expect "codex-setup: with the codex CLI it adds the marketplace and each plugin" "plugin marketplace add dagonet/claude-code-toolkit|plugin add cct@dagonet|plugin add git-tools@dagonet" "$(sed -n 1p "$CST/argv")|$(sed -n 2p "$CST/argv")|$(grep -x 'plugin add git-tools@dagonet' "$CST/argv")"
+  CS_O=$(cs "$CST/c5"); expect "codex-setup: without the codex CLI it prints a hint and exits 0" "0|1" "$?|$(printf '%s' "$CS_O" | grep -c 'codex CLI not found')"
+  # two agent files with one bare name: exit 2 naming both
+  CSR="$CST/root"; rm -rf "$CSR"; mkdir -p "$CSR/scripts/lib" "$CSR/plugins/x-tools/agents"
+  cp "$CS" "$CSR/scripts/"; cp "$ROOT/scripts/lib/codex-models.json" "$CSR/scripts/lib/"; cp -R "$ROOT/scripts/linux" "$CSR/scripts/"
+  cp -R "$ROOT/agents" "$ROOT/output-styles" "$ROOT/user-level-reference" "$CSR/"; cp "$ROOT/agents/coder.md" "$CSR/plugins/x-tools/agents/coder.md"
+  CS_O=$(HOME="$CSH" python3 "$CSR/scripts/codex-setup.py" --codex-home "$CST/c6" 2>&1); CS_RC=$?
+  expect "codex-setup: two agent files with the same name exit 2 naming both" "2|2" "$CS_RC|$(printf '%s' "$CS_O" | grep -o '/coder\.md' | wc -l | tr -d ' ')"
+  # the launcher shim
+  CSS="$CSX/cct/launch.sh"
+  CS_O=$(printf '{}' | bash "$CSS" PreToolUse 2>&1 >/dev/null); CS_RC=$?
+  expect "codex-setup: shim with no installed toolkit refuses PreToolUse (exit 2, message)" "2|1" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'toolkit rules not found')"
+  CS_O=$(printf '{}' | bash "$CSS" SessionStart 2>&1 >/dev/null); CS_RC=$?
+  expect "codex-setup: shim with no installed toolkit only warns on other events (exit 0)" "0|1" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'toolkit rules not found')"
+  for cs_v in 1.2.0 1.10.0 1.9.0; do
+    mkdir -p "$CSX/plugins/cache/dagonet/cct/$cs_v/hooks"
+    printf 'import sys\nprint("%s", *sys.argv[1:])\n' "$cs_v" > "$CSX/plugins/cache/dagonet/cct/$cs_v/hooks/codex-launch.py"
+  done
+  expect "codex-setup: shim runs the newest installed launcher with the baked --codex-home and the event" "1.10.0 --codex-home $CSX SessionStart" "$(printf '{}' | bash "$CSS" SessionStart 2>&1)"
+else
+  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 27
+fi
+# ---- end codex-setup
+
 echo "----------------------------------------------------------------"
 # The total is printed so a wrong `skip <n>` count is visible immediately: it
 # is host-INDEPENDENT, while the three tallies are not.
