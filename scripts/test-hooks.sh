@@ -14387,6 +14387,24 @@ expect "codex context: CLAUDE_PROJECT_DIR is ignored without the launcher marker
 expect "codex context: a launcher dir that is not a directory falls back to the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$TMPROOT/cc-missing")"
 expect "codex context: unreadable payload prints nothing" "0|" "$(cc_run 'not json')"
 expect "codex context: registered on SessionStart in hooks.json" "1" "$(grep -c 'run-hook.sh\\" codex-context' "$ROOT/hooks/hooks.json")"
+# fix round 1: the Codex check itself, launcher precedence, unreadable/empty CLAUDE.md, unscoped rules
+CC_ROLL="$TMPROOT/cc-rollout-repo"; CC_EMPTY="$TMPROOT/cc-empty"; CC_UNR="$TMPROOT/cc-unreadable"; CC_RULES="$TMPROOT/cc-rules"
+rm -rf "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES"; mkdir -p "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES/.claude/rules"
+for cc_r in "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES"; do git -C "$cc_r" init -q 2>/dev/null; done
+printf 'MARK-ROLL\n' > "$CC_ROLL/CLAUDE.md"; : > "$CC_EMPTY/CLAUDE.md"
+printf 'MARK-UNR\n' > "$CC_UNR/CLAUDE.md"; chmod 000 "$CC_UNR/CLAUDE.md"
+printf 'MARK-R-CLAUDE\n' > "$CC_RULES/CLAUDE.md"; printf 'MARK-R-PI\n' > "$CC_RULES/.claude/project-instructions.md"
+printf 'MARK-RULE-Z unscoped, no frontmatter\n' > "$CC_RULES/.claude/rules/z-last.md"
+printf -- '---\ndescription: d\n---\nMARK-RULE-A unscoped, frontmatter\n' > "$CC_RULES/.claude/rules/a-first.md"
+printf -- '---\ndescription: d\npaths:\n  - "src/**"\n---\nMARK-RULE-SCOPED\n' > "$CC_RULES/.claude/rules/m-scoped.md"
+expect "codex context: a Claude payload whose cwd holds rollout- prints nothing (the Codex check, not the cheap filter)" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_ROLL")")"
+expect "codex context: the launcher's CLAUDE_PROJECT_DIR wins over the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex context: an empty CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_EMPTY")")"
+if [ -r "$CC_UNR/CLAUDE.md" ]; then skip "codex context: an unreadable CLAUDE.md prints nothing" "chmod 000 does not stop this user reading"
+else expect "codex context: an unreadable CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_UNR")")"; fi
+chmod 644 "$CC_UNR/CLAUDE.md"
+CC_WANT_RULES=$(printf 'SessionStart:MARK-R-CLAUDE\n\n\nMARK-R-PI\n\n\n---\ndescription: d\n---\nMARK-RULE-A unscoped, frontmatter\n\n\nMARK-RULE-Z unscoped, no frontmatter')
+expect "codex context: unscoped rules follow project-instructions.md in filename order; a paths: rule is left out" "0|$CC_WANT_RULES" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_RULES")")"
 # ---- end Codex session context
 
 # ---- Codex launcher (hooks/codex-launch.py): runs the plugins' own hooks.json registrations

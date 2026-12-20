@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # hooks/codex-context.sh -- SessionStart, machine class, polarity open.
-# Claude Code loads CLAUDE.md and .claude/project-instructions.md itself; Codex does not. Under Codex only, this
-# hook prints them as SessionStart additionalContext (measured: docs/plans/2026-12-19-codex-measurements.md M4):
-#   {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"<CLAUDE.md>\n\n<project-instructions.md>"}}
-# Under Claude (or any payload that is not Codex's) it prints nothing. Every error path prints nothing and exits 0:
-# this hook never blocks.
+# Claude Code loads CLAUDE.md, .claude/project-instructions.md and the unscoped .claude/rules/*.md (no `paths:` key in
+# their leading --- frontmatter) itself; Codex does not. Under Codex only, this hook prints them as SessionStart
+# additionalContext (measured: docs/plans/2026-12-19-codex-measurements.md M4), rules in C filename order:
+#   {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"<CLAUDE.md>\n\n<project-instructions.md>\n\n<rule>..."}}
+# Unreadable or empty files are left out. Under Claude (or any payload that is not Codex's), without a readable
+# CLAUDE.md, or with nothing to send, it prints nothing. Every error path prints nothing and exits 0: it never blocks.
 # Project dir: the launcher's CLAUDE_PROJECT_DIR (CCT_CODEX_LAUNCHER=1), else the git toplevel of the payload cwd.
 
 [ -t 0 ] && exit 0
-payload=$(cat 2>/dev/null) || exit 0
+IFS= read -r -d '' payload || :   # a builtin: no process is started on a Claude SessionStart
 # Cheap exit for Claude sessions: no JSON parser is started unless the payload could be Codex's.
 case $payload in *rollout-*) ;; *) exit 0 ;; esac
 
@@ -21,7 +22,28 @@ if [ "${CCT_CODEX_LAUNCHER:-}" = 1 ] && [ -d "${CLAUDE_PROJECT_DIR:-}" ]; then
 else
   proj=$(cx_project_root "$payload") || exit 0
 fi
-[ -f "$proj/CLAUDE.md" ] || exit 0
+[ -r "$proj/CLAUDE.md" ] || exit 0
+
+# cc_scoped <file>: rc 0 when the file opens with a --- frontmatter block that has a `paths:` key (a scoped rule).
+cc_scoped() {
+  local l n=0
+  while IFS= read -r l || [ -n "$l" ]; do
+    n=$((n + 1))
+    if [ "$n" = 1 ]; then [ "$l" = --- ] || return 1; continue; fi
+    [ "$l" = --- ] && return 1
+    case $l in paths:*) return 0 ;; esac
+  done < "$1"
+  return 1
+}
+
+files=()
+LC_COLLATE=C
+for f in "$proj/CLAUDE.md" "$proj/.claude/project-instructions.md" "$proj"/.claude/rules/*.md; do
+  [ -f "$f" ] && [ -r "$f" ] && [ -s "$f" ] || continue
+  case $f in "$proj"/.claude/rules/*) cc_scoped "$f" && continue ;; esac
+  files+=("$f")
+done
+[ "${#files[@]}" -gt 0 ] || exit 0
 
 # cc_encode: stdin text -> the JSON answer on stdout, with the parser json.sh already settled on.
 cc_encode() {
@@ -33,6 +55,6 @@ cc_encode() {
   esac
 }
 
-out=$({ cat "$proj/CLAUDE.md"; if [ -f "$proj/.claude/project-instructions.md" ]; then printf '\n\n'; cat "$proj/.claude/project-instructions.md"; fi; } 2>/dev/null | cc_encode 2>/dev/null) || exit 0
+out=$({ sep=; for f in "${files[@]}"; do printf '%s' "$sep"; cat "$f"; sep=$'\n\n'; done; } 2>/dev/null | cc_encode 2>/dev/null) || exit 0
 [ -n "$out" ] && printf '%s\n' "$out"
 exit 0
