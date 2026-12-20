@@ -165,6 +165,10 @@ mkjson_mcp() { # <tool_name> <cwd> -- MCP payload carries no tool_input.command
     "$(jesc "$1")" "$(jesc "$2")"
 }
 
+cxj() { # <payload> -> the same payload with the Codex session members (turn_id, rollout transcript_path) in front
+  printf '{"turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl",%s' "${1#\{}"
+}
+
 mkjson_nocmd() { # <tool_name> <cwd> -- a payload with NO command key at all
   printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{},"cwd":"%s"}\n' \
     "$(jesc "$1")" "$(jesc "$2")"
@@ -467,6 +471,8 @@ H=hooks/no-push-main.sh
 
 # must BLOCK (exit 2)
 check "push origin main"                 "$H" 2 "$(mkjson Bash 'git push origin main' "$MAINREPO")"
+check "codex: no-push-main push origin main refused" "$H" 2 "$(cxj "$(mkjson Bash 'git push origin main' "$MAINREPO")")"
+check "codex: no-push-main push from a feature branch passes" "$H" 0 "$(cxj "$(mkjson Bash 'git push origin feature/x' "$FEATREPO")")"
 check "push origin HEAD:main"            "$H" 2 "$(mkjson Bash 'git push origin HEAD:main' "$MAINREPO")"
 check "push -u origin main"              "$H" 2 "$(mkjson Bash 'git push -u origin main' "$MAINREPO")"
 check "push --force origin master"       "$H" 2 "$(mkjson Bash 'git push --force origin master' "$MAINREPO")"
@@ -668,6 +674,8 @@ check_msg "success names the elapsed seconds" "$ROOT/$H" 0 \
 expect "(R2-5) Test-path commit leaves no gate artifact" "0" \
   "$(ls "$(gatedir "$OKREPO")"/last-pass.*.json 2>/dev/null | grep -c .)"
 check "commit with failing tests"        "$H" 2 "$(mkjson Bash 'git commit -m "x"' "$BADREPO")"
+check "codex: pre-commit-test commit with failing tests refused" "$H" 2 "$(cxj "$(mkjson Bash 'git commit -m "x"' "$BADREPO")")"
+check "codex: pre-commit-test commit with passing tests passes" "$H" 0 "$(cxj "$(mkjson Bash 'git commit -m "x"' "$OKREPO")")"
 check "commit with no PROJECT_CONTEXT"   "$H" 0 "$(mkjson Bash 'git commit -m "x"' "$BARE")"
 check "non-commit git command"           "$H" 0 "$(mkjson Bash 'git status --short' "$BADREPO")"
 check "git add is not a commit"          "$H" 0 "$(mkjson Bash 'git add -A' "$BADREPO")"
@@ -1261,6 +1269,9 @@ writeartifact "$GATEFEAT" "$FEATSHA"
 # --- MCP branch must survive (controller ruling: the GitHub tools stay)
 check "MCP merge_pull_request, no art."  "$H" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEREPO")"
 check "MCP merge_pull_request, fresh"    "$H" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEFEAT")"
+check "codex: gate-before-merge merge_pull_request without artifact refused" "$H" 2 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEREPO")")"
+check "codex: gate-before-merge merge_pull_request with fresh artifact passes" "$H" 0 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEFEAT")")"
+check "codex: gate-before-merge gh pr merge in the shell tool refused" "$H" 2 "$(cxj "$(mkjson Bash 'gh pr merge 5 --squash' "$GATEREPO")")"
 check "MCP github_pr_auto_merge, no art" "$H" 2 "$(mkjson_mcp mcp__github-tools__github_pr_auto_merge "$GATEREPO")"
 
 # --- v6.1 S5: the plugin-form name is gated through the hooks.json registration itself
@@ -6645,6 +6656,8 @@ else
   printf 'FAIL  %-42s (found a rejected evasion phrase)\n' "(DSR) deny text has no evasion-teaching phrase"; fail=$((fail + 1))
 fi
 check "(DSR) Bash: cat .env denied"           "$DSR" 2 "$(mkjson Bash 'cat .env' "$DSRCWD")"
+check "codex: deny-secret-reads cat .env refused" "$DSR" 2 "$(cxj "$(mkjson Bash 'cat .env' "$DSRCWD")")"
+check "codex: deny-secret-reads cat README passes" "$DSR" 0 "$(cxj "$(mkjson Bash 'cat README.md' "$DSRCWD")")"
 
 # v4.1.2 spec §1 -- DSR reads tool_input.command directly and never sourced
 # git-cmd.sh; its tr tokeniser made the continuation's LF a token boundary.
@@ -8647,6 +8660,8 @@ b1 "ok: cmd 2>&1"                      0 "cmd 2>&1"
 # -- shape 2: a sleep wait loop -> refused
 b1 "wait: until [ -f m ]; sleep"       2 "until [ -f m ]; do sleep 5; done"
 b1 "wait: while true; sleep"           2 "while true; do sleep 1; done"
+check "codex: deny-hang-shapes while/sleep loop refused" hooks/deny-hang-shapes.sh 2 "$(cxj "$(mkjson Bash 'while true; do sleep 1; done' "$TMPROOT")")"
+check "codex: deny-hang-shapes a plain command passes" hooks/deny-hang-shapes.sh 0 "$(cxj "$(mkjson Bash 'ls' "$TMPROOT")")"
 b1 "wait: inside bash -c"              2 "bash -c 'while true; do sleep 1; done'"
 b1 "wait: multi-line loop"             2 "while true${b1nl}do${b1nl}  sleep 1${b1nl}done"
 # -- shape 2: allowed
@@ -8946,6 +8961,22 @@ c1_floor() { # <label> <pathdir|-> <type|-> <want model>
 c1_got() { floor_model "$C1_RC" "$C1OUTF" "$C1ERRF"; }
 
 # row 1 / 4: the same refusal under EACH parser path (node, python3, jq)
+# Codex spawn (M1): tool collaborationspawn_agent; model / agent_type under tool_input; a generated TOML is
+# ${CODEX_HOME}/agents/<agent_type>.toml. CODEX_HOME is a temp dir, never the real ~/.codex.
+cx_mf_home="$TMPROOT/cxmf-home"; mkdir -p "$cx_mf_home/agents"; : > "$cx_mf_home/agents/cct-coder.toml"
+cx_mf() { # <CODEX_HOME> <tool_input members after task_name> [tool_name] -> exit code of model-floor; stderr in $C1ERRF
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/rollout-1.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"task_name":"w","message":"enc"%s}}' \
+    "$(jesc "$C1CWD")" "${3:-collaborationspawn_agent}" "$2" | CODEX_HOME="$1" HOME="$C1HOME" "$C1_BASH" "$ROOT/hooks/model-floor.sh" >"$C1OUTF" 2>"$C1ERRF"
+}
+cx_mf "$cx_mf_home" ''; expect "codex: model-floor spawn with no model and no agent_type refused" 2 "$?"
+expect "codex: model-floor refusal names the sonnet-rung Codex model" 1 "$(grep -c 'gpt-6.2-sol' "$C1ERRF")"
+expect "codex: model-floor refusal is one stderr line, empty stdout" "1|0" "$(wc -l < "$C1ERRF" | tr -d ' ')|$(wc -c < "$C1OUTF" | tr -d ' ')"
+cx_mf "$cx_mf_home" ',"agent_type":"nogen"'; expect "codex: model-floor agent_type without a TOML refused" 2 "$?"
+cx_mf "$cx_mf_home" ',"model":"gpt-6.2-sol"'; expect "codex: model-floor spawn with a model passes" 0 "$?"
+cx_mf "$cx_mf_home" ',"agent_type":"cct-coder"'; expect "codex: model-floor agent_type with its own TOML passes" 0 "$?"
+cx_mf "$cx_mf_home" '' agent; expect "codex: model-floor non-spawn tool passes" 0 "$?"
+printf '{"session_id":"s","cwd":"%s","tool_name":"collaborationspawn_agent","tool_input":{"task_name":"w"}}' "$(jesc "$C1CWD")" | CODEX_HOME="$cx_mf_home" HOME="$C1HOME" "$C1_BASH" "$ROOT/hooks/model-floor.sh" >/dev/null 2>&1
+expect "codex: model-floor spawn tool name without a Codex transcript is left alone" 0 "$?"
 c1_floor "C1 row1 general-purpose (default parser)" - general-purpose sonnet
 c1_floor "C1 row4 inherit (default parser)"         - inh sonnet
 # Each forced-parser PATH is self-checked FIRST: a row that still sees node would
@@ -13778,6 +13809,7 @@ bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
 for bic_t in mcp__MCP_DOCKER__merge_pull_request mcp__github-tools__github_pr_auto_merge mcp__plugin_github-tools_github-tools__github_pr_auto_merge; do
   check_msg "backlog-item-check: file mode merge, no item ($bic_t): refused" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" '### Done'
 done
+check_msg "codex: backlog-item-check merge_pull_request without an item refused" "$BIC_HOOK" 2 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" '### Done'
 BIC_R=$(bic_mk bic-mt "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" "$BIC_TRAILER"; bic_push "$BIC_R"
 check_nomsg "backlog-item-check: file mode merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" "BLOCKED"
