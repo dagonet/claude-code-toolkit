@@ -33,7 +33,8 @@ and was byte-identical afterwards every time. No env values were logged.
 ## M5 plugin .mcp.json
 
 - **Loaded.** A `.mcp.json` in a Claude-format plugin appears in `codex mcp list` under its own server name. So the
-  toolkit's tool-server plugins reach Codex as they are; the installer only adds the `disabled_tools` for git-tools.
+  toolkit's tool-server plugins reach Codex as they are; the installer only adds the `disabled_tools` for git-tools
+  (as a per-plugin override table, see M12).
 
 ## M6 managed-hook trust
 
@@ -64,7 +65,7 @@ and was byte-identical afterwards every time. No env values were logged.
 
 - `tool_name: "apply_patch"`, `tool_input: {"command": "*** Begin Patch\n*** Add File: notes.txt\n+hello\n*** End Patch"}`
   — the patch text is in **`tool_input.command`**. Extra key `tool_target_is_remote: false`.
-- Codex fired PostToolUse after `apply_patch` twice in the run A log.
+- Run A (16:38, logging plugin): Codex fired PostToolUse once after each of its two `apply_patch` calls.
 
 ## M9 Windows bash hooks
 
@@ -83,3 +84,20 @@ and was byte-identical afterwards every time. No env values were logged.
 
 - `Bash` matches Codex's shell tool. `Edit|Write|MultiEdit|NotebookEdit` matches `apply_patch` (main and sub-agent).
 - **`Agent` does NOT match `collaborationspawn_agent`** (0 hits) — the docs' alias claim does not hold in 0.179.0.
+
+## M12 (Task 7 trials)
+
+Controller trials 2026-12-20 ~20:05-20:20, Codex 0.179.0, a throwaway `CODEX_HOME`, never the live one.
+
+- **F1.** A bare `[mcp_servers."git-tools"]` table holding only `disabled_tools` makes Codex refuse to load ANY
+  config: every `codex` command fails with "failed to load bootstrap configuration / invalid transport in
+  `mcp_servers.git-tools`". Codex does not start.
+- **F2.** The working shape is a per-plugin override: `[plugins."git-tools@dagonet".mcp_servers.git-tools]` with
+  `disabled_tools = [...]`. `codex mcp get git-tools --json` then lists all five in `disabled_tools`. The table may
+  exist before the plugin is installed (harmless: `codex mcp list` just shows no server).
+- **F3.** `codex plugin marketplace add <local path>` and `codex plugin add <p>@dagonet` work against a temp
+  `CODEX_HOME`. Codex writes `[marketplaces.dagonet]` and `[plugins."<p>@dagonet"] enabled = true` tables into
+  config.toml, inserted next to existing `plugins.*` tables — and it put a new `[plugins."github-tools@dagonet"]`
+  table INSIDE a comment-marked toolkit block that held a `plugins.*` table. So a comment-delimited block is not a
+  stable ownership boundary; `codex-setup.py` owns its two tables by header instead. The toolkit-written header
+  `[plugins."git-tools@dagonet".mcp_servers.git-tools]` survived those writes byte for byte.
