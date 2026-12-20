@@ -14733,27 +14733,56 @@ cxl_mf() { # <agent_type> -> launcher rc for a Codex spawn without a model
 expect "codex launcher: a typed spawn without a model passes when the launcher's Codex home has its agents/<type>.toml" "0" "$(cxl_mf cct-coder)"
 expect "codex launcher: control: the same spawn with a type that has no TOML there is refused" "2" "$(cxl_mf nogen)"
 # ---- end Codex launcher
-# -- Task 6: every other registered hook script gets one Codex-shaped row (consistency check 90 reads the labels)
-CXCOV="$TMPROOT/cxcov"; rm -rf "$CXCOV"; mkdir -p "$CXCOV/home" "$CXCOV/proj"
-cxcov() { # <script path under ROOT> <payload> -> "<exit>|<stdout>" with the Codex session members added, an empty project, own HOME
-  local out rc
-  out=$(printf '%s' "$(cxj "$2")" | env HOME="$CXCOV/home" CLAUDE_PROJECT_DIR="$CXCOV/proj" timeout 60 bash "$ROOT/$1" 2>/dev/null); rc=$?
-  printf '%s|%s' "$rc" "$out"
+# -- Task 6: one Codex row per applies script that had none (consistency check 90 reads the labels). Each row runs the
+# script as hooks.json does (run-hook.sh <name>, or the bare script where hooks.json names it bare) on a measured Codex
+# payload shape and asserts the same non-trivial verdict as a Claude row; stderr is captured, so a hook reduced to
+# `exit 0` goes red. The scripts whose Codex payload field is unmeasured are n/a in scripts/lib/codex-guards.txt.
+CXCOV="$TMPROOT/cxcov"; rm -rf "$CXCOV"; mkdir -p "$CXCOV/home" "$CXCOV/tmp"
+cx_proj() { # <name> -> a toolkit project dir (an empty template manifest, no settings.json, so nothing steps aside)
+  mkdir -p "$CXCOV/$1/.claude"; printf '{}\n' > "$CXCOV/$1/.claude/template-manifest.json"; printf '%s\n' "$CXCOV/$1"
 }
-cxcov_pay() { # <event> <tool> <extra members, or empty> -> a Codex payload for an event
-  printf '{"session_id":"s","hook_event_name":"%s","tool_name":"%s","tool_input":{"command":"echo hi"},"cwd":"%s"%s}' "$1" "$2" "$(jesc "$CXCOV/proj")" "$3"
+cx_ss() { # <source> <cwd> <session id> -> the measured Codex SessionStart payload (M4)
+  printf '{"session_id":"%s","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"SessionStart","model":"gpt-6.2-sol","permission_mode":"default","source":"%s"}' \
+    "$3" "$(jesc "$2")" "$1"
 }
-cxcov_ss='{"session_id":"s","hook_event_name":"SessionStart","source":"startup","model":"gpt-6.2-sol","cwd":"'"$(jesc "$CXCOV/proj")"'"}'
-expect "codex: cct-session SessionStart passes silently" "0|" "$(cxcov hooks/cct-session.sh "$cxcov_ss")"
-expect "codex: verify-hooks SessionStart passes" "0" "$(cxcov hooks/verify-hooks.sh "$cxcov_ss" | cut -d'|' -f1)"
-expect "codex: backlog-brief SessionStart in a project without a task source passes silently" "0|" "$(cxcov hooks/backlog-brief.sh "$cxcov_ss")"
-expect "codex: now-brief SessionStart without PROJECT_STATE.md passes silently" "0|" "$(cxcov hooks/now-brief.sh "$cxcov_ss")"
-expect "codex: retro-brief SessionStart without a ledger passes silently" "0|" "$(cxcov plugins/cct-learning/hooks/retro-brief.sh "$cxcov_ss")"
-expect "codex: retro-ledger SubagentStop without a readable transcript passes silently" "0|" "$(cxcov plugins/cct-learning/hooks/retro-ledger.sh "$(cxcov_pay SubagentStop spawn_agent ',"agent_id":"a1","agent_type":"cct-coder"')")"
-expect "codex: agent-budget-warn the first tool call of a Codex session passes silently" "0|" "$(cxcov plugins/cct-guards/hooks/agent-budget-warn.sh "$(cxcov_pay PreToolUse Bash '')")"
-expect "codex: bash-output-guard a small shell output is left alone" "0|" "$(cxcov plugins/cct-guards/hooks/bash-output-guard.sh "$(cxcov_pay PostToolUse Bash ',"tool_response":"hi"')")"
-expect "codex: post-edit-build an apply_patch call in a project without a build passes silently" "0|" "$(cxcov plugins/cct-guards/hooks/post-edit-build.sh "$(cxcov_pay PostToolUse apply_patch '')")"
-expect "codex: agent-result-notes a spawn_agent result without a failure passes silently" "0|" "$(cxcov hooks/agent-result-notes.sh "$(cxcov_pay PostToolUse spawn_agent ',"tool_response":"done"')")"
+cxrun() { # <project> <payload> <script under ROOT> [hook name] -> CX_RC; stdout in $CXCOV/out, stderr in $CXCOV/err
+  printf '%s' "$2" | env -u CLAUDE_MEMORY_HOME -u CCT_CODEX_LAUNCHER HOME="$CXCOV/home" CLAUDE_PROJECT_DIR="$1" TMPDIR="$CXCOV/tmp" \
+    timeout 60 bash "$ROOT/$3" ${4:+"$4"} >"$CXCOV/out" 2>"$CXCOV/err"; CX_RC=$?
+}
+cx_has() { if grep -qF -- "$2" "$CXCOV/$1"; then echo yes; else echo no; fi; } # <out|err> <fixed string> -> yes|no
+CXP_S=$(cx_proj p-sess)
+cxrun "$CXP_S" "$(cx_ss startup "$CXP_S" cx-ss-1)" hooks/cct-session.sh
+expect "codex: cct-session a Codex SessionStart writes the session marker, as on Claude" "rc=0 marker=yes err=" \
+  "rc=$CX_RC marker=$( [ -f "$CXCOV/tmp/cct-$(id -u)/cx-ss-1" ] && echo yes || echo no) err=$(cat "$CXCOV/err")"
+CXP_N=$(cx_proj p-now); printf '# P\n\n## Now\n\n- **Goal:** cx goal\n\n## Current Sprint\n\nsprint text\n' > "$CXP_N/PROJECT_STATE.md"
+cxrun "$CXP_N" "$(cx_ss compact "$CXP_N" s)" hooks/run-hook.sh now-brief
+expect "codex: now-brief a compact SessionStart re-shows PROJECT_STATE.md ## Now, as on Claude" "rc=0 header=yes goal=yes sprint=no" \
+  "rc=$CX_RC header=$(cx_has out '=== Re-shown after compaction: PROJECT_STATE.md ## Now') goal=$(cx_has out '- **Goal:** cx goal') sprint=$(cx_has out 'sprint text')"
+CXP_B=$(cx_proj p-backlog); printf '# Ctx\n\n- **Task source**: `plan-files`\n' > "$CXP_B/PROJECT_CONTEXT.md"; printf '%b' "$BB_FULL" > "$CXP_B/PROJECT_STATE.md"
+cxrun "$CXP_B" "$(cx_ss startup "$CXP_B" s)" hooks/run-hook.sh backlog-brief
+expect "codex: backlog-brief a Codex SessionStart prints the backlog line, as on Claude" "rc=0 out=$BB_WANT" "rc=$CX_RC out=$(cat "$CXCOV/out")"
+CXP_R=$(cx_proj p-retro); CX_LEDGER="$CXCOV/home/.claude/projects/$(printf '%s' "$CXP_R" | tr ':\\/._' '-----')/memory"
+mkdir -p "$CX_LEDGER"; printf 'cx-entry-1\n' > "$CX_LEDGER/retro.md"
+if [ -n "$HAVE_NODE" ]; then
+  cxrun "$CXP_R" "$(cx_ss startup "$CXP_R" s)" plugins/cct-learning/hooks/run-hook.sh retro-brief
+  expect "codex: retro-brief a Codex SessionStart prints the project's ledger, as on Claude" "rc=0 header=yes entry=yes" \
+    "rc=$CX_RC header=$(cx_has out 'RETRO (last 10 subagent failures') entry=$(cx_has out cx-entry-1)"
+else
+  skip "codex: retro-brief a Codex SessionStart prints the project's ledger, as on Claude" "retro-brief needs node"
+fi
+CXP_E=$(cx_proj p-edit); printf '%s\n' '# ctx' '' '- **Post-edit build**: `printf built-%s ok`' > "$CXP_E/PROJECT_CONTEXT.md"
+cxrun "$CXP_E" "$(cxj "$(printf '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Add File: notes.txt\\n+hello\\n*** End Patch"},"tool_target_is_remote":false,"cwd":"%s"}' "$(jesc "$CXP_E")")")" \
+  plugins/cct-guards/hooks/run-hook.sh post-edit-build
+expect "codex: post-edit-build an apply_patch edit runs the declared build, its output on stderr, as on Claude" "rc=0 built=yes" "rc=$CX_RC built=$(cx_has err built-ok)"
+CXP_A=$(cx_proj p-budget); mkdir -p "$CXCOV/tmp/claude-agent-budget/cx-bud"; printf '119' > "$CXCOV/tmp/claude-agent-budget/cx-bud/cx-a1"
+cxrun "$CXP_A" "$(cxj "$(printf '{"session_id":"cx-bud","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hi"},"cwd":"%s","agent_id":"cx-a1","agent_type":"cct-coder"}' "$(jesc "$CXP_A")")")" \
+  plugins/cct-guards/hooks/run-hook.sh agent-budget-warn
+expect "codex: agent-budget-warn a sub-agent's 120th tool call is blocked, as on Claude" "rc=2 budget=yes" \
+  "rc=$CX_RC budget=$(cx_has err 'BUDGET: this spawn has made 120 tool calls')"
+CXP_V=$(cx_proj p-verify); mkdir -p "$CXCOV/plugin"; cp -R "$ROOT/hooks" "$CXCOV/plugin/hooks"; rm "$CXCOV/plugin/hooks/now-brief.sh"
+CLAUDE_PLUGIN_ROOT="$CXCOV/plugin" cxrun "$CXP_V" "$(cx_ss startup "$CXP_V" s)" hooks/run-hook.sh verify-hooks
+expect "codex: verify-hooks a Codex SessionStart reports a missing plugin hook script, as on Claude" "rc=0 failed=yes missing=yes" \
+  "rc=$CX_RC failed=$(cx_has out 'HOOK CHECK FAILED') missing=$(cx_has out "MISSING: $CXCOV/plugin/hooks/now-brief.sh")"
 CXCOV_R=$(bic_mk cxcov-bic "\`plan-files\`" bare originhead)
 bic_commit "$CXCOV_R" 'feat: work\n'; bic_push "$CXCOV_R"
 check_msg "codex: backlog-item-check a pull request naming no backlog item is refused" "$BIC_HOOK" 2 "$(cxj "$(bic_create "$CXCOV_R" feat main -)")" "BLOCKED: backlog-item-check:"

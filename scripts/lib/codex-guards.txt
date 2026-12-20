@@ -1,9 +1,12 @@
 # Codex coverage of every hook script registered in a tracked hooks.json (consistency check 90).
-# One line per script: "<script> applies" (needs a test-hooks.sh row labelled "codex: <script> ...")
-# or "<script> n/a: <reason>". The PowerShell registrations run the same scripts as the Bash ones
-# (dispatch.sh powershell table), so they add no script of their own; Codex has no PowerShell tool.
+# One line per script: "<script> applies" (needs a test-hooks.sh row labelled "codex: <script> ..." that asserts the
+# same verdict as a Claude row on a measured Codex payload shape) or "<script> n/a: <reason>". A line reading
+# "n/a: not enforced in Codex yet: ..." names a gap (it feeds the release notes). The PowerShell registrations run the
+# same scripts as the Bash ones (dispatch.sh powershell table), so they add no script of their own; Codex has no
+# PowerShell tool.
 no-push-main applies
 deny-secret-reads applies
+# deny-secret-reads, Read branch: n/a, Codex has no Read tool (the Bash branch is the one that applies)
 deny-hang-shapes applies
 gate-before-merge applies
 pre-commit-test applies
@@ -12,9 +15,9 @@ deny-claude-md-writes applies
 enforce-delegation applies
 model-floor applies
 enforce-agent-contract applies
-agent-result-notes applies
+agent-result-notes n/a: not enforced in Codex yet: keys on tool_name Agent; Codex sends collaborationspawn_agent and its tool_response shape is unmeasured
 agent-budget-warn applies
-bash-output-guard applies
+bash-output-guard n/a: not enforced in Codex yet: reads the PostToolUse tool_response, whose Codex shape is unmeasured
 post-edit-build applies
 codex-context applies
 cct-session applies
@@ -22,7 +25,7 @@ verify-hooks applies
 backlog-brief applies
 now-brief applies
 retro-brief applies
-retro-ledger applies
+retro-ledger n/a: not enforced in Codex yet: reads the sub-agent transcript in Claude's format; Codex writes its own rollout-*.jsonl (M3)
 read-size-gate n/a: Codex has no Read tool (files are read through the shell, where deny-secret-reads covers them)
 cct-jev-session n/a: cct-jev is a Claude-only decision layer, not shipped to Codex
 jev-notice n/a: cct-jev is a Claude-only decision layer, not shipped to Codex

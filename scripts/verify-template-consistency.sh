@@ -5867,42 +5867,61 @@ fi
 # 89: a user-only skill stays user-only under Codex. Claude's `disable-model-invocation: true` means nothing to Codex,
 # which offers every skill to the model; a sibling agents/openai.yaml with `allow_implicit_invocation: false` says it.
 # Only the shipped skills are scanned (skills/ and plugins/*/skills/); the repo-local .claude/skills never reach Codex.
+# TWO-SIDED: a copy with one openai.yaml removed is flagged, and the unmutated copy is not.
 c89_eval() { # <root> -> one PROBLEM line per user-only skill without the yaml, then "COUNT <user-only skills>"
-  local r=$1 f n=0
+  local r=$1 f y n=0
   for f in "$r"/skills/*/SKILL.md "$r"/plugins/*/skills/*/SKILL.md; do
     [ -f "$f" ] || continue
     grep -q '^disable-model-invocation: true' "$f" || continue
-    n=$((n + 1))
-    grep -q 'allow_implicit_invocation: false' "$(dirname "$f")/agents/openai.yaml" 2>/dev/null \
-      || printf 'PROBLEM %s: no agents/openai.yaml with allow_implicit_invocation: false\n' "${f#"$r"/}"
+    n=$((n + 1)); y="$(dirname "$f")/agents/openai.yaml"
+    { grep -qx 'policy:' "$y" && grep -qx '  allow_implicit_invocation: false' "$y"; } 2>/dev/null \
+      || printf 'PROBLEM %s: no agents/openai.yaml with policy: / allow_implicit_invocation: false\n' "${f#"$r"/}"
   done
   printf 'COUNT %s\n' "$n"
 }
 c89_out=$(c89_eval .); c89_n=$(printf '%s\n' "$c89_out" | sed -n 's/^COUNT //p'); c89_probs=$(printf '%s\n' "$c89_out" | grep '^PROBLEM' | tr '\n' ';')
-if [ "$c89_n" -lt 6 ]; then ko "check 89: expected at least 6 user-only skills (sync-template, sprint, jev, commit, contribute-upstream, retro-review), found $c89_n"
+c89_tmp=$(mktemp -d); mkdir -p "$c89_tmp/t"; cp -R skills plugins "$c89_tmp/t/"
+c89_ctl_ok=1; [ "$(c89_eval "$c89_tmp/t" | grep -c '^PROBLEM')" -eq 0 ] || c89_ctl_ok=0 # the unmutated copy is clean
+rm -f "$c89_tmp/t/skills/sprint/agents/openai.yaml"
+[ "$(c89_eval "$c89_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || c89_ctl_ok=0
+rm -rf "$c89_tmp"
+if [ "$c89_ctl_ok" -ne 1 ]; then ko "check 89: CONTROL failed (the unmutated copy was flagged, or a copy without skills/sprint/agents/openai.yaml was not)"
+elif [ "$c89_n" -lt 6 ]; then ko "check 89: expected at least 6 user-only skills (sync-template, sprint, jev, commit, contribute-upstream, retro-review), found $c89_n"
 elif [ -n "$c89_probs" ]; then ko "check 89: a user-only skill is not user-only under Codex: $c89_probs"
-else ok "check 89: all $c89_n user-only skills carry agents/openai.yaml with allow_implicit_invocation: false"
+else ok "check 89: all $c89_n user-only skills carry agents/openai.yaml with allow_implicit_invocation: false; control fires on a removed yaml"
 fi
 
 # ---------------------------------------------------------------------------
 # 90: every hook script a tracked hooks.json registers has exactly one line in scripts/lib/codex-guards.txt (`applies`
-# or `n/a: <reason>`), and every `applies` script has at least one test-hooks.sh row labelled `codex: <script> ...`.
-# Registered = named after run-hook.sh or the "$f" launcher, a bare hooks/<x>.sh, or in a dispatch.sh table.
+# or `n/a: <reason>`), and every `applies` script has at least one test-hooks.sh assertion row (expect, check, check_msg,
+# check_nomsg at the start of a line; a skip or a comment does not count) labelled `codex: <script> ...`.
+# Registered = named after run-hook.sh or the "$f" launcher, a bare hooks/<x>.sh, or in the dispatch.sh tables (read by
+# c71_dtab). A "command" that yields no script name is itself a PROBLEM: the scrape must not lose a registration.
+# TWO-SIDED: the unmutated copy is clean, and each of these is flagged: every codex: label of one applies script broken,
+# one codex-guards.txt line deleted, one stale line added.
 c90_eval() { # <root> -> one PROBLEM line per disagreement, then "COUNT <registered scripts>"
-  local r=$1 reg s n=0 l w
-  reg=$( { for f in "$r"/hooks/hooks.json "$r"/plugins/*/hooks/hooks.json; do
+  local r=$1 all reg s n=0 l w f c m
+  all=$(for f in "$r"/hooks/hooks.json "$r"/plugins/*/hooks/hooks.json; do
       [ -f "$f" ] || continue
-      grep -oE '(run-hook\.sh|\$f)\\" [a-z][a-z-]*' "$f" | sed 's/.* //'
-      grep -oE 'hooks/[a-z-]+\.sh' "$f" | sed 's|hooks/||; s|\.sh$||' | grep -vE '^(run-hook|dispatch)$'
-      grep -q 'dispatch\.sh' "$f" && grep -oE "cctd_tab='[^']*'" "$r/hooks/dispatch.sh" | sed "s/^cctd_tab='//; s/'$//" | tr ' ' '\n'
-    done; } | grep -vxE 'bash|powershell' | grep . | sort -u) # bash|powershell are the dispatch.sh table names
+      grep '"command"' "$f" | while IFS= read -r c; do
+        m=$( { printf '%s\n' "$c" | grep -oE '(run-hook\.sh|\$f)\\" [a-z][a-z-]*' | sed 's/.* //'
+               printf '%s\n' "$c" | grep -oE 'hooks/[a-z-]+\.sh' | sed 's|hooks/||; s|\.sh$||' | grep -vE '^(run-hook|dispatch)$'
+             } | grep -vxE 'bash|powershell') # bash|powershell after "$f" are the dispatch.sh table names
+        if [ -n "$m" ]; then printf '%s\n' "$m"
+        elif printf '%s' "$c" | grep -q 'hooks/dispatch\.sh'; then c71_dtab "$r/hooks/dispatch.sh" | awk '{print $2}'
+        else printf 'PROBLEM %s: a "command" yields no hook script name: %s\n' "${f#"$r"/}" "$c"; fi
+      done
+    done)
+  printf '%s\n' "$all" | grep '^PROBLEM'
+  reg=$(printf '%s\n' "$all" | grep -v '^PROBLEM' | grep . | sort -u)
   for s in $reg; do
     n=$((n + 1))
     l=$(grep -E "^$s " "$r/scripts/lib/codex-guards.txt" | wc -l | tr -d ' ')
     [ "$l" = 1 ] || { printf 'PROBLEM %s: %s lines in codex-guards.txt, want 1\n' "$s" "$l"; continue; }
     w=$(grep -E "^$s " "$r/scripts/lib/codex-guards.txt" | cut -d' ' -f2-)
     case $w in
-      applies) grep -qE "\"codex: $s[ :]" "$r/scripts/test-hooks.sh" || printf 'PROBLEM %s: applies, but no test-hooks.sh row is labelled "codex: %s ..."\n' "$s" "$s" ;;
+      applies) grep -qE "^[[:space:]]*(expect|check|check_msg|check_nomsg) \"codex: $s[ :]" "$r/scripts/test-hooks.sh" \
+                 || printf 'PROBLEM %s: applies, but no test-hooks.sh assertion row is labelled "codex: %s ..."\n' "$s" "$s" ;;
       'n/a: '?*) : ;;
       *) printf 'PROBLEM %s: the line must say "applies" or "n/a: <reason>"\n' "$s" ;;
     esac
@@ -5913,9 +5932,20 @@ c90_eval() { # <root> -> one PROBLEM line per disagreement, then "COUNT <registe
   printf 'COUNT %s\n' "$n"
 }
 c90_out=$(c90_eval .); c90_n=$(printf '%s\n' "$c90_out" | sed -n 's/^COUNT //p'); c90_probs=$(printf '%s\n' "$c90_out" | grep '^PROBLEM' | tr '\n' ';')
-if [ "$c90_n" -lt 20 ]; then ko "check 90: expected at least 20 registered hook scripts, found $c90_n (did the registration shape change?)"
+c90_tmp=$(mktemp -d); c90_ctl_ok=1; c90_ctl_why=""
+c90_mk() { rm -rf "$c90_tmp/t"; mkdir -p "$c90_tmp/t/scripts/lib"; cp -R hooks plugins "$c90_tmp/t/"; cp scripts/test-hooks.sh "$c90_tmp/t/scripts/"; cp scripts/lib/codex-guards.txt "$c90_tmp/t/scripts/lib/"; }
+c90_mk; [ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -eq 0 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [the unmutated copy was flagged]"; }
+c90_mk; sed -i 's/"codex: model-floor /"codex model-floor /g' "$c90_tmp/t/scripts/test-hooks.sh"
+[ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [every codex: model-floor label broken]"; }
+c90_mk; sed -i '/^jev-route /d' "$c90_tmp/t/scripts/lib/codex-guards.txt"
+[ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [the jev-route line deleted]"; }
+c90_mk; printf 'no-such-hook applies\n' >> "$c90_tmp/t/scripts/lib/codex-guards.txt"
+[ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [a stale no-such-hook line added]"; }
+rm -rf "$c90_tmp"
+if [ "$c90_ctl_ok" -ne 1 ]; then ko "check 90: CONTROL failed:$c90_ctl_why"
+elif [ "$c90_n" -lt 20 ]; then ko "check 90: expected at least 20 registered hook scripts, found $c90_n (did the registration shape change?)"
 elif [ -n "$c90_probs" ]; then ko "check 90: Codex coverage is incomplete: $c90_probs"
-else ok "check 90: all $c90_n registered hook scripts have one line in codex-guards.txt; every applies script has a codex: row in test-hooks.sh"
+else ok "check 90: all $c90_n registered hook scripts have one line in codex-guards.txt; every applies script has a codex: assertion row in test-hooks.sh; controls fire on broken labels, a deleted line and a stale line"
 fi
 
 
