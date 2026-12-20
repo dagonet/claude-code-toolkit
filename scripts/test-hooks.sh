@@ -14358,6 +14358,36 @@ expect "codex layer: Windows transcript path is recognised" "0|" "$(cx_run cx_is
 expect "codex layer: Claude Edit payload is not Codex" "1|" "$(cx_run cx_is_codex '{"session_id":"s","transcript_path":"/home/u/.claude/projects/p/abc.jsonl","tool_name":"Edit","tool_input":{"file_path":"/r/a"}}')"
 expect "codex layer: payload without transcript_path is not Codex" "1|" "$(cx_run cx_is_codex '{"tool_name":"Edit"}')"
 # ---- end Codex payload layer
+# ---- Codex session context (hooks/codex-context.sh): CLAUDE.md + project-instructions.md at SessionStart
+CC_HOOK="$ROOT/hooks/codex-context.sh"
+cc_run() { # <payload> [VAR=value ...] -- prints "rc|decoded additionalContext" (empty when no output); the raw stdout must be one JSON object
+  local p=$1 out rc; shift
+  out=$(printf '%s' "$p" | env -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER "$@" bash "$CC_HOOK" 2>/dev/null); rc=$?
+  if [ -z "$out" ]; then printf '%s|' "$rc"; return; fi
+  printf '%s|%s' "$rc" "$(bash -c '. "$1"; json_fields "$2" hookSpecificOutput.hookEventName hookSpecificOutput.additionalContext || { echo BADJSON; exit; }; printf "%s:%s" "${JF[0]}" "${JF[1]}"' _ "$ROOT/hooks/lib/json.sh" "$out")"
+}
+CC_TPC='/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl'
+CC_BOTH="$TMPROOT/cc-both"; CC_ONLY="$TMPROOT/cc-only"; CC_NONE="$TMPROOT/cc-none"
+rm -rf "$CC_BOTH" "$CC_ONLY" "$CC_NONE"; mkdir -p "$CC_BOTH/.claude" "$CC_BOTH/sub" "$CC_ONLY" "$CC_NONE"
+for cc_r in "$CC_BOTH" "$CC_ONLY" "$CC_NONE"; do git -C "$cc_r" init -q 2>/dev/null; done
+printf '# Proj\nMARK-CLAUDE say "hi" back\\slash\ttab caf\303\251 \342\202\254\n' > "$CC_BOTH/CLAUDE.md"
+printf 'MARK-PI second "file"\n' > "$CC_BOTH/.claude/project-instructions.md"
+printf 'MARK-ONLY just this\n' > "$CC_ONLY/CLAUDE.md"
+mkdir -p "$CC_NONE/.claude"; printf 'MARK-PI orphan\n' > "$CC_NONE/.claude/project-instructions.md"
+cc_pl() { printf '{"session_id":"s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","model":"m","permission_mode":"default","source":"startup"}' "$1" "$2"; }
+CC_WANT_BOTH=$(printf 'SessionStart:# Proj\nMARK-CLAUDE say "hi" back\\slash\ttab caf\303\251 \342\202\254\n\n\nMARK-PI second "file"')
+expect "codex context: Claude payload prints nothing" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_BOTH")")"
+expect "codex context: both files, quotes/backslash/tab/non-ASCII survive" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")")"
+expect "codex context: a subdirectory cwd finds the git toplevel's files" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH/sub")")"
+expect "codex context: without project-instructions.md only CLAUDE.md" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")")"
+expect "codex context: without CLAUDE.md nothing is printed" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_NONE")")"
+expect "codex context: outside git and no launcher dir prints nothing" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")")"
+expect "codex context: the launcher's CLAUDE_PROJECT_DIR is used" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex context: CLAUDE_PROJECT_DIR is ignored without the launcher marker" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex context: a launcher dir that is not a directory falls back to the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$TMPROOT/cc-missing")"
+expect "codex context: unreadable payload prints nothing" "0|" "$(cc_run 'not json')"
+expect "codex context: registered on SessionStart in hooks.json" "1" "$(grep -c 'run-hook.sh\\" codex-context' "$ROOT/hooks/hooks.json")"
+# ---- end Codex session context
 
 # ---- Codex launcher (hooks/codex-launch.py): runs the plugins' own hooks.json registrations
 CXH="$TMPROOT/cxh"; CXH0="$TMPROOT/cxh-empty"; CXH1="$TMPROOT/cxh-nohooks"; CXH2="$TMPROOT/cxh-badcfg"
