@@ -12,15 +12,14 @@ runs no project or user settings.json registration, so hooks/lib/hook-class.sh
 must not step aside for one), with CODEX_HOME set to the launcher's Codex home
 (Codex passes no CODEX* variable to hooks; model-floor.sh reads agents/ there)
 and with CLAUDE_PROJECT_DIR set by project_dir(); an inherited
-CLAUDE_PROJECT_DIR is dropped, it names another session's project.
+CLAUDE_PROJECT_DIR is dropped, it names another session's project. A payload
+with no cwd key on an event other than PreToolUse (SubagentStop has none, M3)
+starts that walk from the launcher's own working directory, which is Codex's.
 
 Codex blocks a tool on exit 2 + stderr (measured); a JSON deny is not measured
 there. So on PreToolUse a registration's `permissionDecision: "deny"` or
 `decision: "block"` answer leaves as exit 2 with its reason on stderr. On other
-events those answers are forwarded as JSON (exit 0); on Stop and SubagentStop a
-registration's exit 2 + stderr (Claude's block) leaves as `{"decision":"block",
-"reason":"<stderr on one line>"}` on stdout, exit 0 (Codex honouring it is
-unmeasured). `additionalContext`
+events those answers are forwarded as JSON (exit 0). `additionalContext`
 values are joined by a blank line; on SessionStart and UserPromptSubmit the
 plain stdout of a registration that exited 0 is context too.
 
@@ -46,7 +45,6 @@ MARKETPLACE = "dagonet"
 DEFAULT_TIMEOUT = 600
 TOOL_EVENTS = ("PreToolUse", "PostToolUse")
 PLAIN_CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit")
-STOP_EVENTS = ("Stop", "SubagentStop")
 # Codex tool name -> Claude tool names whose registrations also apply to it.
 ALIASES = {
     "apply_patch": ["Edit", "Write", "MultiEdit", "NotebookEdit"],
@@ -249,7 +247,9 @@ def main(home, event):
         subjects = [name] + ALIASES.get(name, [])
 
     proj = None
-    if usable_cwd(payload.get("cwd")):
+    if "cwd" not in payload and not closed:  # SubagentStop carries no cwd (M3): Codex's own cwd starts the walk
+        proj = project_dir(os.getcwd())
+    elif usable_cwd(payload.get("cwd")):
         proj = project_dir(payload["cwd"])
     else:
         rc = problem("the event payload's cwd is not an existing absolute directory")
@@ -281,10 +281,6 @@ def main(home, event):
                     return res
                 continue
             if rc == 2:
-                if event in STOP_EVENTS:  # a Stop block leaves as JSON, not as exit 2 (unmeasured in Codex)
-                    reason = " ".join(err.split()) or f"BLOCKED by a {plugin} rule"
-                    print(json.dumps({"decision": "block", "reason": reason}, separators=(",", ":")))
-                    return 0
                 sys.stderr.write(err)
                 return 2
             if rc != 0:

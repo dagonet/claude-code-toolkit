@@ -14519,31 +14519,53 @@ cxl "$CXH" SessionStart '{"source":"compact"}' >/dev/null
 expect "codex launcher: source compact runs the compact registration" "7.10.0:ctx1 7.10.0:ctx2 7.10.0:compact " "$(cxlog)"
 expect "codex launcher: SubagentStop block is forwarded" '0|{"decision":"block","reason":"r"}|' "$(cxl "$CXH" SubagentStop '{}')"
 expect "codex launcher: a failure on Stop warns and exits 0" "0||1" "$(cxl "$CXH" Stop '{}' | cxw)"
-printf '{"hooks":{"SubagentStop":[%s],"Stop":[%s]}}' "$(cx_reg '' exit2)" "$(cx_reg '' exit2)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
-expect "codex launcher: a SubagentStop exit 2 + stderr leaves as a JSON block, exit 0" '0|{"decision":"block","reason":"blocked by stub"}|' "$(cxl "$CXH" SubagentStop '{}')"
-expect "codex launcher: a Stop exit 2 + stderr leaves as a JSON block, exit 0" '0|{"decision":"block","reason":"blocked by stub"}|' "$(cxl "$CXH" Stop '{}')"
 expect "codex launcher: a PreToolUse exit 2 stays exit 2 + stderr" "2||" "$(printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' exit2)" > "$cx_p/cct/7.10.0/hooks/hooks.json"; cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "||"}')"
 if [ -n "$HAVE_NODE" ]; then
-  # ---- Codex SubagentStop (M3): the contract is checked on last_assistant_message, agent_type is the bare file name
+  # ---- Codex SubagentStop (M3): the contract is checked on last_assistant_message, agent_type is the bare file name.
+  # Every row has its own agent_id: the prod marker is sticky per agent, so a reused id would pass on the marker alone.
   CXA_T='/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl'
-  cxa() { # <agent_type> <last_assistant_message JSON string body> [transcript] [extra JSON field] -> "rc|stderr first 40 chars"
-    local err="$TMPROOT/cxa.err" rc t="${3-$CXA_T}"
-    printf '{"agent_transcript_path":"%s","hook_event_name":"SubagentStop","stop_hook_active":false,"agent_id":"cxa-%s-%s","agent_type":"%s","last_assistant_message":"%s"%s}' \
-      "$t" "$1" "$$" "$1" "$2" "${4:+,$4}" \
+  cxa() { # <agent_id> <agent_type> <last_assistant_message as a JSON value; - omits the key> [stop_hook_active] [transcript] -> "rc|stderr first 40 chars"
+    local err="$TMPROOT/cxa.err" rc lam=""
+    [ "$3" = - ] || lam=",\"last_assistant_message\":$3"
+    printf '{"agent_transcript_path":"%s","hook_event_name":"SubagentStop","stop_hook_active":%s,"agent_id":"%s","agent_type":"%s"%s}' \
+      "${5-$CXA_T}" "${4:-false}" "$1" "$2" "$lam" \
       | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT TMPDIR="$TMPROOT/cxa-tmp" bash "$ROOT/hooks/enforce-agent-contract.sh" >/dev/null 2>"$err"
     rc=$?; printf '%s|%s' "$rc" "$(head -c 40 "$err")"
   }
   rm -rf "$TMPROOT/cxa-tmp"; mkdir -p "$TMPROOT/cxa-tmp"
-  CXA_OK='- [pass] 1. item\nCommit: none — x\nGate: none — y\nConcerns: none'
-  expect "codex contract: a coder ending without its report is blocked, as on Claude" "2|CONTRACT VIOLATION: your final report is" "$(cxa coder 'All done.')"
-  expect "codex contract: the same coder after one prod passes through (sticky marker)" "0|CONTRACT-ENFORCER: coder/cxa-coder-" "$(cxa coder 'All done.' | cut -c1-37)"
-  expect "codex contract: a coder with the short report passes" "0|" "$(cxa coder "$CXA_OK" "$CXA_T" | cut -c1-2)"
-  expect "codex contract: a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa code-reviewer 'looks fine to me')"
-  expect "codex contract: a code-reviewer answering clean passes" "0" "$(cxa code-reviewer clean | cut -d'|' -f1)"
-  expect "codex contract: an agent type with no contract is a no-op" "0" "$(cxa explorer 'no report' | cut -d'|' -f1)"
-  expect "codex contract: a path-shaped agent type is a no-op" "0" "$(cxa '../coder' 'no report' | cut -d'|' -f1)"
-  expect "codex contract: stop_hook_active true is still bounded by the marker" "0" "$(cxa coder 'All done.' "$CXA_T" '"stop_hook_active":true' | cut -d'|' -f1)"
-  expect "codex contract: a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa coder 'All done.' /home/u/.claude/projects/p/missing.jsonl | cut -c1-2)"
+  CXA_OK='"- [pass] 1. item\nCommit: none — x\nGate: none — y\nConcerns: none"'
+  CXA_V='2|CONTRACT VIOLATION: your final report is'
+  expect "codex contract: a coder ending without its report is blocked, as on Claude" "$CXA_V" "$(cxa cxa1 coder '"All done."')"
+  expect "codex contract: blocked once, then the same agent passes through (sticky marker)" "$CXA_V/0|CONTRACT-ENFORCER: coder/cxa2 ended with" "$(cxa cxa2 coder '"All done."')/$(cxa cxa2 coder '"All done."')"
+  expect "codex contract: a coder with the short report passes" "0|" "$(cxa cxa3 coder "$CXA_OK")"
+  expect "codex contract: a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa cxa4 code-reviewer '"looks fine to me"')"
+  expect "codex contract: a code-reviewer answering clean passes" "0|" "$(cxa cxa5 code-reviewer '"clean"')"
+  expect "codex contract: an agent type with no contract is a no-op" "0|" "$(cxa cxa6 explorer '"no report"')"
+  expect "codex contract: a path-shaped agent type is a no-op" "0|" "$(cxa cxa7 '../coder' '"no report"')"
+  expect "codex contract: a path-shaped language coder name is a no-op" "0|" "$(cxa cxa8 '../python-coder' '"no report"')"
+  expect "codex contract: a language coder (python-coder) without its report is blocked, as python-tools:python-coder" "$CXA_V" "$(cxa cxa9 python-coder '"All done."')"
+  expect "codex contract: a language coder with the short report passes" "0|" "$(cxa cxa10 rust-coder "$CXA_OK")"
+  expect "codex contract: a -coder name that is no table row is a no-op" "0|" "$(cxa cxa11 foo-coder '"All done."')"
+  expect "codex contract: stop_hook_active true: blocked once, then passes on the marker" "$CXA_V/0" "$(cxa cxa12 coder '"All done."' true)/$(cxa cxa12 coder '"All done."' true | cut -d'|' -f1)"
+  expect "codex contract: no last_assistant_message key is not enough information (fail-open)" "0|" "$(cxa cxa13 coder -)"
+  expect "codex contract: a null last_assistant_message is no report" "$CXA_V" "$(cxa cxa14 coder null)"
+  expect "codex contract: an empty last_assistant_message is no report" "$CXA_V" "$(cxa cxa15 coder '""')"
+  expect "codex contract: the same agent_id in another rollout file is prodded again" "$CXA_V/$CXA_V" \
+    "$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-a.jsonl)/$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-b.jsonl)"
+  expect "codex contract: a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa cxa17 cct:coder '"All done."' false /home/u/.claude/projects/p/missing.jsonl)"
+  # The M3 payload has no cwd: the launcher starts the project walk from its own cwd (Codex's), so the
+  # project-class contract runs from a subdirectory of the project too. Real hooks.json, run-hook.sh and agents/.
+  CXH7="$TMPROOT/cxh-sas"; rm -rf "$CXH7" "$TMPROOT/cxsas-home"; mkdir -p "$CXH7/plugins/cache/dagonet/cct/1.0.0" "$TMPROOT/cxsas-home"
+  cp -R "$ROOT/hooks" "$ROOT/agents" "$CXH7/plugins/cache/dagonet/cct/1.0.0/"
+  printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH7/config.toml"
+  CXSAS=$(mkrepo cxsas main); mkdir -p "$CXSAS/.claude" "$CXSAS/sub"; printf '{}' > "$CXSAS/.claude/template-manifest.json"
+  cxsas() { # <dir> <agent_id> -> "rc|stderr first 40 chars" of the launcher started in <dir> on an M3 SubagentStop payload
+    (cd "$1" && printf '{"agent_transcript_path":"%s","hook_event_name":"SubagentStop","stop_hook_active":false,"agent_id":"%s","agent_type":"coder","last_assistant_message":"All done."}' "$CXA_T" "$2" \
+      | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT HOME="$TMPROOT/cxsas-home" TMPDIR="$TMPROOT/cxa-tmp" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH7" SubagentStop >/dev/null 2>"$TMPROOT/cxsas.err"
+     printf '%s|%s' "$?" "$(head -c 40 "$TMPROOT/cxsas.err")")
+  }
+  expect "codex launcher: M3 SubagentStop (no cwd) started at the project root: the contract blocks" "$CXA_V" "$(cxsas "$CXSAS" cxs1)"
+  expect "codex launcher: M3 SubagentStop (no cwd) started in a subdirectory: the contract still blocks" "$CXA_V" "$(cxsas "$CXSAS/sub" cxs2)"
   expect "codex layer: a SubagentStop payload with only agent_transcript_path is Codex" "0|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.codex/sessions/rollout-2026-12-19T16-38-27-abc.jsonl","agent_id":"a"}')"
   expect "codex layer: a Claude SubagentStop payload is not Codex" "1|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.claude/projects/p/subagents/agent-abc.jsonl","transcript_path":"/home/u/.claude/projects/p/abc.jsonl"}')"
 fi
@@ -14585,7 +14607,7 @@ expect "codex launcher: PreToolUse with a cwd that does not exist is exit 2, not
 expect "codex launcher: PreToolUse with a cwd that is a file is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-afile\"")"
 expect "codex launcher: PreToolUse with a non-string cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '5')"
 expect "codex launcher: Stop with a relative cwd warns and still runs the registration" "0||1|7.10.0:always " "$(cxl "$CXH" Stop '{"cwd":"sub"}' | cxw)|$(cxlog)"
-expect "codex launcher: Stop without a cwd warns and still runs the registration" "0||1|7.10.0:always " "$(CXL_RAW=1 cxl "$CXH" Stop '{}' | cxw)|$(cxlog)"
+expect "codex launcher: Stop without a cwd key starts from the launcher's cwd: no warning, the registration runs" "0||0|7.10.0:always " "$(CXL_RAW=1 cxl "$CXH" Stop '{}' | cxw)|$(cxlog)"
 
 # -- fix round 2 (2): the project dir a registration sees is the nearest ancestor of the payload cwd, up to and
 # including the git toplevel, that holds .claude/template-manifest.json or PROJECT_CONTEXT.md; else the toplevel;
