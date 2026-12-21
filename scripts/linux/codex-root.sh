@@ -2,16 +2,33 @@
 # Is the machine-level Codex hooks.json (the file that makes every Codex rule run) what codex-setup.py
 # would install? Reads the root file, never writes it.
 #
-# codex_root_check <path to codex-setup.py>
+# codex_root_check <path to codex-setup.py> [uname -s]
 #   0  the root file equals the text --print-root-steps prints
 #   1  it is absent or different; CODEX_ROOT_STEPS holds the printed instructions (the temp file they name stays)
 #   2  cannot determine (python3 or the script failed); CODEX_ROOT_STEPS holds why
-# CCT_CODEX_ROOT_HOOKS replaces the root path (default /etc/codex/hooks.json); tests point it at a temp file.
+# Either way CODEX_ROOT_PATH holds the root file that was read.
+# The root file is /etc/codex/hooks.json, or on Windows (uname MINGW*/MSYS*/CYGWIN*; Git Bash) the file under
+# %ProgramData%\OpenAI\Codex, whose temp file the printed elevated-PowerShell line names (Copy-Item '<temp>').
+# CCT_CODEX_ROOT_HOOKS replaces the root path on either; tests point it at a temp file.
 codex_root_check() {
-  local py=$1 root=${CCT_CODEX_ROOT_HOOKS:-/etc/codex/hooks.json} tmp
+  local py=$1 os=${2:-$(uname -s)} root tmp pd
+  case "$os" in
+    MINGW* | MSYS* | CYGWIN*)
+      pd=${ProgramData:-${PROGRAMDATA:-}}
+      [ -z "$pd" ] || pd=$(cygpath -u "$pd" 2>/dev/null || printf '%s' "$pd")
+      root=${CCT_CODEX_ROOT_HOOKS:-$pd/OpenAI/Codex/hooks.json} ;;
+    *) root=${CCT_CODEX_ROOT_HOOKS:-/etc/codex/hooks.json} ;;
+  esac
+  CODEX_ROOT_PATH=$root
   CODEX_ROOT_STEPS=$(python3 "$py" --print-root-steps 2>&1) || return 2
-  tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p' | tail -n 1)
-  tmp=${tmp#\'}; tmp=${tmp%\'}
+  case "$os" in
+    MINGW* | MSYS* | CYGWIN*)
+      tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n "s#^.*Copy-Item '\\([^']*\\)' .*\$#\\1#p" | tail -n 1)
+      [ -z "$tmp" ] || tmp=$(cygpath -u "$tmp" 2>/dev/null || printf '%s' "$tmp") ;;
+    *)
+      tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p' | tail -n 1)
+      tmp=${tmp#\'}; tmp=${tmp%\'} ;;
+  esac
   [ -n "$tmp" ] && [ -f "$tmp" ] || { CODEX_ROOT_STEPS="no hooks.json text in: $CODEX_ROOT_STEPS"; return 2; }
   if [ -f "$root" ] && cmp -s "$tmp" "$root"; then rm -f "$tmp"; return 0; fi
   return 1

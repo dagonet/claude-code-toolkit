@@ -19,7 +19,7 @@
 #       any install record counts as installed, so a plugin installed at project scope only reads as installed here;
 # and permissions.autoMode.environment in settings.json matches the reference (below);
 # and, on a machine with the `codex` CLI, the Codex side (codex-setup.py --check, the four Codex plugins at VERSION,
-# the machine-level /etc/codex/hooks.json as codex-setup.py would install it; see the Codex section at the end).
+# the machine-level Codex hooks.json (/etc/codex, or %ProgramData%\OpenAI\Codex on Windows) as codex-setup.py would install it; see the Codex section at the end).
 # A REF older than v5.0 (no leftovers list) is compared the pre-v5.0 way: CLAUDE.md plus every
 # hooks/, skills/, agents/ and output-styles/ file that REF shipped, byte for byte.
 #
@@ -509,7 +509,7 @@ fi
 #     reference VERSION in `codex plugin list --json -m dagonet`;
 #   - the machine-level hooks.json equals what codex-setup.py --print-root-steps would install. Absent or
 #     different is drift, because then no Codex rule runs at all. CCT_CODEX_ROOT_HOOKS replaces
-#     /etc/codex/hooks.json (a test seam); the file is only read.
+#     /etc/codex/hooks.json, or on Windows (uname MINGW*/MSYS*) %ProgramData%\OpenAI\Codex\hooks.json (a test seam); the file is only read.
 # No codex on PATH: one info line, no drift.
 # ---------------------------------------------------------------------------
 if ! command -v codex >/dev/null 2>&1; then
@@ -578,7 +578,7 @@ for n in ("cct", "cct-guards", "git-tools", "github-tools"):
     if [ "$cx_rrc" -eq 1 ]; then
       drift=$((drift + 1))
       drift_list="$drift_list
-  CODEX ROOT HOOKS: ${CCT_CODEX_ROOT_HOOKS:-/etc/codex/hooks.json} is absent or differs from what codex-setup.py installs, so no Codex rule runs. $(printf '%s' "$CODEX_ROOT_STEPS" | tr '\n' ' ')"
+  CODEX ROOT HOOKS: ${CODEX_ROOT_PATH:-/etc/codex/hooks.json} is absent or differs from what codex-setup.py installs, so no Codex rule runs. $(printf '%s' "$CODEX_ROOT_STEPS" | tr '\n' ' ')"
     elif [ "$cx_rrc" -ne 0 ]; then
       drift=$((drift + 1))
       drift_list="$drift_list

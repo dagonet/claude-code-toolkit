@@ -54,12 +54,20 @@ export TMPDIR="$TMPROOT/tmp"; mkdir -p "$TMPDIR"
 # The real codex CLI is never reachable from any row: the drift probe and codex-setup.py call `codex` whenever it is on
 # PATH, and from a temp HOME it would act on the real Codex home or read /etc/codex. Every PATH directory holding a
 # codex is swapped, for the whole run, for a link farm without it. Rows that need a codex put a stub first on PATH.
-cx_nopath() {
-  local d out="" i=0 f sh IFS=:
+cx_nopath() { # [uname -s] [farm dir prefix] -> the PATH with every codex directory swapped for a farm without it
+  local os=${1:-$(uname -s)} farm=${2:-$TMPROOT/nocodex-path} d out="" i=0 f n sh IFS=:
   for d in $PATH; do
-    if [ -n "$d" ] && [ -x "$d/codex" ]; then
-      i=$((i + 1)); sh="$TMPROOT/nocodex-path-$i"; mkdir -p "$sh"
-      for f in "$d"/*; do [ "${f##*/}" = codex ] || ln -sf "$f" "$sh/${f##*/}"; done
+    if [ -n "$d" ] && { [ -x "$d/codex" ] || [ -x "$d/codex.exe" ] || [ -x "$d/codex.cmd" ] || [ -x "$d/codex.ps1" ]; }; then
+      i=$((i + 1)); sh="$farm$i"; mkdir -p "$sh"
+      for f in "$d"/*; do
+        n=${f##*/}
+        case "$n" in codex | codex.exe | codex.cmd | codex.ps1) continue ;; esac
+        case "$os" in
+          # Git Bash: ln -s copies the file (the codex entry alone is ~560 MB), so link nothing: a one-line wrapper runs it
+          MINGW* | MSYS* | CYGWIN*) [ -f "$f" ] && printf '#!/bin/sh\nexec "%s" "$@"\n' "$f" > "$sh/$n" && chmod +x "$sh/$n" ;;
+          *) ln -sf "$f" "$sh/$n" ;;
+        esac
+      done
       d=$sh
     fi
     out="$out${out:+:}$d"
@@ -11902,6 +11910,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     cx_probe() { cx_env CCT_CODEX_ROOT_HOOKS="${CXR:-$CXI/root.json}" timeout 300 bash "$ROOT/scripts/verify-user-level-drift.sh" --worktree 2>&1; }
     cx_fixture "$CXI/fix.json" "$DL_VER"
     cx_env timeout 300 python3 "$ROOT/scripts/codex-setup.py" >/dev/null 2>&1
+    CX_LCH="$CXH/.codex/plugins/cache/dagonet/cct/$DL_VER/hooks"; mkdir -p "$CX_LCH"; : > "$CX_LCH/codex-launch.py" # the stub installs no plugin
     CX_TMP=$(cx_env timeout 60 python3 "$ROOT/scripts/codex-setup.py" --print-root-steps | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p')
     cp "$CX_TMP" "$CXI/root.json"; rm -f "$CX_TMP"; : > "$CXI/calls"; CX_SUM=$(cksum < "$CXI/root.json")
     CX_O=$(cx_probe); CX_RC=$?
@@ -11936,6 +11945,8 @@ if [ "$(uname -s)" = "Linux" ]; then
     CX_O=$(CXB="$CXI/py:$CXI/bin:" CX_PYFAIL='import tomllib' cx_probe); CX_RC=$?
     expect "DL-CX a python3 older than 3.11 (no tomllib) is drift whose fix is Python 3.11+, not install --codex" "1|1|0" \
       "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX CANNOT BE CHECKED: Codex setup needs Python 3.11+')|$(printf '%s\n' "$CX_O" | grep -c 'CODEX.*install-user-level-linux.sh --codex')"
+    mv "$CX_LCH/codex-launch.py" "$CX_LCH/gone.py"; CX_O=$(cx_probe); CX_RC=$?; mv "$CX_LCH/gone.py" "$CX_LCH/codex-launch.py"
+    expect "DL-CX a cct plugin without the Codex launcher is drift naming it" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX DRIFT.*cct plugin has no Codex launcher')"
     cx_fixture "$CXI/fix.json" "$DL_VER"; printf '# hand edit\n' >> "$CXH/.codex/agents/coder.toml"; CX_O=$(cx_probe); CX_RC=$?
     expect "DL-CX codex-setup.py --check drift (a hand-edited agent toml) is drift naming the file" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX DRIFT.*agents/coder\.toml')"
     CX_O=$(CXB= cx_probe); CX_RC=$?
@@ -11943,7 +11954,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     expect "DL-CX the probes wrote nothing: only plugin list calls, the root file unchanged and the absent one still absent" "0|$CX_SUM|no" \
       "$(grep -vcx 'plugin list --json -m dagonet' "$CXI/calls")|$(cksum < "$CXI/root.json")|$([ -e "$CXI/none" ] && echo yes || echo no)"
   else
-    skip "DL-CX Codex section of the drift probe" "needs python3 with tomllib (3.11+)" 14
+    skip "DL-CX Codex section of the drift probe" "needs python3 with tomllib (3.11+)" 15
   fi
   # DL2 wrong plugin version -> drift; back at VERSION -> clean
   dl_plugins "0.0.1"
@@ -12419,6 +12430,7 @@ if [ "$(uname -s)" = "Linux" ] && command -v jq >/dev/null 2>&1; then
     expect "IU no --codex: exit 0, the codex CLI is never called, no Codex home, no word Codex in the output" "0|0|no|0" \
       "$iu_rc|$(grep -c . "$CX_CALLS")|$([ -e "$iu_h/.codex" ] && echo yes || echo no)|$(grep -c "Codex\|codex-setup" "$iu_h/out")"
     : > "$CX_CALLS"; iu_w cx - --codex
+    mkdir -p "$iu_h/.codex/plugins/cache/dagonet/cct/1.0.0/hooks"; : > "$iu_h/.codex/plugins/cache/dagonet/cct/1.0.0/hooks/codex-launch.py" # the stub installs no plugin
     expect "IU --codex: exit 0, and codex-setup.py --check on that home is in sync (exit 0)" "0|0" \
       "$iu_rc|$(env -u CODEX_HOME HOME="$iu_h" PATH="$IU_BIN:$PATH" timeout 120 python3 "$ROOT/scripts/codex-setup.py" --check >/dev/null 2>&1; echo $?)"
     expect "IU --codex: the codex CLI got the marketplace and the plugins" "1|1" "$(grep -c '^plugin marketplace add ' "$CX_CALLS")|$(grep -cx 'plugin add cct@dagonet' "$CX_CALLS")"
@@ -15064,8 +15076,97 @@ PYEOF
   CS_O=$(printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" PreToolUse 2>&1 >/dev/null); CS_RC=$?
   printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" SessionStart >/dev/null 2>&1; CS_R2=$?
   expect "codex-setup: shim without python3 refuses PreToolUse (exit 2), other events exit 0" "2|1|0" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'python3')|$CS_R2"
+  # ---- Windows support (task 9): each Windows branch is called on Linux through a parameter (the OS name / the bash
+  # path), never a CLI knob; only a real Windows run proves the rest (see the report)
+  cs_py() { # <python code over the module m, argv[2..] = the arguments> [args...] -> prints what the code prints
+    local code=$1; shift
+    HOME="$CSH" PATH="$CST/nocodex:$CSP" python3 -c 'import importlib.util, sys, json, os
+from pathlib import Path
+sp = importlib.util.spec_from_file_location("cs", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+'"$code" "$CS" "$@" 2>&1
+  }
+  csc() { # <codex home> <args...> -> as cs, with the stub codex on PATH (it is only looked up, never run, by --check)
+    local h=$1; shift
+    HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$h" "$@" 2>&1
+  }
+  # 1. --git-root
+  mkdir -p "$CST/gr/ra/.git" "$CST/gr/rb/.git" "$CST/gr/.worktrees"
+  cs "$CST/g1" --git-root "$CST/gr" >/dev/null; CS_RC=$?
+  CS_ROOTS=$(grep '^writable_roots = ' "$CST/g1/config.toml")
+  expect "codex-setup: --git-root names the clones and the worktrees folder, not ~/git" "0|1|1|1|0" \
+    "$CS_RC|$(printf '%s' "$CS_ROOTS" | grep -c "$CST/gr/ra/.git")|$(printf '%s' "$CS_ROOTS" | grep -c "$CST/gr/rb/.git")|$(printf '%s' "$CS_ROOTS" | grep -c "$CST/gr/.worktrees")|$(printf '%s' "$CS_ROOTS" | grep -c "$CSH/git")"
+  CS_O=$(cs "$CST/g1" --git-root "$CST/gr" --check); expect "codex-setup: --check with the same --git-root is in sync" "0|" "$?|$CS_O"
+  CS_O=$(cs "$CST/g1" --check); expect "codex-setup: --check without --git-root sees the other roots as drift" "1|1" "$?|$(printf '%s\n' "$CS_O" | grep -c 'drift: .*/config\.toml')"
+  CS_O=$(cs "$CST/g1" --git-root "$CST/gr" --print-root-steps); expect "codex-setup: --print-root-steps accepts --git-root" "0|1" "$?|$(printf '%s\n' "$CS_O" | grep -c 'hooks.json')"
+  # 2. the temp root on Windows: asked of Git Bash, never guessed
+  mkdir -p "$CST/win/Git/bin" "$CST/win/Windows/System32" "$CST/win/bad"
+  printf '#!/bin/bash\nprintf "%%s\\r\\n" "C:\\Users\\u\\AppData\\Local\\Temp" 1000\n' > "$CST/win/Git/bin/bash"
+  printf '#!/bin/bash\nexit 1\n' > "$CST/win/bad/bash"; cp "$CST/win/bad/bash" "$CST/win/Windows/System32/bash"
+  chmod +x "$CST/win/Git/bin/bash" "$CST/win/bad/bash" "$CST/win/Windows/System32/bash"
+  expect "codex-setup: Windows temp root is Git Bash's /tmp (cygpath -w) joined with cct-<UID>" 'C:\Users\u\AppData\Local\Temp\cct-1000' \
+    "$(cs_py 'print(m.cct_tmp_root(sys.argv[2], True))' "$CST/win/Git/bin/bash")"
+  expect "codex-setup: Linux temp root stays /tmp/cct-<uid>" "/tmp/cct-$(id -u)" "$(cs_py 'print(m.cct_tmp_root("bash", False))')"
+  expect "codex-setup: a Git Bash that cannot name its temp folder is an error, no guessed path" "1|0" \
+    "$(cs_py 'try: m.cct_tmp_root(sys.argv[2], True)
+except m.SetupError as e: print(e)' "$CST/win/bad/bash" | grep -c 'not guessed')|$(cs_py 'try: m.cct_tmp_root(sys.argv[2], True)
+except m.SetupError as e: print(e)' "$CST/win/bad/bash" | grep -c '\\cct-')"
+  # 3. which bash the hooks call
+  expect "codex-setup: on Windows the bash is the absolute path of the one on PATH" "$CST/win/Git/bin/bash" \
+    "$(cs_py 'os.environ["PATH"] = sys.argv[2]; print(m.bash_exe(True))' "$CST/win/Git/bin:$CSP")"
+  expect "codex-setup: on Linux the bash stays bare" "bash" "$(cs_py 'print(m.bash_exe(False))')"
+  expect "codex-setup: a bash under Windows/System32 (WSL) is refused" "1" \
+    "$(cs_py 'os.environ["PATH"] = sys.argv[2]
+try: m.bash_exe(True)
+except m.SetupError as e: print(e)' "$CST/win/Windows/System32:$CSP" | grep -c 'WSL')"
+  expect "codex-setup: no bash on PATH on Windows is refused" "1" \
+    "$(cs_py 'os.environ["PATH"] = sys.argv[2]
+try: m.bash_exe(True)
+except m.SetupError as e: print(e)' "$CST/nocodex" | grep -c 'no bash on PATH')"
+  expect "codex-setup: the root hooks command quotes the Windows bash path; Linux keeps bare bash" "'/c/Program Files/Git/bin/bash.exe' /h/cct/launch.sh PreToolUse|bash /h/cct/launch.sh PreToolUse" \
+    "$(cs_py 'c = lambda t: json.loads(t)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+print(c(m.root_hooks_text(Path("/h"), "/c/Program Files/Git/bin/bash.exe")), c(m.root_hooks_text(Path("/h"))), sep="|")')"
+  printf '#!/bin/bash\necho used >> "%s/bashlog"\nexec /bin/bash "$@"\n' "$CST" > "$CST/win/bash-log"; chmod +x "$CST/win/bash-log"; rm -f "$CST/bashlog"
+  cs_py 'm.agents_md(sys.argv[2])' "$CST/win/bash-log" >/dev/null
+  expect "codex-setup: the linux-render call uses the same bash" "1" "$(grep -c used "$CST/bashlog" 2>/dev/null)"
+  # 4. --check: a cct plugin without the Codex launcher
+  cs "$CST/c20" >/dev/null; CS_L="$CST/c20/plugins/cache/dagonet/cct"
+  CS_O=$(csc "$CST/c20" --check); CS_RC=$?
+  expect "codex-setup: --check with the codex CLI and no cct plugin cached is drift naming the launcher path" "1|1" \
+    "$CS_RC|$(printf '%s\n' "$CS_O" | grep -cxF "drift: cct plugin has no Codex launcher under $CS_L/<numeric version>/hooks/codex-launch.py (update the cct plugin)")"
+  mkdir -p "$CS_L/latest/hooks" "$CS_L/1.2.3/hooks"; : > "$CS_L/latest/hooks/codex-launch.py"
+  CS_O=$(csc "$CST/c20" --check); CS_RC=$?
+  expect "codex-setup: --check: a launcher only under a non-numeric version dir, or a numeric dir without it, is still drift" "1|1" \
+    "$CS_RC|$(printf '%s\n' "$CS_O" | grep -c 'cct plugin has no Codex launcher')"
+  : > "$CS_L/1.2.3/hooks/codex-launch.py"; CS_O=$(csc "$CST/c20" --check)
+  expect "codex-setup: --check: a numeric version dir holding the launcher is in sync" "0|" "$?|$CS_O"
+  rm -rf "$CS_L"; CS_O=$(cs "$CST/c20" --check)
+  expect "codex-setup: --check without the codex CLI does not look for the launcher" "0|" "$?|$CS_O"
+  # 6. the suite's codex-free PATH: no codex.exe/.cmd/.ps1, and on Git Bash nothing is copied
+  mkdir -p "$CST/np/a/node_modules" "$CST/np/b"
+  printf '#!/bin/sh\necho tool-ran\n' > "$CST/np/a/tool"; chmod +x "$CST/np/a/tool"
+  for cs_f in codex codex.exe codex.cmd codex.ps1; do : > "$CST/np/a/$cs_f"; chmod +x "$CST/np/a/$cs_f"; done
+  : > "$CST/np/b/codex.exe"; chmod +x "$CST/np/b/codex.exe"
+  CS_P=$(PATH="$CST/np/a:$CST/np/b:$CSP" cx_nopath Linux "$CST/farml")
+  expect "codex-setup: suite PATH (Linux): every codex name is gone, the other tool is linked" "node_modules tool|yes" "$(ls "$CST/farml1" | tr '\n' ' ' | sed 's/ $//')|$([ -L "$CST/farml1/tool" ] && echo yes || echo no)"
+  CS_P=$(PATH="$CST/np/a:$CST/np/b:$CSP" cx_nopath MINGW64_NT-10.0 "$CST/farmw")
+  expect "codex-setup: suite PATH (Git Bash): no codex name, the other tool is a small wrapper that runs it, nothing copied" "tool|no|tool-ran|0|2" \
+    "$(ls "$CST/farmw1" | tr '\n' ' ' | sed 's/ $//')|$([ -L "$CST/farmw1/tool" ] && echo yes || echo no)|$("$CST/farmw1/tool")|$(find "$CST/farmw1" "$CST/farmw2" -type f -size +1k | wc -l | tr -d ' ')|$(printf '%s' "$CS_P" | tr ':' '\n' | grep -c "^$CST/farmw")"
+  # 5. the root hooks file on Windows (scripts/linux/codex-root.sh, the Windows branch called with the OS name)
+  mkdir -p "$CST/rw/pd/OpenAI/Codex"; CS_RWT="$CST/rw/new.json"
+  printf 'import sys\nopen(%s, "w").write("NEW\\n")\nprint("Run in an elevated PowerShell:")\nprint("  New-Item -ItemType Directory -Force \\"$env:ProgramData\\\\OpenAI\\\\Codex\\"; Copy-Item \x27%s\x27 \\"$env:ProgramData\\\\OpenAI\\\\Codex\\\\hooks.json\\"")\n' "\"$CS_RWT\"" "$CS_RWT" > "$CST/rw/fake.py"
+  crw() { # <uname -s> -> "rc|root path read|Copy-Item lines in the fix text|temp file kept or gone", CCT_CODEX_ROOT_HOOKS / ProgramData from the caller
+    bash -c '. "$1"; codex_root_check "$2" "$3"; rc=$?; echo "$rc|$CODEX_ROOT_PATH|$(printf "%s" "$CODEX_ROOT_STEPS" | grep -c "Copy-Item")|$([ -f "$4" ] && echo kept || echo gone)"' _ \
+      "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py" "$1" "$CS_RWT"
+  }
+  printf 'NEW\n' > "$CST/rw/same.json"; printf 'OLD\n' > "$CST/rw/other.json"
+  expect "codex-root: Windows, the override file equal to the Copy-Item text is in sync (temp file removed)" "0|$CST/rw/same.json|1|gone" "$(CCT_CODEX_ROOT_HOOKS="$CST/rw/same.json" crw MINGW64_NT-10.0)"
+  expect "codex-root: Windows, a different file is drift with the PowerShell line as the fix, temp file kept" "1|$CST/rw/other.json|1|kept" "$(CCT_CODEX_ROOT_HOOKS="$CST/rw/other.json" crw MSYS_NT-10.0)"
+  expect "codex-root: Windows, an absent file is drift" "1|$CST/rw/none.json|1|kept" "$(CCT_CODEX_ROOT_HOOKS="$CST/rw/none.json" crw MINGW64_NT-10.0)"
+  printf 'NEW\n' > "$CST/rw/pd/OpenAI/Codex/hooks.json"
+  expect "codex-root: Windows reads %ProgramData%/OpenAI/Codex/hooks.json by default" "0|$CST/rw/pd/OpenAI/Codex/hooks.json|1|gone" "$(ProgramData="$CST/rw/pd" crw MINGW64_NT-10.0)"
+  expect "codex-root: Linux still reads /etc/codex/hooks.json by default and cannot parse the PowerShell line (exit 2)" "2|/etc/codex/hooks.json|1|kept" "$(env -u CCT_CODEX_ROOT_HOOKS ProgramData="$CST/rw/pd" bash -c 'unset CCT_CODEX_ROOT_HOOKS; . "$1"; codex_root_check "$2" Linux; rc=$?; echo "$rc|$CODEX_ROOT_PATH|$(printf "%s" "$CODEX_ROOT_STEPS" | grep -c "Copy-Item")|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py" "$CS_RWT")"
 else
-  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 49
+  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 73
 fi
 # ---- end codex-setup
 

@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Prepare an OpenAI Codex home for the toolkit: the one Codex-side install step.
 
-  codex-setup.py [--codex-home DIR] [--check] [--print-root-steps] [--help]
+  codex-setup.py [--codex-home DIR] [--git-root DIR] [--check] [--print-root-steps] [--help]
 
 Default: apply. Writes <home>/agents/<name>.toml (one agent type per toolkit agent), <home>/AGENTS.md
 (the rendered user CLAUDE.md + the pm-report rules), two toolkit-owned tables in <home>/config.toml
 ([plugins."git-tools@dagonet".mcp_servers.git-tools] disabled_tools, [sandbox_workspace_write]
 writable_roots; every other byte of the file is kept), and <home>/cct/launch.sh (the hook launcher
 shim). With the `codex` CLI on PATH it also adds the marketplace and the plugin set.
---check changes nothing: one `drift:` line per item that differs, nothing when in sync.
+--git-root DIR is where the repos and the .worktrees folder live (default ~/git); each clone's .git and the
+worktrees folder become sandbox write roots.
+--check changes nothing: one `drift:` line per item that differs, nothing when in sync (with the `codex` CLI on
+PATH that includes a cct plugin that lacks the Codex launcher).
 --print-root-steps writes the machine-level hooks.json text to a temp file and prints the one
 command that installs it as root.
 CCT_MARKETPLACE (environment) replaces the marketplace source given to `codex plugin marketplace
 add` (default dagonet/claude-code-toolkit; a local checkout path works for trials).
 Exit 0 = in sync / applied, 1 = drift (or a failed plugin install), 2 = usage or input error.
+On Windows the hooks call Git Bash's bash.exe by absolute path (a bash under System32 is WSL and is refused).
 Stdlib only, Python 3.11+. Never prints environment values.
 """
 import copy
-import getpass
 import glob
 import json
 import os
@@ -133,13 +136,13 @@ RENDER_SH = ('. "$1" || exit 1; t=$(mktemp) || exit 1; trap \'rm -f "$t"\' EXIT;
              'linux_render_claude_md "$2" "$3" > "$t" || exit 1; linux_check_rendered "$t" >&2 || exit 1; cat "$t"')
 
 
-def render_claude_md():
+def render_claude_md(bash="bash"):
     """The user CLAUDE.md as the Linux installer renders and checks it (scripts/linux/linux-render.sh)."""
     ref = ROOT / "user-level-reference" / "CLAUDE.md"
     if os.name == "nt":  # the Windows reference is already Windows text
         return ref.read_text(encoding="utf-8")
     lib = ROOT / "scripts" / "linux"
-    r = subprocess.run(["bash", "-c", RENDER_SH, "_", str(lib / "linux-render.sh"), str(ref),
+    r = subprocess.run([bash, "-c", RENDER_SH, "_", str(lib / "linux-render.sh"), str(ref),
                         str(lib / "CLAUDE-platform-linux.md")],
                        capture_output=True, text=True, encoding="utf-8", timeout=120)
     if r.returncode != 0:
@@ -148,29 +151,58 @@ def render_claude_md():
     return r.stdout
 
 
-def agents_md():
+def agents_md(bash="bash"):
     _, rules = parse_frontmatter((ROOT / "output-styles" / "pm-report.md").read_text(encoding="utf-8"),
                                  "output-styles/pm-report.md")
-    return AGENTS_MARK + "\n" + render_claude_md().rstrip("\n") + "\n\n" + rules
+    return AGENTS_MARK + "\n" + render_claude_md(bash).rstrip("\n") + "\n\n" + rules
 
 
 # ---- config.toml ----------------------------------------------------------------------------------
 
-def sandbox_roots():
-    home = Path.home()
-    roots = [str(p) for p in sorted((home / "git").glob("*/.git")) if p.is_dir()]
-    roots.append(str(home / "git" / ".worktrees"))
-    uid = os.getuid() if hasattr(os, "getuid") else getpass.getuser()
-    roots.append(str(Path("/tmp") / f"cct-{uid}"))  # fixed: Codex starts from a terminal, not a Claude shell's TMPDIR
+def bash_exe(nt=None):
+    """The bash the hooks and the rendering call: plain `bash` on Linux; on Windows the absolute path of Git Bash's
+    bash.exe. The bash.exe under \\Windows\\System32\\ is WSL, which sees none of the Windows paths: refused."""
+    if not (os.name == "nt" if nt is None else nt):
+        return "bash"
+    exe = shutil.which("bash")
+    if not exe:
+        raise SetupError("no bash on PATH; install Git for Windows and put its bin folder on PATH")
+    if "\\windows\\system32\\" in exe.replace("/", "\\").lower():
+        raise SetupError(f"the bash on PATH is {exe} (WSL), not Git Bash; put Git for Windows' bin folder "
+                         "ahead of System32 on PATH")
+    return exe
+
+
+def cct_tmp_root(bash, nt=None):
+    """The folder the hooks write (${TMPDIR:-/tmp}/cct-$UID). Fixed /tmp/cct-<uid> on Linux (Codex starts from a
+    terminal, not a Claude shell's TMPDIR); on Windows asked of Git Bash, which maps /tmp, never guessed."""
+    if not (os.name == "nt" if nt is None else nt):
+        return str(Path("/tmp") / f"cct-{os.getuid()}")
+    try:
+        r = subprocess.run([bash, "-c", 'cygpath -w "${TMPDIR:-/tmp}"; echo "$UID"'],
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SetupError(f"cannot ask Git Bash for its temp folder ({type(exc).__name__}: {exc})") from None
+    out = [l.strip() for l in r.stdout.splitlines() if l.strip()]
+    if r.returncode != 0 or len(out) != 2 or not out[1].isdigit():
+        raise SetupError(f"cannot work out Git Bash's temp folder (bash exited {r.returncode}); "
+                         "the sandbox write root for the cct temp folder is not guessed")
+    return out[0].rstrip("\\/") + "\\cct-" + out[1]
+
+
+def sandbox_roots(git_root, tmp_root):
+    roots = [str(p) for p in sorted(git_root.glob("*/.git")) if p.is_dir()]
+    roots.append(str(git_root / ".worktrees"))
+    roots.append(tmp_root)
     return roots
 
 
-def owned_tables():
+def owned_tables(roots):
     """[(header line, key path, the one key, its value)]: the only parts of config.toml the toolkit writes.
     Never a bare [mcp_servers.*] table: Codex refuses to load a config holding one without a transport."""
     return [(GIT_TOOLS_HEADER, ("plugins", "git-tools@dagonet", "mcp_servers", "git-tools"),
              "disabled_tools", DISABLED_TOOLS),
-            (SANDBOX_HEADER, ("sandbox_workspace_write",), "writable_roots", sandbox_roots())]
+            (SANDBOX_HEADER, ("sandbox_workspace_write",), "writable_roots", roots)]
 
 
 def parse_toml(text, what):
@@ -211,7 +243,7 @@ def is_header(line):
     return line.lstrip().startswith("[")
 
 
-def desired_config(existing):
+def desired_config(existing, roots):
     """The config.toml text with each owned table's body replaced in place (or the table appended);
     every other byte untouched. Refuses (SetupError) instead of merging anything else."""
     nl = "\r\n" if "\r\n" in existing else "\n"
@@ -219,7 +251,7 @@ def desired_config(existing):
     if dig(user, ("mcp_servers", "git-tools")) is not None:
         raise SetupError("config.toml defines its own mcp_servers.git-tools; the git-tools plugin provides "
                          "that server and the toolkit disables its write tools there, remove the user entry")
-    tables = owned_tables()
+    tables = owned_tables(roots)
     lines = [l for l in re.split(r"(?<=\n)", existing) if l]
     edits, appends = [], []
     for header, path, key, value in tables:
@@ -289,18 +321,18 @@ def shim_text(home):
     return SHIM.replace("@MARK@", SHIM_MARK).replace("@HOME@", shlex.quote(str(home)))
 
 
-def root_hooks_text(home):
+def root_hooks_text(home, bash="bash"):
     shim = Path(home) / "cct" / "launch.sh"
-    hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"bash {shlex.quote(str(shim))} {ev}",
+    hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{shlex.quote(bash)} {shlex.quote(str(shim))} {ev}",
                                               "timeout": ROOT_TIMEOUT}]}]
              for ev in EVENTS}
     return json.dumps({"hooks": hooks}, indent=2) + "\n"
 
 
-def print_root_steps(home):
+def print_root_steps(home, bash="bash"):
     fd, tmp = tempfile.mkstemp(prefix="cct-codex-hooks-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(root_hooks_text(home))
+        fh.write(root_hooks_text(home, bash))
     if os.name == "nt":
         print("Run in an elevated PowerShell:")
         print(f"  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; "
@@ -312,24 +344,35 @@ def print_root_steps(home):
 
 # ---- the plan: every managed file, desired content -----------------------------------------------
 
-def plan(home):
+def plan(home, git_root, bash="bash"):
     """[(path, desired text, kind)]; apply backs up a foreign file of kind config/agents-md/agent first."""
     items = [(home / "agents" / n, t, "agent") for n, t in sorted(agent_tomls().items())]
-    items.append((home / "AGENTS.md", agents_md(), "agents-md"))
+    items.append((home / "AGENTS.md", agents_md(bash), "agents-md"))
     cfg = home / "config.toml"
-    items.append((cfg, desired_config(read(cfg) or ""), "config"))
+    items.append((cfg, desired_config(read(cfg) or "", sandbox_roots(git_root, cct_tmp_root(bash))), "config"))
     items.append((home / "cct" / "launch.sh", shim_text(home), "shim"))
     return items
 
 
-def check(home):
+LAUNCHER_PATH = "plugins/cache/dagonet/cct/<numeric version>/hooks/codex-launch.py"
+
+
+def has_launcher(home):
+    """True when a numeric-version dir of the cct plugin cache holds the Codex launcher (the shim's own glob)."""
+    found = glob.glob(str(home / "plugins" / "cache" / "dagonet" / "cct" / "*" / "hooks" / "codex-launch.py"))
+    return any(re.fullmatch(r"[0-9]+(\.[0-9]+)*", Path(f).parent.parent.name) and Path(f).is_file() for f in found)
+
+
+def check(home, git_root, bash="bash"):
     drift = []
-    for path, want, _ in plan(home):
+    for path, want, _ in plan(home, git_root, bash):
         have = read(path)
         if have is None:
             drift.append(f"drift: {path}: missing")
         elif have != want:
             drift.append(f"drift: {path}: differs from what codex-setup.py writes")
+    if shutil.which("codex") and not has_launcher(home):
+        drift.append(f"drift: cct plugin has no Codex launcher under {home / LAUNCHER_PATH} (update the cct plugin)")
     if drift:
         print("\n".join(drift))
     return 1 if drift else 0
@@ -384,9 +427,9 @@ def plugin_cli(home, config_written=False):
     return failed
 
 
-def apply(home):
+def apply(home, git_root, bash="bash"):
     config_written = False
-    for path, want, kind in plan(home):
+    for path, want, kind in plan(home, git_root, bash):
         have = read(path)
         if have == want:
             continue
@@ -404,7 +447,7 @@ def apply(home):
 
 def main(argv):
     args = argv[1:]
-    home, do_check, do_root = None, False, False
+    home, git_root, do_check, do_root = None, None, False, False
     while args:
         a = args.pop(0)
         if a in ("--help", "-h"):
@@ -412,6 +455,8 @@ def main(argv):
             return 0
         if a == "--codex-home" and args:
             home = Path(args.pop(0))
+        elif a == "--git-root" and args:
+            git_root = Path(args.pop(0))
         elif a == "--check":
             do_check = True
         elif a == "--print-root-steps":
@@ -425,11 +470,13 @@ def main(argv):
     if home is None:
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     home = home.expanduser().absolute()
+    git_root = (git_root or Path.home() / "git").expanduser().absolute()
     try:
+        bash = bash_exe()
         if do_root:
-            print_root_steps(home)
+            print_root_steps(home, bash)
             return 0
-        return check(home) if do_check else apply(home)
+        return check(home, git_root, bash) if do_check else apply(home, git_root, bash)
     except SetupError as exc:
         print(f"codex-setup: {exc}", file=sys.stderr)
         return 2
