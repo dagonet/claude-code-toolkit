@@ -6,10 +6,11 @@
 Default: apply. Writes <home>/agents/<name>.toml (one agent type per toolkit agent), <home>/AGENTS.md
 (the rendered user CLAUDE.md + the pm-report rules), two toolkit-owned tables in <home>/config.toml
 ([plugins."git-tools@dagonet".mcp_servers.git-tools] disabled_tools, [sandbox_workspace_write]
-writable_roots; every other byte of the file is kept), and <home>/cct/launch.sh (the hook launcher
-shim). With the `codex` CLI on PATH it also adds the marketplace and the plugin set.
---git-root DIR is where the repos and the .worktrees folder live (default ~/git); each clone's .git and the
-worktrees folder become sandbox write roots.
+writable_roots; every other byte of the file is kept), <home>/cct/launch.sh (the hook launcher
+shim) and <home>/cct/git-root. With the `codex` CLI on PATH it also adds the marketplace and the plugin set.
+--git-root DIR is where the repos and the .worktrees folder live; each clone's .git and the worktrees folder
+become sandbox write roots. Apply remembers it in <home>/cct/git-root; without the option apply and --check use
+the remembered one, else ~/git.
 --check changes nothing: one `drift:` line per item that differs, nothing when in sync (with the `codex` CLI on
 PATH that includes a cct plugin that lacks the Codex launcher).
 --print-root-steps writes the machine-level hooks.json text to a temp file and prints the one
@@ -17,7 +18,8 @@ command that installs it as root.
 CCT_MARKETPLACE (environment) replaces the marketplace source given to `codex plugin marketplace
 add` (default dagonet/claude-code-toolkit; a local checkout path works for trials).
 Exit 0 = in sync / applied, 1 = drift (or a failed plugin install), 2 = usage or input error.
-On Windows the hooks call Git Bash's bash.exe by absolute path (a bash under System32 is WSL and is refused).
+On Windows the hooks call Git's <Git>\bin\bash.exe (found from git on PATH, never from the bash on PATH) in
+PowerShell syntax, the shell Codex runs hook commands with there.
 Stdlib only, Python 3.11+. Never prints environment values.
 """
 import copy
@@ -160,26 +162,28 @@ def agents_md(bash="bash"):
 # ---- config.toml ----------------------------------------------------------------------------------
 
 def bash_exe(nt=None):
-    """The bash the hooks and the rendering call: plain `bash` on Linux; on Windows the absolute path of Git Bash's
-    bash.exe. The bash.exe under \\Windows\\System32\\ is WSL, which sees none of the Windows paths: refused."""
+    """The bash the hooks, the temp-root probe and the rendering call: plain `bash` on Linux; on Windows Git's
+    wrapper <Git>\\bin\\bash.exe, found by walking up from git on PATH. Not the bash on PATH: from PowerShell
+    that is WSL's, and Git's usr\\bin\\bash.exe lacks /usr/bin on PATH there; the wrapper puts it first (M13)."""
     if not (os.name == "nt" if nt is None else nt):
         return "bash"
-    exe = shutil.which("bash")
-    if not exe:
-        raise SetupError("no bash on PATH; install Git for Windows and put its bin folder on PATH")
-    if "\\windows\\system32\\" in exe.replace("/", "\\").lower():
-        raise SetupError(f"the bash on PATH is {exe} (WSL), not Git Bash; put Git for Windows' bin folder "
-                         "ahead of System32 on PATH")
-    return exe
+    git = shutil.which("git")
+    if not git:
+        raise SetupError("no git on PATH; install Git for Windows (its bin\\bash.exe runs the hooks)")
+    for d in [Path(git).parent, *Path(git).parent.parents]:
+        if (d / "bin" / "bash.exe").is_file():
+            return str(d / "bin" / "bash.exe")
+    raise SetupError(f"no bin\\bash.exe in any folder above {git}; install Git for Windows")
 
 
 def cct_tmp_root(bash, nt=None):
     """The folder the hooks write (${TMPDIR:-/tmp}/cct-$UID). Fixed /tmp/cct-<uid> on Linux (Codex starts from a
-    terminal, not a Claude shell's TMPDIR); on Windows asked of Git Bash, which maps /tmp, never guessed."""
+    terminal, not a Claude shell's TMPDIR); on Windows Git Bash's own /tmp (cygpath -w /tmp; TMPDIR is unset there,
+    M13), never guessed."""
     if not (os.name == "nt" if nt is None else nt):
         return str(Path("/tmp") / f"cct-{os.getuid()}")
     try:
-        r = subprocess.run([bash, "-c", 'cygpath -w "${TMPDIR:-/tmp}"; echo "$UID"'],
+        r = subprocess.run([bash, "-c", 'cygpath -w /tmp; echo "$UID"'],
                            capture_output=True, text=True, encoding="utf-8", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SetupError(f"cannot ask Git Bash for its temp folder ({type(exc).__name__}: {exc})") from None
@@ -321,22 +325,33 @@ def shim_text(home):
     return SHIM.replace("@MARK@", SHIM_MARK).replace("@HOME@", shlex.quote(str(home)))
 
 
-def root_hooks_text(home, bash="bash"):
-    shim = Path(home) / "cct" / "launch.sh"
-    hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{shlex.quote(bash)} {shlex.quote(str(shim))} {ev}",
-                                              "timeout": ROOT_TIMEOUT}]}]
+def ps_quote(s):
+    """A PowerShell single-quoted literal: any ' doubled."""
+    return "'" + s.replace("'", "''") + "'"
+
+
+def root_hooks_text(home, bash="bash", nt=None):
+    """On Windows Codex runs a hook command through PowerShell (M13), so: & '<bash>' '<shim>' <Event>, forward
+    slashes; elsewhere bash <shim> <Event>."""
+    shim = str(Path(home) / "cct" / "launch.sh")
+    if os.name == "nt" if nt is None else nt:
+        run = "& " + " ".join(ps_quote(x.replace("\\", "/")) for x in (bash, shim))
+    else:
+        run = f"{shlex.quote(bash)} {shlex.quote(shim)}"
+    hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{run} {ev}", "timeout": ROOT_TIMEOUT}]}]
              for ev in EVENTS}
     return json.dumps({"hooks": hooks}, indent=2) + "\n"
 
 
-def print_root_steps(home, bash="bash"):
+def print_root_steps(home, bash="bash", nt=None):
+    nt = os.name == "nt" if nt is None else nt
     fd, tmp = tempfile.mkstemp(prefix="cct-codex-hooks-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(root_hooks_text(home, bash))
-    if os.name == "nt":
+        fh.write(root_hooks_text(home, bash, nt))
+    if nt:
         print("Run in an elevated PowerShell:")
         print(f"  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; "
-              f"Copy-Item '{tmp}' \"$env:ProgramData\\OpenAI\\Codex\\hooks.json\"")
+              f"Copy-Item {ps_quote(tmp)} \"$env:ProgramData\\OpenAI\\Codex\\hooks.json\"")
     else:
         print("Run in a real terminal (sudo needs a tty):")
         print(f"  sudo install -D -m 644 {shlex.quote(tmp)} /etc/codex/hooks.json")
@@ -351,6 +366,7 @@ def plan(home, git_root, bash="bash"):
     cfg = home / "config.toml"
     items.append((cfg, desired_config(read(cfg) or "", sandbox_roots(git_root, cct_tmp_root(bash))), "config"))
     items.append((home / "cct" / "launch.sh", shim_text(home), "shim"))
+    items.append((home / "cct" / "git-root", f"{git_root}\n", "git-root"))
     return items
 
 
@@ -442,7 +458,11 @@ def apply(home, git_root, bash="bash"):
             path.chmod(0o755)
         print(f"wrote: {path}")
         config_written = config_written or kind == "config"
-    return 1 if plugin_cli(home, config_written) else 0
+    rc = 1 if plugin_cli(home, config_written) else 0
+    if shutil.which("codex") and not has_launcher(home):
+        print(f"warning: cct plugin has no Codex launcher under {home / LAUNCHER_PATH}; every Codex tool call is "
+              "refused until the cct plugin is updated")
+    return rc
 
 
 def main(argv):
@@ -470,8 +490,11 @@ def main(argv):
     if home is None:
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     home = home.expanduser().absolute()
-    git_root = (git_root or Path.home() / "git").expanduser().absolute()
     try:
+        if git_root is None:
+            stored = (read(home / "cct" / "git-root") or "").strip()
+            git_root = Path(stored) if stored else Path.home() / "git"
+        git_root = git_root.expanduser().absolute()
         bash = bash_exe()
         if do_root:
             print_root_steps(home, bash)

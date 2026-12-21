@@ -5,16 +5,20 @@
 # codex_root_check <path to codex-setup.py> [uname -s]
 #   0  the root file equals the text --print-root-steps prints
 #   1  it is absent or different; CODEX_ROOT_STEPS holds the printed instructions (the temp file they name stays)
-#   2  cannot determine (python3 or the script failed); CODEX_ROOT_STEPS holds why
+#   2  cannot determine (python3 or the script failed, or on Windows no ProgramData); CODEX_ROOT_STEPS holds why
 # Either way CODEX_ROOT_PATH holds the root file that was read.
 # The root file is /etc/codex/hooks.json, or on Windows (uname MINGW*/MSYS*/CYGWIN*; Git Bash) the file under
-# %ProgramData%\OpenAI\Codex, whose temp file the printed elevated-PowerShell line names (Copy-Item '<temp>').
+# %ProgramData%\OpenAI\Codex, whose temp file the printed elevated-PowerShell line names (Copy-Item '<temp>',
+# a PowerShell literal: any ' in it doubled).
 # CCT_CODEX_ROOT_HOOKS replaces the root path on either; tests point it at a temp file.
 codex_root_check() {
   local py=$1 os=${2:-$(uname -s)} root tmp pd
   case "$os" in
     MINGW* | MSYS* | CYGWIN*)
       pd=${ProgramData:-${PROGRAMDATA:-}}
+      if [ -z "$pd" ] && [ -z "${CCT_CODEX_ROOT_HOOKS:-}" ]; then
+        CODEX_ROOT_PATH=; CODEX_ROOT_STEPS="ProgramData is not set; cannot locate the machine-level hooks.json"; return 2
+      fi
       [ -z "$pd" ] || pd=$(cygpath -u "$pd" 2>/dev/null || printf '%s' "$pd")
       root=${CCT_CODEX_ROOT_HOOKS:-$pd/OpenAI/Codex/hooks.json} ;;
     *) root=${CCT_CODEX_ROOT_HOOKS:-/etc/codex/hooks.json} ;;
@@ -23,7 +27,8 @@ codex_root_check() {
   CODEX_ROOT_STEPS=$(python3 "$py" --print-root-steps 2>&1) || return 2
   case "$os" in
     MINGW* | MSYS* | CYGWIN*)
-      tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n "s#^.*Copy-Item '\\([^']*\\)' .*\$#\\1#p" | tail -n 1)
+      tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n "s#^.*Copy-Item '\\(\\([^']\\|''\\)*\\)' .*\$#\\1#p" | tail -n 1)
+      tmp=${tmp//\'\'/\'}
       [ -z "$tmp" ] || tmp=$(cygpath -u "$tmp" 2>/dev/null || printf '%s' "$tmp") ;;
     *)
       tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p' | tail -n 1)

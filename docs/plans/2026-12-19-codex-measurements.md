@@ -101,3 +101,23 @@ Controller trials 2026-12-20 ~20:05-20:20, Codex 0.179.0, a throwaway `CODEX_HOM
   table INSIDE a comment-marked toolkit block that held a `plugins.*` table. So a comment-delimited block is not a
   stable ownership boundary; `codex-setup.py` owns its two tables by header instead. The toolkit-written header
   `[plugins."git-tools@dagonet".mcp_servers.git-tools]` survived those writes byte for byte.
+
+## M13 (Task 9 PC trial)
+
+PC helper 2026-12-21, Codex 0.179.0, Windows 11, a throwaway `CODEX_HOME`, logged in.
+
+- **A.** Codex on Windows runs hook commands through PowerShell (Windows PowerShell 5.1 when started from Git Bash,
+  pwsh 7 when started from pwsh). A command whose first token is a quoted string (`"..."` or `'...'`) is a PowerShell
+  parse error: the hook is reported Failed and does not run. `& "C:/Program Files/Git/usr/bin/bash.exe" -c "..."` runs
+  from both launches. Bare `bash` runs Git's bash only when Codex was started from Git Bash; from PowerShell it
+  resolves to `C:\Windows\system32\bash.exe` (WSL) and the hook fails.
+- **B.** `Git\usr\bin\bash.exe` started from a PowerShell-launched Codex has no `/usr/bin` on PATH: `sort` is
+  Windows' sort.exe, `tail` and `cygpath` are missing.
+- **C.** `Git\bin\bash.exe` (the wrapper) from both launches puts `/usr/bin` first: sort/tail/cygpath/bash from
+  /usr/bin, python3 found, TMPDIR unset, `cygpath -w "${TMPDIR:-/tmp}"` == `cygpath -w /tmp`
+  (= `%LOCALAPPDATA%\Temp`), `$UID` 197609.
+- **D.** `shutil.which("bash")` = `C:\Program Files\Git\usr\bin\bash.EXE` from Git Bash,
+  `C:\Windows\system32\bash.EXE` from PowerShell. TMPDIR is unset in the Claude Code Bash tool and in PowerShell on
+  the PC.
+- So `codex-setup.py` finds `<Git>\bin\bash.exe` from git on PATH, writes the root hooks command as
+  `& '<bash>' '<shim>' <Event>` on Windows, and pins the cct temp root to `cygpath -w /tmp` + `\cct-<UID>`.
