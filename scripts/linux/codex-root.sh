@@ -12,7 +12,8 @@
 # a PowerShell literal: any ' or typographic quote U+2018..U+201B in it doubled).
 # CCT_CODEX_ROOT_HOOKS replaces the root path on either; tests point it at a temp file.
 codex_root_check() {
-  local py=$1 os=${2:-$(uname -s)} root tmp pd q
+  local py=$1 os=${2:-$(uname -s)} root tmp pd q py3=python3
+  command -v python3 >/dev/null 2>&1 || py3=python # Git Bash on Windows may only have python
   case "$os" in
     MINGW* | MSYS* | CYGWIN*)
       pd=${ProgramData:-${PROGRAMDATA:-}}
@@ -24,7 +25,7 @@ codex_root_check() {
     *) root=${CCT_CODEX_ROOT_HOOKS:-/etc/codex/hooks.json} ;;
   esac
   CODEX_ROOT_PATH=$root
-  CODEX_ROOT_STEPS=$(python3 "$py" --print-root-steps 2>&1) || return 2
+  CODEX_ROOT_STEPS=$(PYTHONIOENCODING=utf-8 "$py3" "$py" --print-root-steps 2>&1) || return 2
   case "$os" in
     MINGW* | MSYS* | CYGWIN*)
       tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n "s#^.*Copy-Item '\\(\\([^']\\|''\\)*\\)' .*\$#\\1#p" | tail -n 1)

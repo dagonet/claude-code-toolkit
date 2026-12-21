@@ -11930,8 +11930,8 @@ if [ "$(uname -s)" = "Linux" ]; then
     CX_O=$(cd "$ROOT" && cx_env CCT_CODEX_ROOT_HOOKS="$CXI/root.json" timeout 300 bash scripts/verify-user-level-drift.sh "$(git -C "$ROOT" rev-parse HEAD)" 2>&1)
     # the home and the fixture are built from the WORKING tree and HEAD is probed, so this row asserts only that the
     # section ran from HEAD's tree (one plugin-list call, no cannot-run line), never that the two trees agree
-    expect "DL-CX tag mode (HEAD): the Codex section runs from the reference's tree" "1|0" \
-      "$(($(grep -c . "$CXI/calls") - CX_N0))|$(printf '%s\n' "$CX_O" | grep -c 'CODEX: codex-setup.py is not in\|CODEX SETUP ERROR\|CANNOT COMPARE the Codex plugins')"
+    expect "DL-CX tag mode (HEAD): the Codex section ran from the extracted tree (one plugin-list call, no cannot-run line)" "1|0" \
+      "$(($(grep -c . "$CXI/calls") - CX_N0))|$(printf '%s\n' "$CX_O" | grep -c 'CODEX: codex-setup.py is not in\|CODEX SETUP ERROR\|CANNOT COMPARE the Codex plugins\|CANNOT BE CHECKED')"
     cp "$CXH/.codex/config.toml" "$CXI/config.save"; printf '[[[\n' > "$CXH/.codex/config.toml"
     CX_O=$(cx_probe); CX_RC=$?; cp "$CXI/config.save" "$CXH/.codex/config.toml"
     expect "DL-CX codex-setup.py --check exit 2 (a config.toml that does not parse) is drift labelled CODEX SETUP ERROR" "1|1" \
@@ -14925,7 +14925,7 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CS_ARGV"\nexit 0\n' > "$CST/stub/codex"; chmod +x "$CST/stub/codex"
   cs() { # <codex home> <args...> -> runs the setup script with the temp HOME, no codex CLI on PATH
     local h=$1; shift
-    HOME="$CSH" PATH="$CST/nocodex:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$h" "$@" 2>&1
+    HOME="$CSH" PATH="$CST/nocodex:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "$h" "$@" 2>&1
   }
   cs_toml() { # <file> <python expression over the parsed dict d> -> prints the expression, or PARSE-ERROR
     python3 -c 'import sys,tomllib
@@ -15030,10 +15030,10 @@ PYEOF
   expect "codex-setup: an OS error is exit 2 with one line" "2|1" "$CS_RC|$(printf '%s\n' "$CS_O" | wc -l | tr -d ' ')"
   # plugin CLI: stub codex first on PATH records its argv; absent -> a hint, still exit 0
   rm -f "$CST/argv"; mkdir -p "$CST/c4"
-  HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$CST/c4" >/dev/null 2>&1
+  HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "$CST/c4" >/dev/null 2>&1
   expect "codex-setup: with the codex CLI it adds the marketplace and each plugin" "plugin marketplace add dagonet/claude-code-toolkit|plugin add cct@dagonet|plugin add git-tools@dagonet" "$(sed -n 1p "$CST/argv")|$(sed -n 2p "$CST/argv")|$(grep -x 'plugin add git-tools@dagonet' "$CST/argv")"
   rm -f "$CST/argv"
-  HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" CCT_MARKETPLACE="$CST/mp" python3 "$CS" --codex-home "$CST/c4" >/dev/null 2>&1
+  HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" CCT_MARKETPLACE="$CST/mp" timeout 300 python3 "$CS" --codex-home "$CST/c4" >/dev/null 2>&1
   expect "codex-setup: CCT_MARKETPLACE replaces the marketplace source" "plugin marketplace add $CST/mp" "$(sed -n 1p "$CST/argv")"
   # the codex CLI rewrites config.toml: it is backed up before the CLI runs, and the backup goes again if the CLI left the file alone
   mkdir -p "$CST/stubw" "$CST/c11"
@@ -15088,7 +15088,7 @@ sp = importlib.util.spec_from_file_location("cs", sys.argv[1]); m = importlib.ut
   }
   csc() { # <codex home> <args...> -> as cs, with the stub codex on PATH (it is only looked up, never run, by --check)
     local h=$1; shift
-    HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" python3 "$CS" --codex-home "$h" "$@" 2>&1
+    HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "$h" "$@" 2>&1
   }
   # 1. --git-root
   mkdir -p "$CST/gr/ra/.git" "$CST/gr/rb/.git" "$CST/gr/.worktrees"
@@ -15138,8 +15138,8 @@ cmd = json.loads(m.root_hooks_text(Path(a[0]), a[1] or "bash", (a[2] == "nt") if
 print(cmd)' "$@"; }
   expect "codex-setup: Linux root hooks command stays bash <shlex-quoted shim> <Event>" "bash /h/cct/launch.sh PreToolUse|bash '/h o/cct/launch.sh' PreToolUse" \
     "$(cs_cmd /h)|$(cs_cmd '/h o' bash linux)"
-  expect "codex-setup: Windows root hooks command is PowerShell: & '<bash>' '<shim>' <Event>; exit \$LASTEXITCODE (the shim's exit 2 stays 2), forward slashes, path with a space" \
-    "& 'C:/Program Files/Git/bin/bash.exe' 'C:/Users/u/.codex/cct/launch.sh' SessionEnd; exit \$LASTEXITCODE" \
+  expect "codex-setup: Windows root hooks command is PowerShell: \$LASTEXITCODE = 2; & '<bash>' '<shim>' <Event>; exit \$LASTEXITCODE (a missing bash.exe blocks, the shim's exit 2 stays 2), forward slashes, path with a space" \
+    "\$LASTEXITCODE = 2; & 'C:/Program Files/Git/bin/bash.exe' 'C:/Users/u/.codex/cct/launch.sh' SessionEnd; exit \$LASTEXITCODE" \
     "$(cs_cmd 'C:\Users\u\.codex' 'C:\Program Files\Git\bin\bash.exe' nt SessionEnd)"
   cs_rf() { # <home> <bash> <nt|linux> -> ERR <message> when the root hooks text is refused, else its PreToolUse command
     cs_py 'try: print(json.loads(m.root_hooks_text(Path(sys.argv[2]), sys.argv[3], sys.argv[4] == "nt"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
@@ -15159,8 +15159,10 @@ print(m.main(["x", "--codex-home", sys.argv[2]]))' "$CST/c'q"); printf '%s|%s' "
   CS_O=$(cs_py 'import tempfile; tempfile.tempdir = sys.argv[2]; m.print_root_steps(Path("/h"), "C:/Git/bin/bash.exe", True)' "$CST/it's")
   CS_RT=$(ls "$CST/it's"/cct-codex-hooks-*.json 2>/dev/null | head -n 1)
   expect "codex-setup: Windows --print-root-steps Copy-Item literal doubles an apostrophe; its file holds the PowerShell commands" "1|1" \
-    "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it''s/cct-codex-hooks-")|$(grep -cF "\"& 'C:/Git/bin/bash.exe' '/h/cct/launch.sh' PreToolUse; exit \$LASTEXITCODE\"" "$CS_RT" 2>&1)"
+    "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it''s/cct-codex-hooks-")|$(grep -cF "\"\$LASTEXITCODE = 2; & 'C:/Git/bin/bash.exe' '/h/cct/launch.sh' PreToolUse; exit \$LASTEXITCODE\"" "$CS_RT" 2>&1)"
   rm -f "$CS_RT"
+  CS_U="$CST/u$(printf "\303\251")"; mkdir -p "$CS_U"; CS_O=$(PYTHONIOENCODING=ascii TMPDIR="$CS_U" cs "$CST/c13" --print-root-steps); CS_RC=$?
+  expect "codex-setup: --print-root-steps that fails writing its output (not encodable) exits 2 and deletes its temp file" "2|0" "$CS_RC|$(find "$CS_U" -name 'cct-codex-hooks-*' | wc -l | tr -d ' ')"
   CS_O=$(cs_py 'import tempfile; tempfile.tempdir = sys.argv[2]; m.print_root_steps(Path("/h"), "C:/Git/bin/bash.exe", True)' "$CST/it"$'\342\200\231'"s")
   expect "codex-setup: Windows --print-root-steps Copy-Item literal doubles a typographic quote (U+2019) too" "1" \
     "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it"$'\342\200\231\342\200\231'"s/cct-codex-hooks-")"
@@ -15224,7 +15226,7 @@ open(sys.argv[1], "w", encoding="utf-8").write("import sys\nsys.stdout.reconfigu
     CCT_CODEX_ROOT_HOOKS="$CST/rw/same.json" bash -c '. "$1"; codex_root_check "$2" MINGW64_NT-10.0; echo "$?|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fakeq.py" "$CST/rw/it${1}s/new.json"
   }
   expect "codex-root: Windows reads a Copy-Item temp path holding a doubled apostrophe back (in sync, temp file removed)" "0|gone" "$(crq "'")"
-  expect "codex-root: Windows reads a Copy-Item temp path holding a doubled typographic quote (U+2018..U+201B) back (in sync, temp file removed)" "0|gone|0|gone|0|gone|0|gone" \
+  expect "codex-root: Windows reads a Copy-Item temp path holding a doubled typographic quote (U+2018..U+201B) back; checks UTF-8 output (in sync, temp file removed)" "0|gone|0|gone|0|gone|0|gone" \
     "$(crq $'\342\200\230')|$(crq $'\342\200\231')|$(crq $'\342\200\232')|$(crq $'\342\200\233')"
   expect "codex-root: Linux still reads /etc/codex/hooks.json by default and cannot parse the PowerShell line (exit 2)" "2|/etc/codex/hooks.json|1|kept" "$(env -u CCT_CODEX_ROOT_HOOKS ProgramData="$CST/rw/pd" bash -c 'unset CCT_CODEX_ROOT_HOOKS; . "$1"; codex_root_check "$2" Linux; rc=$?; echo "$rc|$CODEX_ROOT_PATH|$(printf "%s" "$CODEX_ROOT_STEPS" | grep -c "Copy-Item")|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py" "$CS_RWT")"
 else

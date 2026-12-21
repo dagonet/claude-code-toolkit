@@ -516,6 +516,11 @@ if ! command -v codex >/dev/null 2>&1; then
   echo "CODEX: not installed; skipped"
 else
   cx_py=""
+  cx_py3=python3; command -v python3 >/dev/null 2>&1 || cx_py3=python # Git Bash on Windows may only have python
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) cx_fix="python scripts/codex-setup.py, and python scripts/codex-setup.py --print-root-steps for the machine-level hooks.json" ;;
+    *) cx_fix="bash scripts/install-user-level-linux.sh --codex" ;;
+  esac
   if [ "$MODE" = "worktree" ]; then
     [ -f scripts/codex-setup.py ] && cx_py="$PWD/scripts/codex-setup.py"
   elif git cat-file -e "$REF:scripts/codex-setup.py" 2>/dev/null; then
@@ -525,16 +530,16 @@ else
   fi
   if [ -z "$cx_py" ] || [ ! -f "$cx_py" ]; then
     echo "CODEX: codex-setup.py is not in ${REF:-the working tree}; skipped"
-  elif ! python3 -c 'import tomllib' >/dev/null 2>&1; then
+  elif ! "$cx_py3" -c 'import tomllib' >/dev/null 2>&1; then
     drift=$((drift + 1))
     drift_list="$drift_list
-  CODEX CANNOT BE CHECKED: Codex setup needs Python 3.11+ (python3 -c 'import tomllib' failed)"
+  CODEX CANNOT BE CHECKED: Codex setup needs Python 3.11+ ($cx_py3 -c 'import tomllib' failed)"
   else
-    cx_out=$(python3 "$cx_py" --check 2>&1); cx_rc=$?
+    cx_out=$("$cx_py3" "$cx_py" --check 2>&1); cx_rc=$?
     if [ "$cx_rc" -eq 1 ]; then
       drift=$((drift + 1))
       drift_list="$drift_list
-  CODEX DRIFT (codex-setup.py --check; fix: bash scripts/install-user-level-linux.sh --codex): $(printf '%s' "$cx_out" | tr '\n' ';')"
+  CODEX DRIFT (codex-setup.py --check; fix: $cx_fix): $(printf '%s' "$cx_out" | tr '\n' ';')"
     elif [ "$cx_rc" -ne 0 ]; then
       drift=$((drift + 1))
       drift_list="$drift_list
@@ -544,7 +549,7 @@ else
     cx_ver=$([ -n "$cx_vf" ] && head -1 "$cx_vf" | tr -d '\r')
     cx_list=$(codex plugin list --json -m dagonet 2>/dev/null </dev/null)
     cx_lrc=$?
-    cx_bad=$(printf '%s' "$cx_list" | python3 -c '
+    cx_bad=$(printf '%s' "$cx_list" | "$cx_py3" -c '
 import json, sys
 want = sys.argv[1]
 try:
@@ -567,7 +572,7 @@ for n in ("cct", "cct-guards", "git-tools", "github-tools"):
     elif [ -n "$cx_bad" ]; then
       drift=$((drift + 1))
       drift_list="$drift_list
-  CODEX PLUGIN DRIFT (want $cx_ver; fix: bash scripts/install-user-level-linux.sh --codex): $(printf '%s' "$cx_bad" | tr '\n' ';')"
+  CODEX PLUGIN DRIFT (want $cx_ver; fix: $cx_fix): $(printf '%s' "$cx_bad" | tr '\n' ';')"
     fi
     if [ -f "$cx_py" ] && [ -f "${cx_py%/codex-setup.py}/linux/codex-root.sh" ]; then
       . "${cx_py%/codex-setup.py}/linux/codex-root.sh"
@@ -578,7 +583,7 @@ for n in ("cct", "cct-guards", "git-tools", "github-tools"):
     if [ "$cx_rrc" -eq 1 ]; then
       drift=$((drift + 1))
       drift_list="$drift_list
-  CODEX ROOT HOOKS: ${CODEX_ROOT_PATH:-/etc/codex/hooks.json} is absent or differs from what codex-setup.py installs, so no Codex rule runs. $(printf '%s' "$CODEX_ROOT_STEPS" | tr '\n' ' ')"
+  CODEX ROOT HOOKS: ${CODEX_ROOT_PATH:-/etc/codex/hooks.json} is absent or differs from what codex-setup.py installs, so no Codex rule runs. $(printf '%s' "$CODEX_ROOT_STEPS" | tr '\n' ' ') (the temp hooks file named there is kept for the sudo / Copy-Item line; delete it after running that)"
     elif [ "$cx_rrc" -ne 0 ]; then
       drift=$((drift + 1))
       drift_list="$drift_list

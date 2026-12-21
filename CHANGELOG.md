@@ -51,8 +51,8 @@ What `codex-setup.py` does not do:
 Windows:
 - A Codex home or Git path that holds an apostrophe (`'` or U+2018 to U+201B) is refused with exit 2 (it makes a hook command that does not run). That also stops `apply` and `--check`.
 - The SessionEnd hook's timeout is clamped by Codex to 3 s (measured on the PC).
-- A typographic quote in the temp path through a cp1252 pipe fails loudly with exit 2 and leaves the temp file behind.
-- `; exit $LASTEXITCODE` was measured through `powershell -Command` only; with `bash.exe` missing it may give exit code 0 (not measured).
+- A typographic quote in the temp path through a cp1252 pipe fails loudly with exit 2.
+- The command sets exit code 2 first (`$LASTEXITCODE = 2; & ... ; exit $LASTEXITCODE`), so a missing `bash.exe` blocks; measured only through `powershell -Command`, the missing-bash case is to be measured in the Windows smoke.
 - There is no Windows installer for the Codex side (the design planned a PowerShell `--codex` part): on the PC run `codex-setup.py` directly. The `codex-setup` rows of the hook suite skip on Git Bash (M2).
 
 ### Downstream migration

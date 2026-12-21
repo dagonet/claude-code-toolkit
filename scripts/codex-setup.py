@@ -217,7 +217,7 @@ def parse_toml(text, what):
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
-        raise SetupError(f"{what} does not parse: {exc}") from None
+        raise SetupError(f"{what} does not parse ({exc}); fix that line, or move the file aside and rerun") from None
 
 
 def dig(d, path):
@@ -270,12 +270,13 @@ def desired_config(existing, roots):
             appends.append(header + nl + body)
             continue
         if not isinstance(have, dict) or not at:
-            raise SetupError(f"config.toml defines {'.'.join(path)} other than as the table {header} "
-                             "(inline, dotted or spelled differently); rewrite it as that table or remove it")
+            raise SetupError(f"config.toml defines {'.'.join(path)}, but no line is exactly {header} (an inline or dotted "
+                             "form, or a trailing comment or other spelling on the header); write the header as "
+                             "that exact line, with any comment on its own line, and rerun")
         extra = sorted(set(have) - {key})
         if extra:
-            raise SetupError(f"config.toml: {header} holds keys the toolkit does not own ({', '.join(extra)}); "
-                             "move them out or remove the table")
+            raise SetupError(f"config.toml: {header} holds keys besides {key} ({', '.join(extra)}); "
+                             "codex-setup rewrites that table's body, so delete those keys from it (or the whole table) and rerun")
         i = at[0]
         j = next((k for k in range(i + 1, len(lines)) if is_header(lines[k])), len(lines))
         while j - 1 > i and (not lines[j - 1].strip() or lines[j - 1].lstrip().startswith("#")):
@@ -307,13 +308,13 @@ home=@HOME@
 event=${1:-}
 refuse() {
   if [ "$event" = PreToolUse ]; then
-    echo "toolkit rules not found: $1 (run codex-setup.py, restart the session)" >&2
+    echo "toolkit rules not found: $1 (${2:-run codex-setup.py, restart the session})" >&2
     exit 2
   fi
-  echo "codex-setup: toolkit rules not found ($1); the $event hook was skipped" >&2
+  echo "codex-setup: toolkit rules not found ($1; ${2:-run codex-setup.py}); the $event hook was skipped" >&2
   exit 0
 }
-command -v python3 >/dev/null 2>&1 || refuse "python3 is not on PATH"
+command -v python3 >/dev/null 2>&1 || refuse "python3 is not on PATH" "install Python 3 or put it on PATH, restart the session"
 re='^[0-9]+(\.[0-9]+)*$'
 best=$(for f in "$home"/plugins/cache/dagonet/cct/*/hooks/codex-launch.py; do
   v=${f%/hooks/codex-launch.py}; v=${v##*/}
@@ -354,12 +355,12 @@ def refuse_quotes(home, bash, nt=None):
 
 def root_hooks_text(home, bash="bash", nt=None):
     """On Windows Codex runs a hook command through PowerShell (M13), so: & '<bash>' '<shim>' <Event>; exit
-    $LASTEXITCODE (without it PowerShell turns the shim's exit 2 into 1), forward slashes; elsewhere
-    bash <shim> <Event>."""
+    $LASTEXITCODE (without it PowerShell turns the shim's exit 2 into 1), forward slashes, led by
+    $LASTEXITCODE = 2 so that a missing bash.exe blocks instead of exiting 0; elsewhere bash <shim> <Event>."""
     shim = str(Path(home) / "cct" / "launch.sh")
     if os.name == "nt" if nt is None else nt:
         refuse_quotes(home, bash, True)
-        run, end = "& " + " ".join(ps_quote(x.replace("\\", "/")) for x in (bash, shim)), "; exit $LASTEXITCODE"
+        run, end = "$LASTEXITCODE = 2; & " + " ".join(ps_quote(x.replace("\\", "/")) for x in (bash, shim)), "; exit $LASTEXITCODE"
     else:
         run, end = f"{shlex.quote(bash)} {shlex.quote(shim)}", ""
     hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{run} {ev}{end}",
@@ -372,15 +373,19 @@ def print_root_steps(home, bash="bash", nt=None):
     nt = os.name == "nt" if nt is None else nt
     text = root_hooks_text(home, bash, nt)
     fd, tmp = tempfile.mkstemp(prefix="cct-codex-hooks-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-    if nt:
-        print("Run in an elevated PowerShell:")
-        print(f"  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; "
-              f"Copy-Item {ps_quote(tmp)} \"$env:ProgramData\\OpenAI\\Codex\\hooks.json\"")
-    else:
-        print("Run in a real terminal (sudo needs a tty):")
-        print(f"  sudo install -D -m 644 {shlex.quote(tmp)} /etc/codex/hooks.json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        if nt:
+            print("Run in an elevated PowerShell:")
+            print(f"  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; "
+                  f"Copy-Item {ps_quote(tmp)} \"$env:ProgramData\\OpenAI\\Codex\\hooks.json\"")
+        else:
+            print("Run in a real terminal (sudo needs a tty):")
+            print(f"  sudo install -D -m 644 {shlex.quote(tmp)} /etc/codex/hooks.json")
+    except BaseException:
+        os.unlink(tmp)  # the instructions never reached the user, so nothing names this file
+        raise
 
 
 # ---- the plan: every managed file, desired content -----------------------------------------------
