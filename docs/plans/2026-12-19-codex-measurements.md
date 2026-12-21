@@ -121,3 +121,21 @@ PC helper 2026-12-21, Codex 0.179.0, Windows 11, a throwaway `CODEX_HOME`, logge
   the PC.
 - So `codex-setup.py` finds `<Git>\bin\bash.exe` from git on PATH, writes the root hooks command as
   `& '<bash>' '<shim>' <Event>` on Windows, and pins the cct temp root to `cygpath -w /tmp` + `\cct-<UID>`.
+
+## M14 (Task 9 PC end-to-end trial)
+
+PC helper 2026-12-21, Codex 0.179.0, Windows PowerShell 5.1 and pwsh 7.7.1.
+
+- **A.** The printed Windows command works: a guard-denied push is blocked with the refusal text verbatim on stderr,
+  an allowed `git status` is rc 0, non-ASCII stdin arrives intact, `--print-root-steps` is byte-identical from Git Bash
+  and PowerShell, and `--git-root` is remembered (`--check` rc 0 without the flag).
+- **B. Exit code.** Through `powershell -Command "& '<bash>' '<shim>' PreToolUse"` the shim's exit 2 becomes **1** in
+  PS 5.1 and pwsh 7. With `; exit $LASTEXITCODE` appended it stays **2** in both; rc 0 stays 0.
+- **C. ASCII apostrophe.** A home `...\O'Brien` gives the correctly PowerShell-escaped
+  `'...O''Brien/cct/launch.sh'`, but PowerShell passes it unquoted (no space) to bash.exe and the MSYS argument parser
+  treats `'` as a quote: the apostrophe vanishes and the Event merges into the path, rc 127, the hook does not run.
+- **D. (review, not measured on the PC.)** PowerShell treats the typographic quotes U+2018-U+201B as single quotes
+  too; left undoubled they are a parse error and the hook does not run.
+- So every Windows root hooks command ends in `; exit $LASTEXITCODE`, and `codex-setup.py` refuses (exit 2) a Codex
+  home or Git bash path that holds `'` or one of U+2018-U+201B. The `Copy-Item` temp path in `--print-root-steps` is
+  only read by PowerShell, so it keeps the doubling (typographic quotes included).

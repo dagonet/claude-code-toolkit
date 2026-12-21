@@ -19,7 +19,8 @@ CCT_MARKETPLACE (environment) replaces the marketplace source given to `codex pl
 add` (default dagonet/claude-code-toolkit; a local checkout path works for trials).
 Exit 0 = in sync / applied, 1 = drift (or a failed plugin install), 2 = usage or input error.
 On Windows the hooks call Git's <Git>\bin\bash.exe (found from git on PATH, never from the bash on PATH) in
-PowerShell syntax, the shell Codex runs hook commands with there.
+PowerShell syntax, the shell Codex runs hook commands with there. A Codex home or Git path with an apostrophe
+(' or a typographic one) is refused: such a hook command would not run.
 Stdlib only, Python 3.11+. Never prints environment values.
 """
 import copy
@@ -161,10 +162,11 @@ def agents_md(bash="bash"):
 
 # ---- config.toml ----------------------------------------------------------------------------------
 
-def bash_exe(nt=None):
+def bash_exe(nt=None, stop=None):
     """The bash the hooks, the temp-root probe and the rendering call: plain `bash` on Linux; on Windows Git's
     wrapper <Git>\\bin\\bash.exe, found by walking up from git on PATH. Not the bash on PATH: from PowerShell
-    that is WSL's, and Git's usr\\bin\\bash.exe lacks /usr/bin on PATH there; the wrapper puts it first (M13)."""
+    that is WSL's, and Git's usr\\bin\\bash.exe lacks /usr/bin on PATH there; the wrapper puts it first (M13).
+    `stop` ends the walk at that folder (the tests' fake tree; a host's own /bin/bash.exe is then never reached)."""
     if not (os.name == "nt" if nt is None else nt):
         return "bash"
     git = shutil.which("git")
@@ -173,6 +175,8 @@ def bash_exe(nt=None):
     for d in [Path(git).parent, *Path(git).parent.parents]:
         if (d / "bin" / "bash.exe").is_file():
             return str(d / "bin" / "bash.exe")
+        if stop is not None and d == Path(stop):
+            break
     raise SetupError(f"no bin\\bash.exe in any folder above {git}; install Git for Windows")
 
 
@@ -325,29 +329,51 @@ def shim_text(home):
     return SHIM.replace("@MARK@", SHIM_MARK).replace("@HOME@", shlex.quote(str(home)))
 
 
+PS_QUOTES = "'\u2018\u2019\u201a\u201b"  # PowerShell reads the typographic ones as single quotes too
+
+
 def ps_quote(s):
-    """A PowerShell single-quoted literal: any ' doubled."""
-    return "'" + s.replace("'", "''") + "'"
+    """A PowerShell single-quoted literal: any ' (or typographic quote) doubled."""
+    for q in PS_QUOTES:
+        s = s.replace(q, q + q)
+    return "'" + s + "'"
+
+
+def refuse_quotes(home, bash, nt=None):
+    """Windows only: no hook command can carry a path with an apostrophe. PowerShell hands a doubled ' to bash.exe
+    unquoted when the path has no space, and the MSYS argument parser then drops it and merges the arguments
+    (measured 2026-12-21: rc 127, the hook does not run, so no rule runs)."""
+    if not (os.name == "nt" if nt is None else nt):
+        return
+    for what, path, fix in (("Codex home", home, "use a Codex home without one"),
+                            ("Git bash", bash, "install Git for Windows in a folder without one")):
+        if any(q in str(path) for q in PS_QUOTES):
+            raise SetupError(f"the {what} path contains an apostrophe, which Windows hook commands cannot pass to "
+                             f"bash; {fix}")
 
 
 def root_hooks_text(home, bash="bash", nt=None):
-    """On Windows Codex runs a hook command through PowerShell (M13), so: & '<bash>' '<shim>' <Event>, forward
-    slashes; elsewhere bash <shim> <Event>."""
+    """On Windows Codex runs a hook command through PowerShell (M13), so: & '<bash>' '<shim>' <Event>; exit
+    $LASTEXITCODE (without it PowerShell turns the shim's exit 2 into 1), forward slashes; elsewhere
+    bash <shim> <Event>."""
     shim = str(Path(home) / "cct" / "launch.sh")
     if os.name == "nt" if nt is None else nt:
-        run = "& " + " ".join(ps_quote(x.replace("\\", "/")) for x in (bash, shim))
+        refuse_quotes(home, bash, True)
+        run, end = "& " + " ".join(ps_quote(x.replace("\\", "/")) for x in (bash, shim)), "; exit $LASTEXITCODE"
     else:
-        run = f"{shlex.quote(bash)} {shlex.quote(shim)}"
-    hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{run} {ev}", "timeout": ROOT_TIMEOUT}]}]
+        run, end = f"{shlex.quote(bash)} {shlex.quote(shim)}", ""
+    hooks = {ev: [{"matcher": "*", "hooks": [{"type": "command", "command": f"{run} {ev}{end}",
+                                              "timeout": ROOT_TIMEOUT}]}]
              for ev in EVENTS}
     return json.dumps({"hooks": hooks}, indent=2) + "\n"
 
 
 def print_root_steps(home, bash="bash", nt=None):
     nt = os.name == "nt" if nt is None else nt
+    text = root_hooks_text(home, bash, nt)
     fd, tmp = tempfile.mkstemp(prefix="cct-codex-hooks-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(root_hooks_text(home, bash, nt))
+        fh.write(text)
     if nt:
         print("Run in an elevated PowerShell:")
         print(f"  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; "
@@ -496,6 +522,7 @@ def main(argv):
             git_root = Path(stored) if stored else Path.home() / "git"
         git_root = git_root.expanduser().absolute()
         bash = bash_exe()
+        refuse_quotes(home, bash)
         if do_root:
             print_root_steps(home, bash)
             return 0

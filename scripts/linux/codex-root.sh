@@ -9,10 +9,10 @@
 # Either way CODEX_ROOT_PATH holds the root file that was read.
 # The root file is /etc/codex/hooks.json, or on Windows (uname MINGW*/MSYS*/CYGWIN*; Git Bash) the file under
 # %ProgramData%\OpenAI\Codex, whose temp file the printed elevated-PowerShell line names (Copy-Item '<temp>',
-# a PowerShell literal: any ' in it doubled).
+# a PowerShell literal: any ' or typographic quote U+2018..U+201B in it doubled).
 # CCT_CODEX_ROOT_HOOKS replaces the root path on either; tests point it at a temp file.
 codex_root_check() {
-  local py=$1 os=${2:-$(uname -s)} root tmp pd
+  local py=$1 os=${2:-$(uname -s)} root tmp pd q
   case "$os" in
     MINGW* | MSYS* | CYGWIN*)
       pd=${ProgramData:-${PROGRAMDATA:-}}
@@ -29,6 +29,7 @@ codex_root_check() {
     MINGW* | MSYS* | CYGWIN*)
       tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n "s#^.*Copy-Item '\\(\\([^']\\|''\\)*\\)' .*\$#\\1#p" | tail -n 1)
       tmp=${tmp//\'\'/\'}
+      for q in $'\342\200\230' $'\342\200\231' $'\342\200\232' $'\342\200\233'; do tmp=${tmp//"$q$q"/"$q"}; done # U+2018..U+201B
       [ -z "$tmp" ] || tmp=$(cygpath -u "$tmp" 2>/dev/null || printf '%s' "$tmp") ;;
     *)
       tmp=$(printf '%s\n' "$CODEX_ROOT_STEPS" | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p' | tail -n 1)

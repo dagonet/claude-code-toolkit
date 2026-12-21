@@ -15117,17 +15117,18 @@ except m.SetupError as e: print(e)' "$CST/win/bad/bash" | grep -c 'not guessed')
 except m.SetupError as e: print(e)' "$CST/win/bad/bash" | grep -c '\\cct-')"
   # 3. which bash the hooks call
   # Git's wrapper <Git>/bin/bash.exe, found from git (cmd/ or mingw64/bin/), never from the bash on PATH (M13 A-D)
-  mkdir -p "$CST/win/Git/cmd" "$CST/win/Git/mingw64/bin" "$CST/win/lone"; : > "$CST/win/Git/bin/bash.exe"
-  for cs_f in "$CST/win/Git/cmd/git" "$CST/win/Git/mingw64/bin/git" "$CST/win/lone/git"; do printf '#!/bin/sh\nexit 0\n' > "$cs_f"; chmod +x "$cs_f"; done
+  # stop/lone has git and no bin/bash.exe up to the stop root; win/bin/bash.exe above it stands for a host's /bin/bash.exe
+  mkdir -p "$CST/win/Git/cmd" "$CST/win/Git/mingw64/bin" "$CST/win/stop/lone" "$CST/win/bin"; : > "$CST/win/Git/bin/bash.exe"; : > "$CST/win/bin/bash.exe"
+  for cs_f in "$CST/win/Git/cmd/git" "$CST/win/Git/mingw64/bin/git" "$CST/win/stop/lone/git"; do printf '#!/bin/sh\nexit 0\n' > "$cs_f"; chmod +x "$cs_f"; done
   cs_bx() { cs_py 'os.environ["PATH"] = sys.argv[2]
-try: print(m.bash_exe(True))
-except m.SetupError as e: print("ERR", e)' "$1"; } # <PATH> -> the Windows bash, or ERR <message>
+try: print(m.bash_exe(True, *sys.argv[3:]))
+except m.SetupError as e: print("ERR", e)' "$@"; } # <PATH> [stop root] -> the Windows bash, or ERR <message>
   expect "codex-setup: on Windows the bash is <Git>/bin/bash.exe found from git under cmd/ or mingw64/bin/, a WSL bash first on PATH ignored" \
     "$CST/win/Git/bin/bash.exe|$CST/win/Git/bin/bash.exe" \
     "$(cs_bx "$CST/win/Windows/System32:$CST/win/Git/cmd:$CSP")|$(cs_bx "$CST/win/Windows/System32:$CST/win/Git/mingw64/bin:$CSP")"
   expect "codex-setup: on Linux the bash stays bare" "bash" "$(cs_py 'print(m.bash_exe(False))')"
-  expect "codex-setup: on Windows no git on PATH, or no bin/bash.exe above it, is refused (no guess)" "1|1" \
-    "$(cs_bx "$CST/win/Windows/System32:$CST/nocodex" | grep -c '^ERR .*no git on PATH')|$(cs_bx "$CST/win/lone:$CSP" | grep -c '^ERR .*bash\.exe')"
+  expect "codex-setup: on Windows no git on PATH, or no bin/bash.exe from git up to the stop root (one above it, as a host's /bin/bash.exe, is not taken), is refused (no guess)" "1|1" \
+    "$(cs_bx "$CST/win/Windows/System32:$CST/nocodex" | grep -c '^ERR .*no git on PATH')|$(cs_bx "$CST/win/stop/lone:$CSP" "$CST/win/stop" | grep -c '^ERR .*bash\.exe')"
   expect "codex-setup: codex-setup.py exits 2 when the Windows bash cannot be found" "2" \
     "$(cs_py 'os.environ["PATH"] = sys.argv[2]; bx = m.bash_exe; m.bash_exe = lambda nt=None: bx(True)
 print(m.main(["x", "--codex-home", sys.argv[3], "--check"]))' "$CST/nocodex" "$CST/c22" | tail -n 1)"
@@ -15137,18 +15138,33 @@ cmd = json.loads(m.root_hooks_text(Path(a[0]), a[1] or "bash", (a[2] == "nt") if
 print(cmd)' "$@"; }
   expect "codex-setup: Linux root hooks command stays bash <shlex-quoted shim> <Event>" "bash /h/cct/launch.sh PreToolUse|bash '/h o/cct/launch.sh' PreToolUse" \
     "$(cs_cmd /h)|$(cs_cmd '/h o' bash linux)"
-  expect "codex-setup: Windows root hooks command is PowerShell: & '<bash>' '<shim>' <Event>, forward slashes, path with a space" \
-    "& 'C:/Program Files/Git/bin/bash.exe' 'C:/Users/u/.codex/cct/launch.sh' SessionEnd" \
+  expect "codex-setup: Windows root hooks command is PowerShell: & '<bash>' '<shim>' <Event>; exit \$LASTEXITCODE (the shim's exit 2 stays 2), forward slashes, path with a space" \
+    "& 'C:/Program Files/Git/bin/bash.exe' 'C:/Users/u/.codex/cct/launch.sh' SessionEnd; exit \$LASTEXITCODE" \
     "$(cs_cmd 'C:\Users\u\.codex' 'C:\Program Files\Git\bin\bash.exe' nt SessionEnd)"
-  expect "codex-setup: Windows root hooks command doubles an apostrophe in either path" \
-    "& 'C:/Program Files/O''Neil Git/bin/bash.exe' 'C:/Users/O''Brien/.codex/cct/launch.sh' PreToolUse" \
-    "$(cs_cmd "C:\\Users\\O'Brien\\.codex" "C:\\Program Files\\O'Neil Git\\bin\\bash.exe" nt)"
-  mkdir -p "$CST/it's"
+  cs_rf() { # <home> <bash> <nt|linux> -> ERR <message> when the root hooks text is refused, else its PreToolUse command
+    cs_py 'try: print(json.loads(m.root_hooks_text(Path(sys.argv[2]), sys.argv[3], sys.argv[4] == "nt"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+except m.SetupError as e: print("ERR", e)' "$@"; }
+  expect "codex-setup: Windows root hooks text is refused when the codex home or the bash path holds an ASCII apostrophe (MSYS drops it: the hook would not run)" "1|1" \
+    "$(cs_rf "C:\\Users\\O'Brien\\.codex" 'C:\Program Files\Git\bin\bash.exe' nt | grep -c '^ERR the Codex home path contains an apostrophe.*cannot pass to bash')|$(cs_rf 'C:\Users\u\.codex' "C:\\Program Files\\O'Neil Git\\bin\\bash.exe" nt | grep -c '^ERR the Git bash path contains an apostrophe.*cannot pass to bash')"
+  CS_N=0; for cs_q in $'\342\200\230' $'\342\200\231' $'\342\200\232' $'\342\200\233'; do # U+2018..U+201B: PowerShell reads each as a single quote
+    CS_N=$((CS_N + $(cs_rf "C:\\Users\\O${cs_q}Brien\\.codex" 'C:\Git\bin\bash.exe' nt | grep -c '^ERR the Codex home path contains an apostrophe')))
+  done
+  expect "codex-setup: Windows root hooks text is refused for each typographic quote U+2018..U+201B in the codex home, and for one in the bash path" "4|1" \
+    "$CS_N|$(cs_rf 'C:\Users\u\.codex' "C:\\O"$'\342\200\231'"Neil\\bin\\bash.exe" nt | grep -c '^ERR the Git bash path contains an apostrophe')"
+  expect "codex-setup: Linux keeps a home with an apostrophe (shlex-quoted, no refusal)" "bash '/h/O'\"'\"'Brien/cct/launch.sh' PreToolUse" "$(cs_rf "/h/O'Brien" bash linux)"
+  expect "codex-setup: codex-setup.py exits 2 with that message on Windows and writes nothing when the codex home holds an apostrophe" "2|1|no" \
+    "$(CS_O=$(cs_py 'm.bash_exe = lambda nt=None: "C:/Git/bin/bash.exe"; rq = m.refuse_quotes; m.refuse_quotes = lambda h, b, nt=None: rq(h, b, True)
+print(m.main(["x", "--codex-home", sys.argv[2]]))' "$CST/c'q"); printf '%s|%s' "$(printf '%s\n' "$CS_O" | tail -n 1)" "$(printf '%s\n' "$CS_O" | grep -c '^codex-setup: the Codex home path contains an apostrophe')")|$([ -e "$CST/c'q" ] && echo yes || echo no)"
+  mkdir -p "$CST/it's" "$CST/it"$'\342\200\231'"s"
   CS_O=$(cs_py 'import tempfile; tempfile.tempdir = sys.argv[2]; m.print_root_steps(Path("/h"), "C:/Git/bin/bash.exe", True)' "$CST/it's")
   CS_RT=$(ls "$CST/it's"/cct-codex-hooks-*.json 2>/dev/null | head -n 1)
   expect "codex-setup: Windows --print-root-steps Copy-Item literal doubles an apostrophe; its file holds the PowerShell commands" "1|1" \
-    "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it''s/cct-codex-hooks-")|$(grep -c "\"& 'C:/Git/bin/bash.exe' '/h/cct/launch.sh' PreToolUse\"" "$CS_RT" 2>&1)"
+    "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it''s/cct-codex-hooks-")|$(grep -cF "\"& 'C:/Git/bin/bash.exe' '/h/cct/launch.sh' PreToolUse; exit \$LASTEXITCODE\"" "$CS_RT" 2>&1)"
   rm -f "$CS_RT"
+  CS_O=$(cs_py 'import tempfile; tempfile.tempdir = sys.argv[2]; m.print_root_steps(Path("/h"), "C:/Git/bin/bash.exe", True)' "$CST/it"$'\342\200\231'"s")
+  expect "codex-setup: Windows --print-root-steps Copy-Item literal doubles a typographic quote (U+2019) too" "1" \
+    "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it"$'\342\200\231\342\200\231'"s/cct-codex-hooks-")"
+  rm -f "$CST/it"$'\342\200\231'"s"/cct-codex-hooks-*.json
   printf '#!/bin/bash\necho used >> "%s/bashlog"\nexec /bin/bash "$@"\n' "$CST" > "$CST/win/bash-log"; chmod +x "$CST/win/bash-log"; rm -f "$CST/bashlog"
   cs_py 'm.agents_md(sys.argv[2])' "$CST/win/bash-log" >/dev/null
   expect "codex-setup: the linux-render call uses the same bash" "1" "$(grep -c used "$CST/bashlog" 2>/dev/null)"
@@ -15199,16 +15215,20 @@ print(cmd)' "$@"; }
   expect "codex-root: Windows with neither ProgramData nor PROGRAMDATA set (no override) is exit 2 with a plain message, no guessed path" \
     "2|ProgramData is not set; cannot locate the machine-level hooks.json" \
     "$(bash -c 'unset ProgramData PROGRAMDATA CCT_CODEX_ROOT_HOOKS; . "$1"; codex_root_check "$2" MINGW64_NT-10.0; echo "$?|$CODEX_ROOT_STEPS"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py")"
-  mkdir -p "$CST/rw/it's"
-  CS_RWQ="$CST/rw/it's/new.json" python3 -c 'import os, sys
-t = os.environ["CS_RWQ"]
-line = "  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; Copy-Item \x27" + t.replace("\x27", "\x27\x27") + "\x27 \"$env:ProgramData\\OpenAI\\Codex\\hooks.json\""
-open(sys.argv[1], "w").write("open(%r, \"w\").write(\"NEW\\n\")\nprint(\"Run in an elevated PowerShell:\")\nprint(%r)\n" % (t, line))' "$CST/rw/fakeq.py"
-  expect "codex-root: Windows reads a Copy-Item temp path holding a doubled apostrophe back (in sync, temp file removed)" "0|gone" \
-    "$(CCT_CODEX_ROOT_HOOKS="$CST/rw/same.json" bash -c '. "$1"; codex_root_check "$2" MINGW64_NT-10.0; echo "$?|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fakeq.py" "$CST/rw/it's/new.json")"
+  crq() { # <quote character> -> "rc|temp file kept or gone" for a Copy-Item temp path holding that quote, doubled as PowerShell needs
+    mkdir -p "$CST/rw/it${1}s"
+    CS_RWQ="$CST/rw/it${1}s/new.json" CS_Q="$1" python3 -c 'import os, sys
+t, q = os.environ["CS_RWQ"], os.environ["CS_Q"]
+line = "  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; Copy-Item \x27" + t.replace(q, q + q) + "\x27 \"$env:ProgramData\\OpenAI\\Codex\\hooks.json\""
+open(sys.argv[1], "w", encoding="utf-8").write("import sys\nsys.stdout.reconfigure(encoding=\"utf-8\")\nopen(%r, \"w\").write(\"NEW\\n\")\nprint(\"Run in an elevated PowerShell:\")\nprint(%r)\n" % (t, line))' "$CST/rw/fakeq.py"
+    CCT_CODEX_ROOT_HOOKS="$CST/rw/same.json" bash -c '. "$1"; codex_root_check "$2" MINGW64_NT-10.0; echo "$?|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fakeq.py" "$CST/rw/it${1}s/new.json"
+  }
+  expect "codex-root: Windows reads a Copy-Item temp path holding a doubled apostrophe back (in sync, temp file removed)" "0|gone" "$(crq "'")"
+  expect "codex-root: Windows reads a Copy-Item temp path holding a doubled typographic quote (U+2018..U+201B) back (in sync, temp file removed)" "0|gone|0|gone|0|gone|0|gone" \
+    "$(crq $'\342\200\230')|$(crq $'\342\200\231')|$(crq $'\342\200\232')|$(crq $'\342\200\233')"
   expect "codex-root: Linux still reads /etc/codex/hooks.json by default and cannot parse the PowerShell line (exit 2)" "2|/etc/codex/hooks.json|1|kept" "$(env -u CCT_CODEX_ROOT_HOOKS ProgramData="$CST/rw/pd" bash -c 'unset CCT_CODEX_ROOT_HOOKS; . "$1"; codex_root_check "$2" Linux; rc=$?; echo "$rc|$CODEX_ROOT_PATH|$(printf "%s" "$CODEX_ROOT_STEPS" | grep -c "Copy-Item")|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py" "$CS_RWT")"
 else
-  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 83
+  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 88
 fi
 # ---- end codex-setup
 
