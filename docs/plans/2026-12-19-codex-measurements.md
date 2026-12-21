@@ -139,3 +139,4 @@ PC helper 2026-12-21, Codex 0.179.0, Windows PowerShell 5.1 and pwsh 7.7.1.
 - So every Windows root hooks command ends in `; exit $LASTEXITCODE`, and `codex-setup.py` refuses (exit 2) a Codex
   home or Git bash path that holds `'` or one of U+2018-U+201B. The `Copy-Item` temp path in `--print-root-steps` is
   only read by PowerShell, so it keeps the doubling (typographic quotes included).
+- **E. SessionEnd timeout.** Codex clamps the SessionEnd hook's timeout to 3 s, whatever the root file sets.

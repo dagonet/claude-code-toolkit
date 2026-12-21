@@ -119,7 +119,8 @@ Since v7.3.0 the same guard rails run in [OpenAI Codex](https://github.com/opena
 
 - **Linux:** `bash scripts/install-user-level-linux.sh --codex`, then the `sudo install ...` line it prints. Repos outside `~/git`: run `python3 scripts/codex-setup.py --git-root DIR` once first; it is remembered (the installer passes no `--git-root`).
 - **Windows PC:** from Git Bash, `python scripts/codex-setup.py --git-root <your repos folder>` (remembered, so later runs and `--check` need no flag), then `python scripts/codex-setup.py --print-root-steps` and run the elevated PowerShell `Copy-Item` line it prints. A Codex home or Git folder with an apostrophe in its path is refused (a Windows hook command cannot pass one to bash).
-- Never approve the cct/dagonet plugins' own hooks in Codex's `/hooks` and never start Codex with `--dangerously-bypass-hook-trust`: on Windows every tool call is then blocked (with or without the root file), on Linux each rule runs twice. Without the root file no Codex rule runs; the drift probe reports it.
+- Never approve the cct/dagonet plugins' own hooks in Codex's `/hooks` and never start Codex with `--dangerously-bypass-hook-trust`: on Windows every tool call is then blocked (with or without the root file), on Linux, with the root file installed, each rule runs twice. Without the root file no Codex rule runs; the drift probe reports it.
+- To remove Codex support, delete the machine-level `hooks.json` first: while it is there and the plugins are gone, Codex refuses every tool call.
 - `bash scripts/verify-user-level-drift.sh` gains a Codex section on a machine that has `codex`: the setup check, the four Codex plugins at the release version and the machine-level `hooks.json`.
 
 ## MCP server plugins
