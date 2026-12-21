@@ -220,7 +220,7 @@ The guards also run under OpenAI Codex. Two rows join the Hooks table in `docs/a
 - **The Codex launcher** (`hooks/codex-launch.py`) is called by the one machine-level `hooks.json` and runs the plugins' own registrations. A tool call that a rule refuses leaves as exit 2 with the reason on stderr.
 - **Which script applies** is `scripts/lib/codex-guards.txt`; consistency check 90 requires one line per registered hook script, and every `applies` line a `codex: <script> ...` row in `scripts/test-hooks.sh`. A `not enforced in Codex yet` line is a named gap (see the CHANGELOG's v7.3.0 section).
 - **Drift:** `scripts/verify-user-level-drift.sh` runs a Codex section only on a machine with `codex`. Absent or different machine-level `hooks.json` is drift, because then no Codex rule runs at all.
-- **Live smoke (release owner, once per release, user's go):** in a throwaway folder, one `codex exec` with the installed plugins and without `--dangerously-bypass-hook-trust` must block a marked command. Also check that a resumed session does not get its context twice and that the context arrives after a compaction.
+- **Live smoke (release owner, once per release, user's go):** in a throwaway folder, one `codex exec` with the installed plugins and without `--dangerously-bypass-hook-trust` must block a marked command. Also check that a resumed session does not get its context twice, that the context arrives after a compaction, and that a full-size context arrives intact.
 
 ## For the release owner
 

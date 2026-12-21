@@ -86,7 +86,7 @@ Optional: copy [`user-level-reference/CLAUDE.md`](user-level-reference/CLAUDE.md
 Its Platform section assumes Windows with Git Bash, so adapt it on macOS and Linux (the Linux installer below does).
 Its `settings.json` needs merging, not copying: see [`user-level-reference/README.md`](user-level-reference/README.md).
 
-- **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (`scripts/codex-setup.py`; it prints the one `sudo` line that installs the machine-level hooks file, the installer never runs sudo). On Windows run `python scripts/codex-setup.py --git-root <your repos folder>` (the git root is remembered, so later runs and `--check` need no flag): the hooks then call Git's `bin\bash.exe`, and `python scripts/codex-setup.py --print-root-steps` prints the elevated PowerShell line that installs the machine-level file. A Codex home or Git folder with an apostrophe in its path is refused (a Windows hook command cannot pass one to bash). `scripts/verify-user-level-drift.sh` checks the Codex side whenever `codex` is on PATH.
+- **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (see [Optional: OpenAI Codex](#optional-openai-codex)).
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
   `claude plugin marketplace add dagonet/claude-code-toolkit#v7.3.0 && claude plugin install cct@dagonet`
@@ -117,9 +117,9 @@ A plain `claude plugin update cct@dagonet` does not install any of them, and v7.
 
 Since v7.3.0 the same guard rails run in [OpenAI Codex](https://github.com/openai/codex). Codex trusts hooks only from a machine-level file, so there is one root step per machine, which the setup prints and never runs itself. Details and the named gaps are in the CHANGELOG's v7.3.0 section.
 
-- **Linux:** `bash scripts/install-user-level-linux.sh --codex`, then the `sudo install ...` line it prints.
-- **Windows PC:** from Git Bash, `python scripts/codex-setup.py --git-root G:/git`, then `python scripts/codex-setup.py --print-root-steps` and run the elevated PowerShell `Copy-Item` line it prints.
-- Never approve the cct plugins' own hooks in Codex's `/hooks` and never start Codex with `--dangerously-bypass-hook-trust`: the machine-level file already runs them, so every rule would run twice on Linux and every call would be blocked on Windows.
+- **Linux:** `bash scripts/install-user-level-linux.sh --codex`, then the `sudo install ...` line it prints. Repos outside `~/git`: run `python3 scripts/codex-setup.py --git-root DIR` once first; it is remembered (the installer passes no `--git-root`).
+- **Windows PC:** from Git Bash, `python scripts/codex-setup.py --git-root <your repos folder>` (remembered, so later runs and `--check` need no flag), then `python scripts/codex-setup.py --print-root-steps` and run the elevated PowerShell `Copy-Item` line it prints. A Codex home or Git folder with an apostrophe in its path is refused (a Windows hook command cannot pass one to bash).
+- Never approve the cct/dagonet plugins' own hooks in Codex's `/hooks` and never start Codex with `--dangerously-bypass-hook-trust`: on Windows every tool call is then blocked (with or without the root file), on Linux each rule runs twice. Without the root file no Codex rule runs; the drift probe reports it.
 - `bash scripts/verify-user-level-drift.sh` gains a Codex section on a machine that has `codex`: the setup check, the four Codex plugins at the release version and the machine-level `hooks.json`.
 
 ## MCP server plugins
