@@ -212,6 +212,16 @@ Three hooks, one rule: every pull request names a backlog item. See the three ro
 - **The follow-ups note** (`hooks/agent-result-notes.sh`) fires on a reviewer or tester report with a `Follow-ups:` block followed at once by a `- ` line; a blank line between the two breaks the block.
 - **Counters.** `scripts/self-review-count.py` counts `backlog_item_none` (commit and PR texts that carry an `Item: none` line; a lower bound, since `-F`/`--body-file` texts are not visible), `backlog_refusals` (`<mode>/<reason>`: the mode is read from the code path that prints the refusal, `file` or `issue`, and is `other` where a text can come from either mode or before the mode is known) and `followups` (reviewer or tester results with a non-empty block). Counts only; no refusal, commit or report text is stored.
 
+## Codex (v7.3.0)
+
+The guards also run under OpenAI Codex. Two rows join the Hooks table in `docs/architecture.md`:
+
+- **`hooks/codex-context.sh`** (SessionStart) prints `CLAUDE.md`, `.claude/project-instructions.md` and the unscoped `.claude/rules/*.md` as session context, only when the payload is Codex's. Silent under Claude, never blocks.
+- **The Codex launcher** (`hooks/codex-launch.py`) is called by the one machine-level `hooks.json` and runs the plugins' own registrations. A tool call that a rule refuses leaves as exit 2 with the reason on stderr.
+- **Which script applies** is `scripts/lib/codex-guards.txt`; consistency check 90 requires one line per registered hook script, and every `applies` line a `codex: <script> ...` row in `scripts/test-hooks.sh`. A `not enforced in Codex yet` line is a named gap (see the CHANGELOG's v7.3.0 section).
+- **Drift:** `scripts/verify-user-level-drift.sh` runs a Codex section only on a machine with `codex`. Absent or different machine-level `hooks.json` is drift, because then no Codex rule runs at all.
+- **Live smoke (release owner, once per release, user's go):** in a throwaway folder, one `codex exec` with the installed plugins and without `--dangerously-bypass-hook-trust` must block a marked command. Also check that a resumed session does not get its context twice and that the context arrives after a compaction.
+
 ## For the release owner
 
 **Keep the toolkit checkout on the tagged commit for as long as any consumer may be syncing; never switch its branch during a consumer sync.** `template_compute_status` resolves against the checkout's HEAD, not against any tag, so a checkout moved to a docs branch mid-sync makes the manifest record an untagged commit as `lastSynced` even when every file hash still matches the tagged build (`sync-template`'s v3.0.4 pre-step catches this — stops in case 4, rewrites to the tag commit in case 2 — but the safer fix is not to create the condition; penumbra).

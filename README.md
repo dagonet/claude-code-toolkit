@@ -78,7 +78,7 @@ Without `node`, six hooks do nothing: delegation, read-size capping and the Bash
 In Claude Code, once per machine (the same on Windows, macOS and Linux), then restart the session:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.2.1
+/plugin marketplace add dagonet/claude-code-toolkit#v7.3.0
 /plugin install cct@dagonet
 ```
 
@@ -89,7 +89,7 @@ Its `settings.json` needs merging, not copying: see [`user-level-reference/READM
 - **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (`scripts/codex-setup.py`; it prints the one `sudo` line that installs the machine-level hooks file, the installer never runs sudo). On Windows run `python scripts/codex-setup.py --git-root <your repos folder>` (the git root is remembered, so later runs and `--check` need no flag): the hooks then call Git's `bin\bash.exe`, and `python scripts/codex-setup.py --print-root-steps` prints the elevated PowerShell line that installs the machine-level file. A Codex home or Git folder with an apostrophe in its path is refused (a Windows hook command cannot pass one to bash). `scripts/verify-user-level-drift.sh` checks the Codex side whenever `codex` is on PATH.
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
-  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.2.1 && claude plugin install cct@dagonet`
+  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.3.0 && claude plugin install cct@dagonet`
   To add MCP server plugins (next section), install `uv` first and append `&& claude plugin install <name>@dagonet` for each. `uv` is present in cloud sessions, and PyPI and GitHub are reachable from them.
 - **Moving to a new release:** a pinned install does not advance by itself: `claude plugin marketplace update` and `claude plugin update cct@dagonet` leave it where it is.
   Note every `@dagonet` plugin in `claude plugin list`, run `claude plugin marketplace remove dagonet` (this uninstalls `cct` and every other `@dagonet` plugin), add the new `#tag` the same way, run `claude plugin install cct@dagonet`, then reinstall each noted plugin by name (details: [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md), *Later releases*)
@@ -112,6 +112,15 @@ Since v7.0.0 the `cct` plugin is the core. The parts that not every machine need
 | `claude plugin install <dotnet\|python\|rust\|java>-tools@dagonet` | The coder agent for that language (the first three also start their MCP server, below) |
 
 A plain `claude plugin update cct@dagonet` does not install any of them, and v7.0.0 took these parts out of `cct`: install each one you use by name. The old-to-new name map is in the CHANGELOG's v7.0.0 section.
+
+## Optional: OpenAI Codex
+
+Since v7.3.0 the same guard rails run in [OpenAI Codex](https://github.com/openai/codex). Codex trusts hooks only from a machine-level file, so there is one root step per machine, which the setup prints and never runs itself. Details and the named gaps are in the CHANGELOG's v7.3.0 section.
+
+- **Linux:** `bash scripts/install-user-level-linux.sh --codex`, then the `sudo install ...` line it prints.
+- **Windows PC:** from Git Bash, `python scripts/codex-setup.py --git-root G:/git`, then `python scripts/codex-setup.py --print-root-steps` and run the elevated PowerShell `Copy-Item` line it prints.
+- Never approve the cct plugins' own hooks in Codex's `/hooks` and never start Codex with `--dangerously-bypass-hook-trust`: the machine-level file already runs them, so every rule would run twice on Linux and every call would be blocked on Windows.
+- `bash scripts/verify-user-level-drift.sh` gains a Codex section on a machine that has `codex`: the setup check, the four Codex plugins at the release version and the machine-level `hooks.json`.
 
 ## MCP server plugins
 

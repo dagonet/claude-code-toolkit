@@ -2,7 +2,7 @@
 
 ## Now
 
-v7.2.1 (B-34, B-35: the self-review counter counts each sub-agent record once, and gains the rows the last reports asked for) is built and checked on `feat/v7.2.1` (reviews, the gate, the counter's own test and one count on the PC) and waits for the user's merge; its self-review report is `docs/self-review/2026-12-18.md`, and none of its items is applied. v7.2.0 is released (PR #229, 2026-12-13). Next: the hook suite on Windows (B-33; the search half of item 7 of the self-review of 2026-12-11 found nothing on 2026-12-16), then the items of the new report the user approves.
+v7.3.0 (OpenAI Codex support: `scripts/codex-setup.py`, the Linux installer's `--codex`, the Codex launcher and `codex-context` hook, a Codex section in the drift probe, Windows via `codex-setup.py`) is built on `feat/codex`; the version bump and documents are done and the release checks are pending (the gate, the parser matrix, the hook suite on the PC, one live Codex smoke run and the Windows no-bypass smoke, `/self-review`). The known gaps are in the CHANGELOG's v7.3.0 section; the carried code fixes are a separate batch. v7.2.1 is released (PR #231, 2026-12-19; its self-review report `docs/self-review/2026-12-18.md` has ten items that wait for the user's approval) and v7.2.0 before it (PR #229, 2026-12-13). Next: the hook suite on Windows (B-33), then the items of the report the user approves.
 
 ## Backlog
 
