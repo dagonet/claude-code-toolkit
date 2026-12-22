@@ -12,11 +12,14 @@
 _CX_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$_CX_DIR/json.sh"
 
-# cx_is_codex <payload> -- rc 0 when the payload is Codex's: the basename of
-# transcript_path, or of agent_transcript_path (a SubagentStop payload carries
-# only that one, M3), either separator, matches rollout-*.jsonl (M10). turn_id
-# is not used, SessionStart payloads have none.
+# cx_is_codex <payload> -- rc 0 when the payload is Codex's: the launcher
+# started this hook (CCT_CODEX_LAUNCHER=1; Codex may send transcript_path null),
+# or the basename of transcript_path, or of agent_transcript_path
+# (transcript_path may be missing on SubagentStop, M3), either separator,
+# matches rollout-*.jsonl (M10). turn_id is not used, SessionStart payloads have
+# none.
 cx_is_codex() {
+  [ "${CCT_CODEX_LAUNCHER:-}" = 1 ] && return 0
   json_fields "$1" transcript_path agent_transcript_path || return 1
   local _cx_t _cx_i
   for _cx_i in 0 1; do
@@ -52,15 +55,17 @@ _cx_lcdrive() {
 # access), and a drive letter in lower case. rc 3 when the answer would be
 # wrong: a cwd or path that starts with `//` (UNC: server and share are not
 # segments `..` may remove; on Linux `//x` is `/x`), a relative path with an
-# empty or relative cwd, a drive-relative path (`C:x`), or a `..` above the
-# root.
+# empty or relative cwd, a drive-relative path (`C:x`), a path that starts with
+# `/` under a cwd with a drive letter (Windows takes the cwd's drive), or a `..`
+# above the root.
 _cx_resolve() {
   local _cx_c=${1//\\//} _cx_p=${2//\\//} _cx_root _cx_s _cx_i
   local -a _cx_segs _cx_st=()
   case "$_cx_c" in //*) return 3 ;; esac
   case "$_cx_p" in
     //*) return 3 ;;
-    /* | [A-Za-z]:/*) ;;
+    /*) case "$_cx_c" in [A-Za-z]:*) return 3 ;; esac ;;
+    [A-Za-z]:/*) ;;
     [A-Za-z]:*) return 3 ;;
     *) [ -n "$_cx_c" ] || return 3
        _cx_p="${_cx_c%/}/$_cx_p" ;;
@@ -98,7 +103,7 @@ _cx_resolve() {
 # a header with an empty path, any other line starting with `***` in column 1
 # (an indented one is patch content, e.g. a comment banner), a cwd or path
 # starting with `//`, a relative path with no absolute cwd, a drive-relative
-# path, or a `..` above the root (M8, M9).
+# path, a `/` path under a drive-letter cwd, or a `..` above the root (M8, M9).
 cx_patch_paths() {
   json_fields "$1" cwd tool_input.command || return 3
   local _cx_cwd=${JF[0]} _cx_patch=${JF[1]} _cx_line _cx_raw _cx_p _cx_h _cx_begin=0 _cx_end=0 _cx_out=""

@@ -10,8 +10,9 @@
 
 [ -t 0 ] && exit 0
 IFS= read -r -d '' payload || :   # a builtin: no process is started on a Claude SessionStart
-# Cheap exit for Claude sessions: no JSON parser is started unless the payload could be Codex's.
-case $payload in *rollout-*) ;; *) exit 0 ;; esac
+# Cheap exit for Claude sessions: no JSON parser is started unless the payload could be Codex's. Under the launcher it
+# always is, also with transcript_path null.
+case $payload in *rollout-*) ;; *) [ "${CCT_CODEX_LAUNCHER:-}" = 1 ] || exit 0 ;; esac
 
 here=$(cd "$(dirname "$0")" && pwd) || exit 0
 . "$here/lib/codex.sh" 2>/dev/null || exit 0

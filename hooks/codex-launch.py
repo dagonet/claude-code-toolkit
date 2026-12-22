@@ -13,8 +13,8 @@ must not step aside for one), with CODEX_HOME set to the launcher's Codex home
 (Codex passes no CODEX* variable to hooks; model-floor.sh reads agents/ there)
 and with CLAUDE_PROJECT_DIR set by project_dir(); an inherited
 CLAUDE_PROJECT_DIR is dropped, it names another session's project. A payload
-with no cwd key on an event other than PreToolUse (SubagentStop has none, M3)
-starts that walk from the launcher's own working directory, which is Codex's.
+with no cwd key on an event other than PreToolUse (it may be missing on
+SubagentStop, M3) starts that walk from the launcher's own working directory, which is Codex's.
 
 Codex blocks a tool on exit 2 + stderr (measured); a JSON deny is not measured
 there. So on PreToolUse a registration's `permissionDecision: "deny"` or
@@ -23,7 +23,8 @@ events those answers are forwarded as JSON (exit 0). `additionalContext`
 values are joined by a blank line; on SessionStart and UserPromptSubmit the
 plain stdout of a registration that exited 0 is context too.
 
-Fail-closed on PreToolUse: no enabled plugin with a hooks.json, an unreadable
+Fail-closed on PreToolUse: no enabled `cct` plugin with a hooks.json (another
+plugin's rules do not stand in for its rules), an unreadable
 hooks.json, an invalid matcher, a payload without a string tool_name, a payload
 cwd that is not an existing absolute directory (UNC refused), no bash, a
 registration that times out, one with `"onFailure": "block"` that exits
@@ -49,6 +50,7 @@ PLAIN_CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit")
 ALIASES = {
     "apply_patch": ["Edit", "Write", "MultiEdit", "NotebookEdit"],
     "collaborationspawn_agent": ["Agent"],
+    "mcp__github_tools__github_pr_auto_merge": ["mcp__github-tools__github_pr_auto_merge"],
 }
 ACTIVE = None  # the registration process running now, killed with its tree on a signal
 
@@ -233,6 +235,9 @@ def main(home, event):
                 return rc
             continue
         sources.append((plugin, pdir, text))
+    if closed and "cct" not in [plugin for plugin, _, _ in sources]:
+        return problem(f"the cct plugin is not enabled or has no hooks.json under {home}, so its rules cannot run; "
+                       "enable the cct plugin again, or remove the machine-level hooks.json to use Codex without the rules")
     if not sources:
         return problem(f"no enabled {MARKETPLACE} toolkit plugin with a hooks.json under {home}")
 
@@ -247,7 +252,7 @@ def main(home, event):
         subjects = [name] + ALIASES.get(name, [])
 
     proj = None
-    if "cwd" not in payload and not closed:  # SubagentStop carries no cwd (M3): Codex's own cwd starts the walk
+    if "cwd" not in payload and not closed:  # may be missing on SubagentStop (M3): Codex's own cwd starts the walk
         proj = project_dir(os.getcwd())
     elif usable_cwd(payload.get("cwd")):
         proj = project_dir(payload["cwd"])
@@ -281,7 +286,9 @@ def main(home, event):
                     return res
                 continue
             if rc == 2:
-                sys.stderr.write(err)
+                # name the hook by its script and last word: `run-hook.sh deny-secret-reads`, `dispatch.sh bash`
+                name = " ".join(re.findall(r"[\w.-]+\.sh", command)[:1] + command.split()[-1:])
+                sys.stderr.write(err if err.strip() else f"BLOCKED by a {plugin} hook that gave no reason: {name}\n")
                 return 2
             if rc != 0:
                 why = "timed out" if rc is None else f"failed (exit {rc})"

@@ -140,3 +140,12 @@ PC helper 2026-12-21, Codex 0.179.0, Windows PowerShell 5.1 and pwsh 7.7.1.
   home or Git bash path that holds `'` or one of U+2018-U+201B. The `Copy-Item` temp path in `--print-root-steps` is
   only read by PowerShell, so it keeps the doubling (typographic quotes included).
 - **E. SessionEnd timeout.** Codex clamps the SessionEnd hook's timeout to 3 s, whatever the root file sets.
+
+## M15 (the root command with its exit-code prefix)
+
+PC helper, Windows PowerShell 5.1.26100 and PowerShell 7.7.1. Measured: the whole root command as `codex-setup.py`
+writes it, `$LASTEXITCODE = 2; & '<bash>' '<shim>' <Event>; exit $LASTEXITCODE`. Both shells gave the same answers:
+
+- An allowed command: exit 0.
+- A push to main: exit 2, the reason unchanged.
+- `bash.exe` missing: exit 2, so the call is blocked.

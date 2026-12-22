@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare an OpenAI Codex home for the toolkit: the one Codex-side install step.
+r"""Prepare an OpenAI Codex home for the toolkit: the one Codex-side install step.
 
   codex-setup.py [--codex-home DIR] [--git-root DIR] [--check] [--print-root-steps] [--help]
 
@@ -213,11 +213,11 @@ def owned_tables(roots):
             (SANDBOX_HEADER, ("sandbox_workspace_write",), "writable_roots", roots)]
 
 
-def parse_toml(text, what):
+def parse_toml(text, what, advice=""):
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
-        raise SetupError(f"{what} does not parse ({exc}); fix that line, or move the file aside and rerun") from None
+        raise SetupError(f"{what} does not parse ({exc}){advice}") from None
 
 
 def dig(d, path):
@@ -255,7 +255,7 @@ def desired_config(existing, roots):
     """The config.toml text with each owned table's body replaced in place (or the table appended);
     every other byte untouched. Refuses (SetupError) instead of merging anything else."""
     nl = "\r\n" if "\r\n" in existing else "\n"
-    user = parse_toml(existing, "config.toml")
+    user = parse_toml(existing, "config.toml", "; fix that line, or move the file aside and rerun")
     if dig(user, ("mcp_servers", "git-tools")) is not None:
         raise SetupError("config.toml defines its own mcp_servers.git-tools; the git-tools plugin provides "
                          "that server and the toolkit disables its write tools there, remove the user entry")
@@ -275,8 +275,9 @@ def desired_config(existing, roots):
                              "that exact line, with any comment on its own line, and rerun")
         extra = sorted(set(have) - {key})
         if extra:
+            note = "; removing them changes your Codex sandbox" if key == "writable_roots" else ""
             raise SetupError(f"config.toml: {header} holds keys besides {key} ({', '.join(extra)}); "
-                             "codex-setup rewrites that table's body, so delete those keys from it (or the whole table) and rerun")
+                             f"codex-setup rewrites that table's body, so delete those keys from it (or the whole table) and rerun{note}")
         i = at[0]
         j = next((k for k in range(i + 1, len(lines)) if is_header(lines[k])), len(lines))
         while j - 1 > i and (not lines[j - 1].strip() or lines[j - 1].lstrip().startswith("#")):

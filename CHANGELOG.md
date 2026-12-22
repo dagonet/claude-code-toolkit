@@ -2,7 +2,7 @@
 
 ## v7.3.0 — 2026-12-21
 
-Minor. The toolkit's guard rails now also run in OpenAI Codex, on Linux and on a Windows PC. One setup script prepares the Codex home, a launcher runs the plugins' own hooks under Codex from one machine-level `hooks.json`, and the drift probe checks it. Nothing changes for a Claude Code session. No backlog item: this is a feature release. Design, plan and the Codex measurements (M1-M14): `docs/plans/2026-12-19-codex-sessions-design.md`, `docs/plans/2026-12-19-codex-sessions-plan.md` and `docs/plans/2026-12-19-codex-measurements.md`.
+Minor. The toolkit's guard rails now also run in OpenAI Codex, on Linux and on a Windows PC. One setup script prepares the Codex home, a launcher runs the plugins' own hooks under Codex from one machine-level `hooks.json`, and the drift probe checks it. Nothing changes for a Claude Code session. No backlog item: this is a feature release. Design, plan and the Codex measurements (M1-M15): `docs/plans/2026-12-19-codex-sessions-design.md`, `docs/plans/2026-12-19-codex-sessions-plan.md` and `docs/plans/2026-12-19-codex-measurements.md`.
 
 **Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. No template changed and no server source changed (only the mirrored `server/src/template_sync/VERSION`), so the sync server needs no reinstall. The sync-template `SKILL.md` marker and `server/src/template_sync/VERSION` move to v7.3.0 because consistency checks 21c-2g and 44 require them to equal `VERSION`.
 
@@ -38,8 +38,12 @@ Not enforced in Codex yet (each is a `not enforced in Codex yet` line in `script
 Not carried over from Claude:
 - Ancestor `CLAUDE.md` files (a parent folder's) are not loaded under Codex; only the project's own files reach the session through `codex-context`.
 - A project's own `.claude/agents/*.md` get no Codex agent file, so they are unenforced under Codex; there is no project `.codex/agents`.
-- The plugin-off guard that a template's `.claude/settings.json` registers inline (refuse every tool when the plugin is not active) has no full Codex counterpart. With the root file installed, Codex already refuses every tool call when no cct plugin is in the plugin cache (the shim) or no enabled `dagonet` plugin has a `hooks.json` (the launcher). The gap left: `cct` disabled while another `dagonet` plugin with hooks stays enabled; tool calls then run without cct's own rules.
+- The plugin-off guard that a template's `.claude/settings.json` registers inline (refuse every tool when the plugin is not active) is not read by Codex. With the root file installed, the shim and the launcher do the same: every tool call is refused when no cct plugin is in the plugin cache, or when `cct` is disabled or its cached `hooks.json` is missing, also while another `dagonet` plugin stays enabled.
 - Claude's `permissions` and `autoMode` do not apply; the hard rules are the hooks and the `disabled_tools` list. The approval mode stays yours.
+
+Limits of the hooks under Codex:
+- The launcher maps Codex's tool names to Claude's with a fixed list (`ALIASES` in `hooks/codex-launch.py`). A Codex release that renames its edit or spawn tool drops the rules for that tool until the list is updated.
+- Text typed into an already open shell (`write_stdin`) is not checked.
 
 What `codex-setup.py` does not do:
 - It replaces an existing `writable_roots` list (a backup is kept), cannot be used with a config that needs other `[sandbox_workspace_write]` keys such as `network_access`, and sets no `sandbox_mode`.
@@ -52,8 +56,9 @@ Windows:
 - A Codex home or Git path that holds an apostrophe (`'` or U+2018 to U+201B) is refused with exit 2 (it makes a hook command that does not run). That also stops `apply` and `--check`.
 - The SessionEnd hook's timeout is clamped by Codex to 3 s (measured on the PC).
 - A typographic quote in the temp path through a cp1252 pipe fails loudly with exit 2.
-- The command sets exit code 2 first (`$LASTEXITCODE = 2; & ... ; exit $LASTEXITCODE`), so a missing `bash.exe` blocks; measured only through `powershell -Command`, the missing-bash case is to be measured in the Windows smoke.
-- There is no Windows installer for the Codex side (the design planned a PowerShell `--codex` part): on the PC run `codex-setup.py` directly. The `codex-setup` rows of the hook suite skip on Git Bash (M2).
+- The command sets exit code 2 first (`$LASTEXITCODE = 2; & ... ; exit $LASTEXITCODE`), so a missing `bash.exe` blocks. The whole command with that prefix is measured on Windows PowerShell 5.1.26100 and PowerShell 7.7.1 (M15): an allowed command is exit 0, a push to main is exit 2 with the reason unchanged, a missing `bash.exe` is exit 2.
+- PowerShell `Get-Content .env` is not covered by `deny-secret-reads`.
+- There is no Windows installer for the Codex side (the design planned a PowerShell `--codex` part): on the PC run `codex-setup.py` directly. The `codex-setup` rows of the hook suite skip on the PC, because `codex` is on the PATH there.
 
 ### Downstream migration
 1. Update the plugin and restart every session: `claude plugin marketplace remove dagonet`, `claude plugin marketplace add dagonet/claude-code-toolkit#v7.3.0`, `claude plugin install cct@dagonet` and each other `@dagonet` plugin you noted by name (the remove uninstalls them all). On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run. Update your toolkit checkout to the same tag.
@@ -63,7 +68,7 @@ Windows:
 
 ### Measured
 Release checks are pending; this section is filled from the full gate at the release commit.
-- **`bash scripts/test-hooks.sh`:** 7539 passed, 0 failed, 6 skipped at c7346d4 on agent-host-1, the last code commit (this commit changes no code).
+- **`bash scripts/test-hooks.sh`:** 7556 passed, 0 failed, 6 skipped on agent-host-1, measured on this fix commit (the final review fixes).
 - **`bash scripts/verify-template-consistency.sh`:** rc 0, ALL CHECKS PASSED on d2b1144 and on this commit.
 - **To run before the merge:** the gate (`cct-gate`), the parser matrix, the hook suite on the PC, one live Codex smoke run (the installed plugins block a marked command, without the bypass flag), the Windows no-bypass smoke, and `/self-review`.
 
