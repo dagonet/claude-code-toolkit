@@ -14520,6 +14520,16 @@ cc_null='{"session_id":"s","transcript_path":null,"cwd":"'"$CC_ONLY"'","hook_eve
 expect "codex: codex-context transcript_path null under the launcher marker still sends the context" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$cc_null" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
 expect "codex: codex-context transcript_path null without the marker prints nothing" "0|" "$(cc_run "$cc_null")"
 expect "codex: codex-context unreadable payload prints nothing" "0|" "$(cc_run 'not json')"
+# Codex cuts the middle of a long hook text (M16): above 8,000 bytes the text opens with the files to read in full.
+CC_LONG=$(mkrepo cc-long main); mkdir -p "$CC_LONG/.claude"; printf 'PI-MARK\n' > "$CC_LONG/.claude/project-instructions.md"
+cc_long() { # <CLAUDE.md bytes> -> "rc|IMPORTANT first: y/n|named files|bodies present: y/n"
+  head -c "$1" /dev/zero | tr '\0' x > "$CC_LONG/CLAUDE.md"
+  local o; o=$(cc_run "$(cc_pl "$CC_TPC" "$CC_LONG")")
+  printf '%s|%s|%s|%s' "${o%%|*}" "$(case $o in *'|SessionStart:IMPORTANT: '*) echo y ;; *) echo n ;; esac)" \
+    "$(printf '%s\n' "$o" | grep -c '^- .*/cc-long/.*\.md ([0-9]* bytes)$')" "$(case $o in *xxxx*PI-MARK*) echo y ;; *) echo n ;; esac)"
+}
+expect "codex: codex-context a text over 8,000 bytes opens with the files to read in full" "0|y|2|y" "$(cc_long 7993)"
+expect "codex: codex-context a text of 8,000 bytes is sent as it is" "0|n|0|y" "$(cc_long 7992)"
 expect "codex: codex-context registered on SessionStart in hooks.json" "1" "$(grep -c 'run-hook.sh\\" codex-context' "$ROOT/hooks/hooks.json")"
 # fix round 1: the Codex check itself, launcher precedence, unreadable/empty CLAUDE.md, unscoped rules
 CC_ROLL="$TMPROOT/cc-rollout-repo"; CC_EMPTY="$TMPROOT/cc-empty"; CC_UNR="$TMPROOT/cc-unreadable"; CC_RULES="$TMPROOT/cc-rules"

@@ -4,6 +4,8 @@
 # their leading --- frontmatter) itself; Codex does not. Under Codex only, this hook prints them as SessionStart
 # additionalContext (measured: docs/plans/2026-12-19-codex-measurements.md M4), rules in C filename order:
 #   {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"<CLAUDE.md>\n\n<project-instructions.md>\n\n<rule>..."}}
+# Codex keeps only the start and end of a hook text over about 10,000 characters (measured: M16), so above 8,000
+# bytes the text opens with a line that names the files and says to read them in full.
 # Unreadable or empty files are left out. Under Claude (or any payload that is not Codex's), without a readable
 # CLAUDE.md, or with nothing to send, it prints nothing. Every error path prints nothing and exits 0: it never blocks.
 # Project dir: the launcher's CLAUDE_PROJECT_DIR (CCT_CODEX_LAUNCHER=1), else the git toplevel of the payload cwd.
@@ -56,6 +58,13 @@ cc_encode() {
   esac
 }
 
-out=$({ sep=; for f in "${files[@]}"; do printf '%s' "$sep"; cat "$f"; sep=$'\n\n'; done; } 2>/dev/null | cc_encode 2>/dev/null) || exit 0
+note=
+if [ "$(cat "${files[@]}" 2>/dev/null | wc -c)" -gt 8000 ]; then
+  note="IMPORTANT: the project instructions below are too long for Codex and are cut in the middle. Before any other work, read each of these files in full. Codex cuts long command output too, so read at most 20,000 bytes per command:"
+  for f in "${files[@]}"; do note+=$'\n'"- $f ($(($(wc -c < "$f"))) bytes)"; done
+  note+=$'\n\n'
+fi
+
+out=$({ printf '%s' "$note"; sep=; for f in "${files[@]}"; do printf '%s' "$sep"; cat "$f"; sep=$'\n\n'; done; } 2>/dev/null | cc_encode 2>/dev/null) || exit 0
 [ -n "$out" ] && printf '%s\n' "$out"
 exit 0

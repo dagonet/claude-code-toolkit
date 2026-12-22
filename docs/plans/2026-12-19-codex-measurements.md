@@ -149,3 +149,21 @@ writes it, `$LASTEXITCODE = 2; & '<bash>' '<shim>' <Event>; exit $LASTEXITCODE`.
 - An allowed command: exit 0.
 - A push to main: exit 2, the reason unchanged.
 - `bash.exe` missing: exit 2, so the call is blocked.
+
+## M16 (live run on agent-host-1 before the release)
+
+Codex 0.179.0, 2026-12-22, four `codex exec` sessions in a throwaway repository. The live `cct/launch.sh` recorded each
+payload for that repository only and was restored afterwards (compared equal).
+
+- **MCP tool names:** the payload's `tool_name` is `mcp__github_tools__gh_repo_from_origin`: underscore in the server name.
+- **`workdir`:** a shell call with `workdir` set to another checkout arrives with that checkout as `cwd`. A bare
+  `git push` from a feature-branch session, with `workdir` on a checkout of `main`, was refused (exit 2).
+- **SubagentStop:** exit 2 makes the sub-agent continue with the reason; its next stop has `stop_hook_active: true` and
+  carried the corrected report. The payload has `cwd`. The first report was replaced by a bad one in the recorder,
+  because the agent would not write a bad one itself.
+- **Long session context is cut.** Of 40,880 bytes the model got 10,104 characters: the start, the end, and `Full hook
+  output saved to: /tmp/hook_outputs/...`. A marker in the middle was not visible. One `cat` of that file was cut in the
+  middle too. With the line `codex-context.sh` now puts first, the model opened the file itself; told to read at most
+  20,000 bytes per command it read the first 19,000 and searched the rest for the markers.
+- **User-only skills:** asked for its skills, the model listed `cct:challenge` and neither `cct:sprint` nor
+  `cct:sync-template`. The other user-only skills are in plugins that are not installed in Codex here.
