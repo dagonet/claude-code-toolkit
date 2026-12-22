@@ -58,7 +58,7 @@ Windows:
 - A typographic quote in the temp path through a cp1252 pipe fails loudly with exit 2.
 - The command sets exit code 2 first (`$LASTEXITCODE = 2; & ... ; exit $LASTEXITCODE`), so a missing `bash.exe` blocks. The whole command with that prefix is measured on Windows PowerShell 5.1.26100 and PowerShell 7.7.1 (M15): an allowed command is exit 0, a push to main is exit 2 with the reason unchanged, a missing `bash.exe` is exit 2.
 - PowerShell `Get-Content .env` is not covered by `deny-secret-reads`.
-- There is no Windows installer for the Codex side (the design planned a PowerShell `--codex` part): on the PC run `codex-setup.py` directly. The `codex-setup` rows of the hook suite skip on the PC, because `codex` is on the PATH there.
+- There is no Windows installer for the Codex side (the design planned a PowerShell `--codex` part): on the PC run `codex-setup.py` directly. The `codex-setup` rows of the hook suite skip on the PC: they need Python 3.11+ and no `codex` in `/usr/bin:/bin`.
 
 ### Downstream migration
 1. Update the plugin and restart every session: `claude plugin marketplace remove dagonet`, `claude plugin marketplace add dagonet/claude-code-toolkit#v7.3.0`, `claude plugin install cct@dagonet` and each other `@dagonet` plugin you noted by name (the remove uninstalls them all). On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run. Update your toolkit checkout to the same tag.

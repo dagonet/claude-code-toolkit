@@ -330,7 +330,7 @@ fi
 case "$GC_TOOL" in
   Bash|PowerShell) bic_op=shell ;;
   mcp__MCP_DOCKER__create_pull_request) bic_op=create ;;
-  # mcp__github_tools (underscore) is how Codex spells the github-tools server
+  # mcp__github_tools (underscore): how Codex's session record spells the github-tools server
   mcp__MCP_DOCKER__merge_pull_request|mcp__github-tools__github_pr_auto_merge|mcp__github_tools__github_pr_auto_merge|mcp__plugin_github-tools_github-tools__github_pr_auto_merge) bic_op=merge ;;
   *) bic_refuse "tool '${GC_TOOL:-<none>}' is not one this guard knows (a Bash or PowerShell command, create_pull_request or an MCP merge): refusing, since it cannot judge the call." ;;
 esac

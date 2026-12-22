@@ -14724,9 +14724,13 @@ cxreal() { # <tool_name> <tool_input JSON> -> "rc|yes when a rule (not the launc
     | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT HOME="$TMPROOT/cxreal-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH10" PreToolUse >/dev/null 2>"$TMPROOT/cxreal.err"
   printf '%s|%s' "$?" "$(grep -q '[^[:space:]]' "$TMPROOT/cxreal.err" && ! grep -q 'toolkit rules not found' "$TMPROOT/cxreal.err" && echo yes)"
 }
+# Without a Task source backlog-item-check refuses first, which would hide a gate-before-merge that does not see the name.
+printf '# Ctx\n\n- **Gate**: `true`\n- **Task source**: `plan-files`\n' > "$CXREAL/PROJECT_CONTEXT.md"
 for cx_t in mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge; do
-  expect "codex launcher: $cx_t without a gate artifact is refused" "2|yes" "$(cxreal "$cx_t" '{"pr":1}')"
+  expect "codex launcher: $cx_t without a gate artifact is refused by gate-before-merge" "2|yes|1" \
+    "$(cxreal "$cx_t" '{"pr":1}')|$(grep -c 'No gate artifact found' "$TMPROOT/cxreal.err")"
 done
+rm -f "$CXREAL/PROJECT_CONTEXT.md"
 expect "codex: model-floor transcript_path null, a spawn with no model is refused through the launcher" "2|yes" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc"}')"
 expect "codex: model-floor transcript_path null, a spawn with a model passes" "0|" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc","model":"gpt-6.2-sol"}')"
 if [ -n "$HAVE_NODE" ]; then
