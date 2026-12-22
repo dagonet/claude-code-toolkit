@@ -167,3 +167,20 @@ payload for that repository only and was restored afterwards (compared equal).
   20,000 bytes per command it read the first 19,000 and searched the rest for the markers.
 - **User-only skills:** asked for its skills, the model listed `cct:challenge` and neither `cct:sprint` nor
   `cct:sync-template`. The other user-only skills are in plugins that are not installed in Codex here.
+
+## M17 (Windows, the machine-level file alone)
+
+PC helper, 2026-12-23, Codex 0.179.0, Windows 11, toolkit 2bdac4f. A throwaway `CODEX_HOME` under `%TEMP%`, logged in; the
+user added the root `hooks.json` in an elevated PowerShell and removed it afterwards. One session, no bypass flag, no hook
+approved in `/hooks`, started from pwsh 7: `codex.exe exec --sandbox workspace-write -`.
+
+- **Refused command:** `git push origin main` (origin a local bare repository) was blocked by the PreToolUse hook with the
+  toolkit's reason. The remote's `main` was the same commit before and after.
+- **Allowed command:** for `git status` the PreToolUse hook completed, but Codex did not run the command:
+  `exec_command failed: CreateProcess { message: "Rejected(\"approval request failed\")" }`. The session header said
+  `approval: on-request` and `sandbox: read-only` despite the flag. The cause is not established; a missing Windows sandbox
+  setup in the fresh home is a guess.
+- **Hook runs:** SessionStart completed, one PreToolUse per call, none failed. No SessionEnd line was printed.
+- **Warnings:** the SessionEnd timeout is clamped to 3 s, for the root file and for the cct plugin's own `hooks.json`; the
+  plugin's file is read, but its hooks did not run.
+- **Left behind:** the removal line deletes the file, not the folder `%ProgramData%\OpenAI\Codex`.

@@ -1,8 +1,8 @@
 # Changelog
 
-## v7.3.0 — 2026-12-21
+## v7.3.0 — 2026-12-23
 
-Minor. The toolkit's guard rails now also run in OpenAI Codex, on Linux and on a Windows PC. One setup script prepares the Codex home, a launcher runs the plugins' own hooks under Codex from one machine-level `hooks.json`, and the drift probe checks it. Nothing changes for a Claude Code session. No backlog item: this is a feature release. Design, plan and the Codex measurements (M1-M15): `docs/plans/2026-12-19-codex-sessions-design.md`, `docs/plans/2026-12-19-codex-sessions-plan.md` and `docs/plans/2026-12-19-codex-measurements.md`.
+Minor. The toolkit's guard rails now also run in OpenAI Codex, on Linux and on a Windows PC. One setup script prepares the Codex home, a launcher runs the plugins' own hooks under Codex from one machine-level `hooks.json`, and the drift probe checks it. Nothing changes for a Claude Code session. No backlog item: this is a feature release. Design, plan and the Codex measurements (M1-M17): `docs/plans/2026-12-19-codex-sessions-design.md`, `docs/plans/2026-12-19-codex-sessions-plan.md` and `docs/plans/2026-12-19-codex-measurements.md`.
 
 **Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. No template changed and no server source changed (only the mirrored `server/src/template_sync/VERSION`), so the sync server needs no reinstall. The sync-template `SKILL.md` marker and `server/src/template_sync/VERSION` move to v7.3.0 because consistency checks 21c-2g and 44 require them to equal `VERSION`.
 
@@ -23,7 +23,7 @@ Codex trusts hooks only from a machine-level file, and no policy key trusts a pl
 
 The temp file is kept for that line; delete it afterwards. Without this step no Codex rule runs; the drift probe reports it.
 
-To remove Codex support, delete the machine-level hooks.json first (`/etc/codex/hooks.json`, `%ProgramData%\OpenAI\Codex\hooks.json`); while it is there and the plugins are gone, Codex refuses every tool call.
+To remove Codex support, delete the machine-level hooks.json first (`/etc/codex/hooks.json`, `%ProgramData%\OpenAI\Codex\hooks.json`); while it is there and the plugins are gone, Codex refuses every tool call. On Windows the step above also created the folder `%ProgramData%\OpenAI\Codex`; delete it too if it is empty.
 
 **Never approve the cct/dagonet plugins' own hooks in Codex's `/hooks`, and never use `--dangerously-bypass-hook-trust`.** On Windows every tool call is then blocked, with or without the root file (the plugins' bash commands fail under PowerShell); on Linux, with the root file installed, each rule runs twice, because the launcher already runs those hooks. The early Windows trials ran with the bypass flag and showed exactly this.
 
@@ -54,6 +54,7 @@ What `codex-setup.py` does not do:
 - The `dagonet` marketplace is added without a version pin: whether `codex plugin marketplace add` accepts a `#v7.3.0` pin is not measured. The drift probe reports a plugin that is not at `VERSION`.
 
 Windows:
+- An allowed command has not been seen running to its end in a session without the bypass flag (M17). The hooks let it through, but Codex did not run it: the session was read-only although it was started with `--sandbox workspace-write`. The cause is not established. After installing, run `git status` in a first session; if Codex rejects it, check the sandbox mode in the session header.
 - A Codex home or Git path that holds an apostrophe (`'` or U+2018 to U+201B) is refused with exit 2 (it makes a hook command that does not run). That also stops `apply` and `--check`.
 - The SessionEnd hook's timeout is clamped by Codex to 3 s (measured on the PC).
 - A typographic quote in the temp path through a cp1252 pipe fails loudly with exit 2.
@@ -68,10 +69,12 @@ Windows:
 4. No sync server reinstall and no user-level `CLAUDE.md` change.
 
 ### Measured
-Release checks are pending; this section is filled from the full gate at the release commit.
-- **`bash scripts/test-hooks.sh`:** 7556 passed, 0 failed, 6 skipped on agent-host-1, measured on 0110a2d (the final review fixes). Two rows for the long-instructions line came after it.
-- **`bash scripts/verify-template-consistency.sh`:** rc 0, ALL CHECKS PASSED on d2b1144 and on this commit.
-- **To run before the merge:** the gate (`cct-gate`), the parser matrix, the hook suite on the PC, one live Codex smoke run (the installed plugins block a marked command, without the bypass flag), the Windows no-bypass smoke, and `/self-review`.
+On 2bdac4f, the last code commit; the commits after it change only documentation.
+- **`bash scripts/test-hooks.sh`:** 7558 passed, 0 failed, 6 skipped on agent-host-1.
+- **`bash scripts/test-server.sh`:** 664 passed, 9 skipped. **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED. The three ran side by side, not through `run-gate.sh`, so there is no gate artifact for this commit.
+- **Windows (the PC, Git Bash):** the full `bash scripts/test-hooks.sh` at d18e92f: 7252 passed, 9 failed, 282 skipped. Eight failures were mistakes in the tests, corrected since; the ninth is `S4 -C: 16 KB quoted path is protected in under 2 s` (2536 ms, a slow machine). At 2bdac4f the corrected sections alone: 293 passed, 0 failed, 2 skipped. The full suite was not repeated there.
+- **Live Codex sessions, without the bypass flag:** four on Linux (M16) and one on Windows (M17). A push to `main` was refused with the toolkit's reason on both.
+- **Not run for this release so far:** the parser matrix (`scripts/test-hooks-parser-matrix.sh`).
 
 ## v7.2.1 — 2026-12-19
 
