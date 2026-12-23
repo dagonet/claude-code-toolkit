@@ -5920,7 +5920,7 @@ c90_eval() { # <root> -> one PROBLEM line per disagreement, then "COUNT <registe
     [ "$l" = 1 ] || { printf 'PROBLEM %s: %s lines in codex-guards.txt, want 1\n' "$s" "$l"; continue; }
     w=$(grep -E "^$s " "$r/scripts/lib/codex-guards.txt" | cut -d' ' -f2-)
     case $w in
-      applies) grep -qE "^[[:space:]]*(expect|check|check_msg|check_nomsg) \"codex: $s[ :]" "$r/scripts/test-hooks.sh" \
+      applies) grep -qE "^[[:space:]]*(expect|cx_expect|check|check_msg|check_nomsg) \"codex: $s[ :]" "$r/scripts/test-hooks.sh" \
                  || printf 'PROBLEM %s: applies, but no test-hooks.sh assertion row is labelled "codex: %s ..."\n' "$s" "$s" ;;
       'n/a: '?*) : ;;
       *) printf 'PROBLEM %s: the line must say "applies" or "n/a: <reason>"\n' "$s" ;;

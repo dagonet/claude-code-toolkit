@@ -14610,43 +14610,45 @@ cxl() { # <home> <event> <payload> -> "rc|stdout|stderr-first-line"; log reset f
   printf '%s|%s|%s' "$rc" "$o" "$(head -n1 "$TMPROOT/cxl.err")"
 }
 cxlog() { tr '\n' ' ' < "$CXL_LOG"; }
+# expect for a row that starts the launcher: it is a python3 program, so without python3 (the matrix's jq run) the row skips.
+cx_expect() { if [ -n "$HAVE_PY" ]; then expect "$@"; else skip "$1" "the launcher needs python3"; fi; }
 cxw() { awk -F'|' '{print $1 "|" $2 "|" ($3 != "")}'; } # rc|stdout|warning-present
-expect "codex launcher: unmatched tool runs only the matcher-less registration" "0|| 7.10.0:always " "$(cxl "$CXH" PreToolUse '{"tool_name":"Task"}')$(cxlog | sed 's/^/ /')"
+cx_expect "codex launcher: unmatched tool runs only the matcher-less registration" "0|| 7.10.0:always " "$(cxl "$CXH" PreToolUse '{"tool_name":"Task"}')$(cxlog | sed 's/^/ /')"
 cxl "$CXH" PreToolUse '{"tool_name":"Edit"}' >/dev/null
-expect "codex launcher: newest version (numeric sort) runs, older ignored" "7.10.0:edit 7.10.0:always " "$(cxlog)"
-expect "codex launcher: an enabled plugin without hooks.json registers nothing" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Edit"}')"
-expect "codex launcher: only plugins without hooks.json enabled is exit 2 on PreToolUse" "2|1" "$(cxl "$CXH1" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
+cx_expect "codex launcher: newest version (numeric sort) runs, older ignored" "7.10.0:edit 7.10.0:always " "$(cxlog)"
+cx_expect "codex launcher: an enabled plugin without hooks.json registers nothing" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Edit"}')"
+cx_expect "codex launcher: only plugins without hooks.json enabled is exit 2 on PreToolUse" "2|1" "$(cxl "$CXH1" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
 CXH8="$TMPROOT/cxh-nocct"; CXH9="$TMPROOT/cxh-cctnohooks"; rm -rf "$CXH8" "$CXH9"; cp -R "$CXH" "$CXH8"; cp -R "$CXH" "$CXH9"
 printf '[plugins."cct@dagonet"]\nenabled = false\n[plugins."cct-guards@dagonet"]\nenabled = true\n' > "$CXH8/config.toml"
 printf '[plugins."cct@dagonet"]\nenabled = true\n[plugins."cct-guards@dagonet"]\nenabled = true\n' > "$CXH9/config.toml"; rm "$CXH9/plugins/cache/dagonet/cct/7.10.0/hooks/hooks.json"
 for cx_h in "$CXH8" "$CXH9"; do
-  expect "codex launcher: no cct rules while cct-guards is on (${cx_h##*/}): PreToolUse is exit 2, both ways out named, nothing runs" "2|1|" \
+  cx_expect "codex launcher: no cct rules while cct-guards is on (${cx_h##*/}): PreToolUse is exit 2, both ways out named, nothing runs" "2|1|" \
     "$(cxl "$cx_h" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 ~ /enable the cct plugin.*remove the machine-level hooks.json/)}')|$(cxlog)"
-  expect "codex launcher: no cct rules while cct-guards is on (${cx_h##*/}): PostToolUse goes on as before" "0||" "$(cxl "$cx_h" PostToolUse '{"tool_name":"Bash"}')"
+  cx_expect "codex launcher: no cct rules while cct-guards is on (${cx_h##*/}): PostToolUse goes on as before" "0||" "$(cxl "$cx_h" PostToolUse '{"tool_name":"Bash"}')"
 done
 cxl "$CXH" PreToolUse '{"tool_name":"apply_patch"}' >/dev/null
-expect "codex launcher: apply_patch matches the Edit|Write registration" "7.10.0:edit 7.10.0:always " "$(cxlog)"
+cx_expect "codex launcher: apply_patch matches the Edit|Write registration" "7.10.0:edit 7.10.0:always " "$(cxlog)"
 cxl "$CXH" PreToolUse '{"tool_name":"collaborationspawn_agent"}' >/dev/null
-expect "codex launcher: collaborationspawn_agent matches Agent" "7.10.0:agent 7.10.0:always " "$(cxlog)"
+cx_expect "codex launcher: collaborationspawn_agent matches Agent" "7.10.0:agent 7.10.0:always " "$(cxlog)"
 cxl "$CXH" PreToolUse '{"tool_name":"Edi"}' >/dev/null
-expect "codex launcher: matcher must match the whole tool name" "7.10.0:always " "$(cxlog)"
-expect "codex launcher: a JSON deny on PreToolUse is exit 2 with its reason" "2||no" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}')"
-expect "codex launcher: a plugin not enabled in config.toml is skipped" "7.10.0:allow 7.10.0:deny " "$(cxlog)"
-expect "codex launcher: a JSON deny without a reason is exit 2 with a fixed one" "2||BLOCKED by a cct rule" "$(cxl "$CXH" PreToolUse '{"tool_name":"DenyBare"}')"
-expect "codex launcher: decision block on PreToolUse is exit 2 with its reason" "2||r" "$(cxl "$CXH" PreToolUse '{"tool_name":"Blk"}')"
-expect "codex launcher: plain stdout on PreToolUse is ignored" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Plain"}')"
-expect "codex launcher: exit 2 wins and its stderr is forwarded" "2||blocked by stub" "$(cxl "$CXH" PreToolUse '{"tool_name":"Read"}')"
-expect "codex launcher: a failing registration without onFailure warns and allows" "0||1" "$(cxl "$CXH" PreToolUse '{"tool_name":"Grep"}' | cxw)"
-expect "codex launcher: a failing onFailure:block registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"FailBlock"}' | cut -d'|' -f1)"
-expect "codex launcher: a timed-out PreToolUse registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Glob"}' | cut -d'|' -f1)"
-expect "codex launcher: non-JSON payload on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse 'not json' | cut -d'|' -f1)|$(cxlog)"
-expect "codex launcher: payload without tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{}' | cut -d'|' -f1)"
-expect "codex launcher: non-string tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":5}' | cut -d'|' -f1)"
-expect "codex launcher: non-JSON payload on PostToolUse warns, exit 0" "0||1" "$(cxl "$CXH" PostToolUse 'not json' | cxw)"
-expect "codex launcher: non-object payload on Stop warns, nothing runs" "0||1|" "$(cxl "$CXH" Stop '[1]' | cxw)|$(cxlog)"
-expect "codex launcher: bad argv on PreToolUse is exit 2" "2" "$(printf '{}' | python3 "$ROOT/hooks/codex-launch.py" PreToolUse --codex-home 2>/dev/null; echo $?)"
-expect "codex launcher: launcher error on PreToolUse is exit 2" "2|1" "$(cxl "$CXH2" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
-expect "codex launcher: launcher error on Stop warns, exit 0" "0||1" "$(cxl "$CXH2" Stop '{}' | cxw)"
+cx_expect "codex launcher: matcher must match the whole tool name" "7.10.0:always " "$(cxlog)"
+cx_expect "codex launcher: a JSON deny on PreToolUse is exit 2 with its reason" "2||no" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}')"
+cx_expect "codex launcher: a plugin not enabled in config.toml is skipped" "7.10.0:allow 7.10.0:deny " "$(cxlog)"
+cx_expect "codex launcher: a JSON deny without a reason is exit 2 with a fixed one" "2||BLOCKED by a cct rule" "$(cxl "$CXH" PreToolUse '{"tool_name":"DenyBare"}')"
+cx_expect "codex launcher: decision block on PreToolUse is exit 2 with its reason" "2||r" "$(cxl "$CXH" PreToolUse '{"tool_name":"Blk"}')"
+cx_expect "codex launcher: plain stdout on PreToolUse is ignored" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Plain"}')"
+cx_expect "codex launcher: exit 2 wins and its stderr is forwarded" "2||blocked by stub" "$(cxl "$CXH" PreToolUse '{"tool_name":"Read"}')"
+cx_expect "codex launcher: a failing registration without onFailure warns and allows" "0||1" "$(cxl "$CXH" PreToolUse '{"tool_name":"Grep"}' | cxw)"
+cx_expect "codex launcher: a failing onFailure:block registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"FailBlock"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: a timed-out PreToolUse registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Glob"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: non-JSON payload on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse 'not json' | cut -d'|' -f1)|$(cxlog)"
+cx_expect "codex launcher: payload without tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{}' | cut -d'|' -f1)"
+cx_expect "codex launcher: non-string tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":5}' | cut -d'|' -f1)"
+cx_expect "codex launcher: non-JSON payload on PostToolUse warns, exit 0" "0||1" "$(cxl "$CXH" PostToolUse 'not json' | cxw)"
+cx_expect "codex launcher: non-object payload on Stop warns, nothing runs" "0||1|" "$(cxl "$CXH" Stop '[1]' | cxw)|$(cxlog)"
+cx_expect "codex launcher: bad argv on PreToolUse is exit 2" "2" "$(printf '{}' | python3 "$ROOT/hooks/codex-launch.py" PreToolUse --codex-home 2>/dev/null; echo $?)"
+cx_expect "codex launcher: launcher error on PreToolUse is exit 2" "2|1" "$(cxl "$CXH2" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
+cx_expect "codex launcher: launcher error on Stop warns, exit 0" "0||1" "$(cxl "$CXH2" Stop '{}' | cxw)"
 if [ "$T_MSYS" = 1 ]; then
   skip_host "codex launcher: killed launcher takes its registration's tree along" "POSIX signal row; Windows uses taskkill /T"
 else
@@ -14659,23 +14661,23 @@ else
     for _ in $(seq 30); do cx_alive=0; kill -0 "$cx_sp" 2>/dev/null && cx_alive=1; [ "$cx_alive" = 0 ] && break; sleep 0.1; done
     kill -9 "$cx_sp" 2>/dev/null
   fi
-  expect "codex launcher: killed launcher takes its registration's tree along" "2|${cx_sp:+started}|0" "$cx_rc|${cx_sp:+started}|$cx_alive"
+  cx_expect "codex launcher: killed launcher takes its registration's tree along" "2|${cx_sp:+started}|0" "$cx_rc|${cx_sp:+started}|$cx_alive"
 fi
-expect "codex launcher: no plugins on PreToolUse is exit 2" "2" "$(cxl "$CXH0" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
-expect "codex launcher: no plugins on SessionStart is exit 0 with a warning" "0|1" "$(cxl "$CXH0" SessionStart '{"source":"startup"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
-expect "codex launcher: two additionalContext values are joined by a blank line" \
+cx_expect "codex launcher: no plugins on PreToolUse is exit 2" "2" "$(cxl "$CXH0" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: no plugins on SessionStart is exit 0 with a warning" "0|1" "$(cxl "$CXH0" SessionStart '{"source":"startup"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
+cx_expect "codex launcher: two additionalContext values are joined by a blank line" \
   '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1\n\nctx2"}}|' "$(cxl "$CXH" SessionStart '{"source":"startup"}')"
-expect "codex launcher: SessionStart plain stdout joins the context" \
+cx_expect "codex launcher: SessionStart plain stdout joins the context" \
   '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1\n\nctx2\n\nplain text"}}|' "$(cxl "$CXH" SessionStart '{"source":"resume"}')"
-expect "codex launcher: SessionStart matcher is compared to the source" "7.10.0:startre " "$(cxl "$CXH" SessionStart '{"source":"startup"}' >/dev/null; grep -v ctx "$CXL_LOG" | tr '\n' ' ')"
+cx_expect "codex launcher: SessionStart matcher is compared to the source" "7.10.0:startre " "$(cxl "$CXH" SessionStart '{"source":"startup"}' >/dev/null; grep -v ctx "$CXL_LOG" | tr '\n' ' ')"
 cxl "$CXH" SessionStart '{"source":"compact"}' >/dev/null
-expect "codex launcher: source compact runs the compact registration" "7.10.0:ctx1 7.10.0:ctx2 7.10.0:compact " "$(cxlog)"
-expect "codex launcher: SubagentStop block is forwarded" '0|{"decision":"block","reason":"r"}|' "$(cxl "$CXH" SubagentStop '{}')"
-expect "codex launcher: a failure on Stop warns and exits 0" "0||1" "$(cxl "$CXH" Stop '{}' | cxw)"
-expect "codex launcher: a PreToolUse exit 2 stays exit 2 + stderr" "2||" "$(printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' exit2)" > "$cx_p/cct/7.10.0/hooks/hooks.json"; cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "||"}')"
+cx_expect "codex launcher: source compact runs the compact registration" "7.10.0:ctx1 7.10.0:ctx2 7.10.0:compact " "$(cxlog)"
+cx_expect "codex launcher: SubagentStop block is forwarded" '0|{"decision":"block","reason":"r"}|' "$(cxl "$CXH" SubagentStop '{}')"
+cx_expect "codex launcher: a failure on Stop warns and exits 0" "0||1" "$(cxl "$CXH" Stop '{}' | cxw)"
+cx_expect "codex launcher: a PreToolUse exit 2 stays exit 2 + stderr" "2||" "$(printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' exit2)" > "$cx_p/cct/7.10.0/hooks/hooks.json"; cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "||"}')"
 # the registration has the shape of the shipped fail-closed ones: the hook's name is the last word
 printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"f=\"${CLAUDE_PLUGIN_ROOT}/stub.sh\"; [ -r \"$f\" ] || { echo \"BLOCKED: cct plugin files are missing (the plugin was upgraded or removed while this session ran) -- restart this session.\" >&2; exit 2; }; exec \"${BASH:-bash}\" \"$f\" mute2"}]}]}}' > "$cx_p/cct/7.10.0/hooks/hooks.json"
-expect "codex launcher: an exit 2 with blank stderr gets a reason that names the hook" "2||1" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" $2 "|" ($3 ~ /BLOCKED.*cct.*stub.sh mute2/)}')"
+cx_expect "codex launcher: an exit 2 with blank stderr gets a reason that names the hook" "2||1" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" $2 "|" ($3 ~ /BLOCKED.*cct.*stub.sh mute2/)}')"
 if [ -n "$HAVE_NODE" ]; then
   # ---- Codex SubagentStop (M3): the contract is checked on last_assistant_message, agent_type is the bare file name.
   # Every row has its own agent_id: the prod marker is sticky per agent, so a reused id would pass on the marker alone.
@@ -14691,24 +14693,24 @@ if [ -n "$HAVE_NODE" ]; then
   rm -rf "$TMPROOT/cxa-tmp"; mkdir -p "$TMPROOT/cxa-tmp"
   CXA_OK='"- [pass] 1. item\nCommit: none — x\nGate: none — y\nConcerns: none"'
   CXA_V='2|CONTRACT VIOLATION: your final report is'
-  expect "codex: enforce-agent-contract a coder ending without its report is blocked, as on Claude" "$CXA_V" "$(cxa cxa1 coder '"All done."')"
-  expect "codex: enforce-agent-contract blocked once, then the same agent passes through (sticky marker)" "$CXA_V/0|CONTRACT-ENFORCER: coder/cxa2 ended with" "$(cxa cxa2 coder '"All done."')/$(cxa cxa2 coder '"All done."')"
-  expect "codex: enforce-agent-contract a coder with the short report passes" "0|" "$(cxa cxa3 coder "$CXA_OK")"
-  expect "codex: enforce-agent-contract a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa cxa4 code-reviewer '"looks fine to me"')"
-  expect "codex: enforce-agent-contract a code-reviewer answering clean passes" "0|" "$(cxa cxa5 code-reviewer '"clean"')"
-  expect "codex: enforce-agent-contract an agent type with no contract is a no-op" "0|" "$(cxa cxa6 explorer '"no report"')"
-  expect "codex: enforce-agent-contract a path-shaped agent type is a no-op" "0|" "$(cxa cxa7 '../coder' '"no report"')"
-  expect "codex: enforce-agent-contract a path-shaped language coder name is a no-op" "0|" "$(cxa cxa8 '../python-coder' '"no report"')"
-  expect "codex: enforce-agent-contract a language coder (python-coder) without its report is blocked, as python-tools:python-coder" "$CXA_V" "$(cxa cxa9 python-coder '"All done."')"
-  expect "codex: enforce-agent-contract a language coder with the short report passes" "0|" "$(cxa cxa10 rust-coder "$CXA_OK")"
-  expect "codex: enforce-agent-contract a -coder name that is no table row is a no-op" "0|" "$(cxa cxa11 foo-coder '"All done."')"
-  expect "codex: enforce-agent-contract stop_hook_active true: blocked once, then passes on the marker" "$CXA_V/0" "$(cxa cxa12 coder '"All done."' true)/$(cxa cxa12 coder '"All done."' true | cut -d'|' -f1)"
-  expect "codex: enforce-agent-contract no last_assistant_message key is not enough information (fail-open)" "0|" "$(cxa cxa13 coder -)"
-  expect "codex: enforce-agent-contract a null last_assistant_message is no report" "$CXA_V" "$(cxa cxa14 coder null)"
-  expect "codex: enforce-agent-contract an empty last_assistant_message is no report" "$CXA_V" "$(cxa cxa15 coder '""')"
-  expect "codex: enforce-agent-contract the same agent_id in another rollout file is prodded again" "$CXA_V/$CXA_V" \
+  cx_expect "codex: enforce-agent-contract a coder ending without its report is blocked, as on Claude" "$CXA_V" "$(cxa cxa1 coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract blocked once, then the same agent passes through (sticky marker)" "$CXA_V/0|CONTRACT-ENFORCER: coder/cxa2 ended with" "$(cxa cxa2 coder '"All done."')/$(cxa cxa2 coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract a coder with the short report passes" "0|" "$(cxa cxa3 coder "$CXA_OK")"
+  cx_expect "codex: enforce-agent-contract a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa cxa4 code-reviewer '"looks fine to me"')"
+  cx_expect "codex: enforce-agent-contract a code-reviewer answering clean passes" "0|" "$(cxa cxa5 code-reviewer '"clean"')"
+  cx_expect "codex: enforce-agent-contract an agent type with no contract is a no-op" "0|" "$(cxa cxa6 explorer '"no report"')"
+  cx_expect "codex: enforce-agent-contract a path-shaped agent type is a no-op" "0|" "$(cxa cxa7 '../coder' '"no report"')"
+  cx_expect "codex: enforce-agent-contract a path-shaped language coder name is a no-op" "0|" "$(cxa cxa8 '../python-coder' '"no report"')"
+  cx_expect "codex: enforce-agent-contract a language coder (python-coder) without its report is blocked, as python-tools:python-coder" "$CXA_V" "$(cxa cxa9 python-coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract a language coder with the short report passes" "0|" "$(cxa cxa10 rust-coder "$CXA_OK")"
+  cx_expect "codex: enforce-agent-contract a -coder name that is no table row is a no-op" "0|" "$(cxa cxa11 foo-coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract stop_hook_active true: blocked once, then passes on the marker" "$CXA_V/0" "$(cxa cxa12 coder '"All done."' true)/$(cxa cxa12 coder '"All done."' true | cut -d'|' -f1)"
+  cx_expect "codex: enforce-agent-contract no last_assistant_message key is not enough information (fail-open)" "0|" "$(cxa cxa13 coder -)"
+  cx_expect "codex: enforce-agent-contract a null last_assistant_message is no report" "$CXA_V" "$(cxa cxa14 coder null)"
+  cx_expect "codex: enforce-agent-contract an empty last_assistant_message is no report" "$CXA_V" "$(cxa cxa15 coder '""')"
+  cx_expect "codex: enforce-agent-contract the same agent_id in another rollout file is prodded again" "$CXA_V/$CXA_V" \
     "$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-a.jsonl)/$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-b.jsonl)"
-  expect "codex: enforce-agent-contract a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa cxa17 cct:coder '"All done."' false /home/u/.claude/projects/p/missing.jsonl)"
+  cx_expect "codex: enforce-agent-contract a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa cxa17 cct:coder '"All done."' false /home/u/.claude/projects/p/missing.jsonl)"
   # The M3 payload has no cwd: the launcher starts the project walk from its own cwd (Codex's), so the
   # project-class contract runs from a subdirectory of the project too. Real hooks.json, run-hook.sh and agents/.
   CXH7="$TMPROOT/cxh-sas"; rm -rf "$CXH7" "$TMPROOT/cxsas-home"; mkdir -p "$CXH7/plugins/cache/dagonet/cct/1.0.0" "$TMPROOT/cxsas-home"
@@ -14720,10 +14722,10 @@ if [ -n "$HAVE_NODE" ]; then
       | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT HOME="$TMPROOT/cxsas-home" TMPDIR="$TMPROOT/cxa-tmp" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH7" SubagentStop >/dev/null 2>"$TMPROOT/cxsas.err"
      printf '%s|%s' "$?" "$(head -c 40 "$TMPROOT/cxsas.err")")
   }
-  expect "codex launcher: M3 SubagentStop (no cwd) started at the project root: the contract blocks" "$CXA_V" "$(cxsas "$CXSAS" cxs1)"
-  expect "codex launcher: M3 SubagentStop (no cwd) started in a subdirectory: the contract still blocks" "$CXA_V" "$(cxsas "$CXSAS/sub" cxs2)"
-  expect "codex layer: a SubagentStop payload with only agent_transcript_path is Codex" "0|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.codex/sessions/rollout-2026-12-19T16-38-27-abc.jsonl","agent_id":"a"}')"
-  expect "codex layer: a Claude SubagentStop payload is not Codex" "1|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.claude/projects/p/subagents/agent-abc.jsonl","transcript_path":"/home/u/.claude/projects/p/abc.jsonl"}')"
+  cx_expect "codex launcher: M3 SubagentStop (no cwd) started at the project root: the contract blocks" "$CXA_V" "$(cxsas "$CXSAS" cxs1)"
+  cx_expect "codex launcher: M3 SubagentStop (no cwd) started in a subdirectory: the contract still blocks" "$CXA_V" "$(cxsas "$CXSAS/sub" cxs2)"
+  cx_expect "codex layer: a SubagentStop payload with only agent_transcript_path is Codex" "0|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.codex/sessions/rollout-2026-12-19T16-38-27-abc.jsonl","agent_id":"a"}')"
+  cx_expect "codex layer: a Claude SubagentStop payload is not Codex" "1|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.claude/projects/p/subagents/agent-abc.jsonl","transcript_path":"/home/u/.claude/projects/p/abc.jsonl"}')"
 fi
 # -- the plugin's real hooks.json: Codex spells the merge tool's server with an underscore, and may send transcript_path null
 CXH10="$TMPROOT/cxh-real"; rm -rf "$CXH10" "$TMPROOT/cxreal-home"; mkdir -p "$CXH10/plugins/cache/dagonet/cct/1.0.0" "$TMPROOT/cxreal-home"
@@ -14737,26 +14739,26 @@ cxreal() { # <tool_name> <tool_input JSON> -> "rc|yes when a rule (not the launc
 # Without a Task source backlog-item-check refuses first, which would hide a gate-before-merge that does not see the name.
 printf '# Ctx\n\n- **Gate**: `true`\n- **Task source**: `plan-files`\n' > "$CXREAL/PROJECT_CONTEXT.md"
 for cx_t in mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge; do
-  expect "codex launcher: $cx_t without a gate artifact is refused by gate-before-merge" "2|yes|1" \
+  cx_expect "codex launcher: $cx_t without a gate artifact is refused by gate-before-merge" "2|yes|1" \
     "$(cxreal "$cx_t" '{"pr":1}')|$(grep -c 'No gate artifact found' "$TMPROOT/cxreal.err")"
 done
 rm -f "$CXREAL/PROJECT_CONTEXT.md"
-expect "codex: model-floor transcript_path null, a spawn with no model is refused through the launcher" "2|yes" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc"}')"
-expect "codex: model-floor transcript_path null, a spawn with a model passes" "0|" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc","model":"gpt-6.2-sol"}')"
+cx_expect "codex: model-floor transcript_path null, a spawn with no model is refused through the launcher" "2|yes" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc"}')"
+cx_expect "codex: model-floor transcript_path null, a spawn with a model passes" "0|" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc","model":"gpt-6.2-sol"}')"
 if [ -n "$HAVE_NODE" ]; then
-  expect "codex: enforce-delegation transcript_path null, a main-session patch on a source file is refused through the launcher" "2|yes" \
+  cx_expect "codex: enforce-delegation transcript_path null, a main-session patch on a source file is refused through the launcher" "2|yes" \
     "$(cxreal apply_patch '{"command":"*** Begin Patch\n*** Update File: src/x.py\n@@\n-a\n+b\n*** End Patch"}')"
 else
   skip "codex: enforce-delegation transcript_path null through the launcher" "needs node"
 fi
 printf '{"hooks":{"PreToolUse":[%s,%s],"SessionStart":[%s,%s]}}' "$(cx_reg '(' bad)" "$(cx_reg '' always)" "$(cx_reg '(' bad)" "$(cx_reg '' ctx1)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
-expect "codex launcher: invalid matcher on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
-expect "codex launcher: invalid matcher on SessionStart warns and is skipped" \
+cx_expect "codex launcher: invalid matcher on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: invalid matcher on SessionStart warns and is skipped" \
   '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1"}}|1' "$(cxl "$CXH" SessionStart '{"source":"startup"}' | cxw)"
 printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' always '"abc"')" > "$cx_p/cct/7.10.0/hooks/hooks.json"
-expect "codex launcher: non-numeric timeout on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
+cx_expect "codex launcher: non-numeric timeout on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
 printf '{bad' > "$cx_p/cct/7.10.0/hooks/hooks.json"
-expect "codex launcher: unreadable hooks.json on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: unreadable hooks.json on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
 # The project hc_skip checks for a manifest is the payload cwd's git toplevel, never the launcher's own
 # directory or an inherited CLAUDE_PROJECT_DIR: the real deny-claude-md-writes runs through run-hook.sh.
 CXH3="$TMPROOT/cxh-dcm"; rm -rf "$CXH3"; mkdir -p "$CXH3/plugins/cache/dagonet/cct/1.0.0/hooks" "$TMPROOT/cxh-dcm-home"
@@ -14768,26 +14770,26 @@ cxl_dcm() { # <inherited CLAUDE_PROJECT_DIR or ""> <patch body, JSON-escaped> ->
     | env -u CLAUDE_PROJECT_DIR ${1:+CLAUDE_PROJECT_DIR="$1"} HOME="$TMPROOT/cxh-dcm-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH3" PreToolUse >/dev/null 2>&1
    echo $?)
 }
-expect "codex launcher: no CLAUDE_PROJECT_DIR, subdir cwd of a v4 repo: CLAUDE.md patch refused" "2" "$(cxl_dcm '' '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
-expect "codex launcher: inherited CLAUDE_PROJECT_DIR of a repo without manifest: still refused" "2" "$(cxl_dcm "$DCMREPO_NOMAN" '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
-expect "codex launcher: the same setup allows a patch on another file" "0" "$(cxl_dcm '' '*** Update File: a.md\n@@\n-a\n+b')"
+cx_expect "codex launcher: no CLAUDE_PROJECT_DIR, subdir cwd of a v4 repo: CLAUDE.md patch refused" "2" "$(cxl_dcm '' '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+cx_expect "codex launcher: inherited CLAUDE_PROJECT_DIR of a repo without manifest: still refused" "2" "$(cxl_dcm "$DCMREPO_NOMAN" '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+cx_expect "codex launcher: the same setup allows a patch on another file" "0" "$(cxl_dcm '' '*** Update File: a.md\n@@\n-a\n+b')"
 # -- fix round 2 (3): a payload cwd that is not an existing absolute directory. PreToolUse refuses before any
 # registration runs; other events warn and go on (no CLAUDE_PROJECT_DIR is set then).
 printf '{"hooks":{"PreToolUse":[%s],"Stop":[%s]}}' "$(cx_reg '' always)" "$(cx_reg '' always)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
 : > "$TMPROOT/cx-afile"
 cxl_cwd() { printf '%s|%s' "$(cxl "$CXH" PreToolUse "{\"tool_name\":\"Bash\",\"cwd\":$1}" | cut -d'|' -f1)" "$(cxlog)"; } # <cwd as JSON value> -> "rc|log"
-expect "codex launcher: PreToolUse with an existing absolute cwd runs the registration" "0|7.10.0:always " "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")\"")"
-expect "codex launcher: PreToolUse without a cwd is exit 2, nothing runs" "2|" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
-expect "codex launcher: the refusal names the cwd" "1" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | grep -c 'BLOCKED: .*cwd')"
-expect "codex launcher: PreToolUse with an empty cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '""')"
-expect "codex launcher: PreToolUse with a relative cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '"sub"')"
-expect "codex launcher: PreToolUse with a UNC cwd (//) is exit 2, nothing runs" "2|" "$(cxl_cwd '"//server/share/repo"')"
-expect "codex launcher: PreToolUse with a UNC cwd (backslashes) is exit 2, nothing runs" "2|" "$(cxl_cwd '"\\\\server\\share\\repo"')"
-expect "codex launcher: PreToolUse with a cwd that does not exist is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-no-such-dir\"")"
-expect "codex launcher: PreToolUse with a cwd that is a file is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-afile\"")"
-expect "codex launcher: PreToolUse with a non-string cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '5')"
-expect "codex launcher: Stop with a relative cwd warns and still runs the registration" "0||1|7.10.0:always " "$(cxl "$CXH" Stop '{"cwd":"sub"}' | cxw)|$(cxlog)"
-expect "codex launcher: Stop without a cwd key starts from the launcher's cwd: no warning, the registration runs" "0||0|7.10.0:always " "$(CXL_RAW=1 cxl "$CXH" Stop '{}' | cxw)|$(cxlog)"
+cx_expect "codex launcher: PreToolUse with an existing absolute cwd runs the registration" "0|7.10.0:always " "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")\"")"
+cx_expect "codex launcher: PreToolUse without a cwd is exit 2, nothing runs" "2|" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
+cx_expect "codex launcher: the refusal names the cwd" "1" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | grep -c 'BLOCKED: .*cwd')"
+cx_expect "codex launcher: PreToolUse with an empty cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '""')"
+cx_expect "codex launcher: PreToolUse with a relative cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '"sub"')"
+cx_expect "codex launcher: PreToolUse with a UNC cwd (//) is exit 2, nothing runs" "2|" "$(cxl_cwd '"//server/share/repo"')"
+cx_expect "codex launcher: PreToolUse with a UNC cwd (backslashes) is exit 2, nothing runs" "2|" "$(cxl_cwd '"\\\\server\\share\\repo"')"
+cx_expect "codex launcher: PreToolUse with a cwd that does not exist is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-no-such-dir\"")"
+cx_expect "codex launcher: PreToolUse with a cwd that is a file is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-afile\"")"
+cx_expect "codex launcher: PreToolUse with a non-string cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '5')"
+cx_expect "codex launcher: Stop with a relative cwd warns and still runs the registration" "0||1|7.10.0:always " "$(cxl "$CXH" Stop '{"cwd":"sub"}' | cxw)|$(cxlog)"
+cx_expect "codex launcher: Stop without a cwd key starts from the launcher's cwd: no warning, the registration runs" "0||0|7.10.0:always " "$(CXL_RAW=1 cxl "$CXH" Stop '{}' | cxw)|$(cxlog)"
 
 # -- fix round 2 (2): the project dir a registration sees is the nearest ancestor of the payload cwd, up to and
 # including the git toplevel, that holds .claude/template-manifest.json or PROJECT_CONTEXT.md; else the toplevel;
@@ -14810,16 +14812,16 @@ cxl_pd() { # <tool> <cwd> -> "rc|last component of the project dir the registrat
 CXMONO=$(mkrepo cxmono main)
 mkdir -p "$CXMONO/pkg/.claude" "$CXMONO/pkg/src" "$CXMONO/pkg/deep/x" "$CXMONO/pkg2/src" "$CXMONO/plain/src"
 printf '{}' > "$CXMONO/pkg/.claude/template-manifest.json"; : > "$CXMONO/pkg2/PROJECT_CONTEXT.md"; : > "$CXMONO/pkg/deep/PROJECT_CONTEXT.md"
-expect "codex launcher: nested project (manifest in <top>/pkg, cwd pkg/src): the project guard runs with pkg" "2|pkg" "$(cxl_pd Edit "$CXMONO/pkg/src")"
-expect "codex launcher: cwd is the nested project itself: project dir pkg" "2|pkg" "$(cxl_pd Read "$CXMONO/pkg")"
-expect "codex launcher: PROJECT_CONTEXT.md marks a nested project too (pkg2)" "2|pkg2" "$(cxl_pd Read "$CXMONO/pkg2/src")"
-expect "codex launcher: the nearest marked ancestor wins (pkg/deep over pkg)" "2|deep" "$(cxl_pd Read "$CXMONO/pkg/deep/x")"
-expect "codex launcher: no marked ancestor: project dir is the git toplevel" "2|cxmono" "$(cxl_pd Read "$CXMONO/plain/src")"
-expect "codex launcher: no marked ancestor: the project guard is skipped (no manifest at the toplevel)" "0|" "$(cxl_pd Edit "$CXMONO/plain/src")"
+cx_expect "codex launcher: nested project (manifest in <top>/pkg, cwd pkg/src): the project guard runs with pkg" "2|pkg" "$(cxl_pd Edit "$CXMONO/pkg/src")"
+cx_expect "codex launcher: cwd is the nested project itself: project dir pkg" "2|pkg" "$(cxl_pd Read "$CXMONO/pkg")"
+cx_expect "codex launcher: PROJECT_CONTEXT.md marks a nested project too (pkg2)" "2|pkg2" "$(cxl_pd Read "$CXMONO/pkg2/src")"
+cx_expect "codex launcher: the nearest marked ancestor wins (pkg/deep over pkg)" "2|deep" "$(cxl_pd Read "$CXMONO/pkg/deep/x")"
+cx_expect "codex launcher: no marked ancestor: project dir is the git toplevel" "2|cxmono" "$(cxl_pd Read "$CXMONO/plain/src")"
+cx_expect "codex launcher: no marked ancestor: the project guard is skipped (no manifest at the toplevel)" "0|" "$(cxl_pd Edit "$CXMONO/plain/src")"
 mkdir -p "$TMPROOT/cxouter/.claude"; printf '{}' > "$TMPROOT/cxouter/.claude/template-manifest.json"
 CXINNER=$(mkrepo cxouter/inner main)
-expect "codex launcher: a manifest above the git toplevel is not used (project dir inner)" "2|inner" "$(cxl_pd Read "$CXINNER/sub")"
-expect "codex launcher: a manifest above the git toplevel does not turn the project guard on" "0|" "$(cxl_pd Edit "$CXINNER/sub")"
+cx_expect "codex launcher: a manifest above the git toplevel is not used (project dir inner)" "2|inner" "$(cxl_pd Read "$CXINNER/sub")"
+cx_expect "codex launcher: a manifest above the git toplevel does not turn the project guard on" "0|" "$(cxl_pd Edit "$CXINNER/sub")"
 
 # -- fix round 2 (1): Codex never runs a project's or the user's own settings.json registrations, so under the
 # launcher (CCT_CODEX_LAUNCHER=1) the plugin's guard never steps aside for one. The Claude path steps aside as before.
@@ -14846,11 +14848,11 @@ cxsa_claude() { # <repo> <HOME> <hook command words...> -> rc of the plugin regi
   local r=$1 h=$2; shift 2
   (cd "$r" && cxsa_json "$r" | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$r" HOME="$h" timeout 120 bash "$@" >/dev/null 2>&1; echo $?)
 }
-expect "codex launcher: control: git push origin main in a repo with no registration of its own is refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-home")"
-expect "codex launcher: project settings register their own no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA" "$TMPROOT/cxsa-home")"
-expect "codex launcher: project settings register their own no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA" "$TMPROOT/cxsa-home")"
-expect "codex launcher: user settings register no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-uhome")"
-expect "codex launcher: user settings register no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA2" "$TMPROOT/cxsa-uhome")"
+cx_expect "codex launcher: control: git push origin main in a repo with no registration of its own is refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-home")"
+cx_expect "codex launcher: project settings register their own no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA" "$TMPROOT/cxsa-home")"
+cx_expect "codex launcher: project settings register their own no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA" "$TMPROOT/cxsa-home")"
+cx_expect "codex launcher: user settings register no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-uhome")"
+cx_expect "codex launcher: user settings register no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA2" "$TMPROOT/cxsa-uhome")"
 expect "codex launcher: Claude path, same repo and payload: the plugin still steps aside for the project's copy (dispatch.sh)" "0" "$(cxsa_claude "$CXSA" "$TMPROOT/cxsa-home" "$ROOT/hooks/dispatch.sh" bash)"
 expect "codex launcher: Claude path, same repo and payload: the plugin still steps aside for the project's copy (run-hook.sh)" "0" "$(cxsa_claude "$CXSA" "$TMPROOT/cxsa-home" "$ROOT/hooks/run-hook.sh" no-push-main)"
 expect "codex launcher: Claude path, user settings register it: the plugin still steps aside (run-hook.sh)" "0" "$(cxsa_claude "$CXSA2" "$TMPROOT/cxsa-uhome" "$ROOT/hooks/run-hook.sh" no-push-main)"
@@ -14892,10 +14894,10 @@ cxl_own_claude() { # <guard> <repo> -> the same for the plugin registration as a
   (cd "$2" && printf '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' \
     | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$2" HOME="$TMPROOT/cxsa-home" timeout 120 bash "$CXF/run-hook.sh" "$1" >/dev/null 2>&1; printf '%s|%s' "$?" "$(cat "$CXF_LOG")")
 }
-expect "codex launcher: Codex commit in a repo with its own pre-commit-test registration and no manifest is gated" "2|cxown" "$(cxl_own pre-commit-test 'git commit -m x' "$CXOWN")"
-expect "codex launcher: Codex merge in a repo with its own gate-before-merge registration and no manifest is gated" "2|cxown" "$(cxl_own gate-before-merge 'git merge feature' "$CXOWN")"
-expect "codex launcher: Codex commit in a repo with neither manifest nor registration: pre-commit-test still skipped" "0|" "$(cxl_own pre-commit-test 'git commit -m x' "$CXSA2")"
-expect "codex launcher: Codex merge in a repo with neither manifest nor registration: gate-before-merge still skipped" "0|" "$(cxl_own gate-before-merge 'git merge feature' "$CXSA2")"
+cx_expect "codex launcher: Codex commit in a repo with its own pre-commit-test registration and no manifest is gated" "2|cxown" "$(cxl_own pre-commit-test 'git commit -m x' "$CXOWN")"
+cx_expect "codex launcher: Codex merge in a repo with its own gate-before-merge registration and no manifest is gated" "2|cxown" "$(cxl_own gate-before-merge 'git merge feature' "$CXOWN")"
+cx_expect "codex launcher: Codex commit in a repo with neither manifest nor registration: pre-commit-test still skipped" "0|" "$(cxl_own pre-commit-test 'git commit -m x' "$CXSA2")"
+cx_expect "codex launcher: Codex merge in a repo with neither manifest nor registration: gate-before-merge still skipped" "0|" "$(cxl_own gate-before-merge 'git merge feature' "$CXSA2")"
 expect "codex launcher: Claude path, same repo: the plugin's pre-commit-test is skipped as before (no manifest)" "0|" "$(cxl_own_claude pre-commit-test "$CXOWN")"
 expect "codex launcher: Claude path, same repo: the plugin's gate-before-merge is skipped as before (no manifest)" "0|" "$(cxl_own_claude gate-before-merge "$CXOWN")"
 # -- Task 3 fix round 1: the launcher passes its own Codex home as CODEX_HOME (no CODEX* var reaches a hook, M10),
@@ -14910,8 +14912,8 @@ cxl_mf() { # <agent_type> -> launcher rc for a Codex spawn without a model
     | env -u CODEX_HOME -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER HOME="$TMPROOT/cxh-mf-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH7" PreToolUse >/dev/null 2>&1
   echo $?
 }
-expect "codex launcher: a typed spawn without a model passes when the launcher's Codex home has its agents/<type>.toml" "0" "$(cxl_mf cct-coder)"
-expect "codex launcher: control: the same spawn with a type that has no TOML there is refused" "2" "$(cxl_mf nogen)"
+cx_expect "codex launcher: a typed spawn without a model passes when the launcher's Codex home has its agents/<type>.toml" "0" "$(cxl_mf cct-coder)"
+cx_expect "codex launcher: control: the same spawn with a type that has no TOML there is refused" "2" "$(cxl_mf nogen)"
 # ---- end Codex launcher
 # -- Task 6: one Codex row per applies script that had none (consistency check 90 reads the labels). Each row runs the
 # script as hooks.json does (run-hook.sh <name>, or the bare script where hooks.json names it bare) on a measured Codex

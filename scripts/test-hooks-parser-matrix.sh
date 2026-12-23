@@ -106,8 +106,12 @@ EXP_NODE_SKIP=0
 # v7.2.0: -16 python3 / -33 jq, C1 emitter rows removed (B-28); to be confirmed by the matrix run.
 #   "C1 node parser rows" 25 -> 9 (-16, both configs); "C1 python3 parser rows" 27 -> 10 (-17, jq only).
 #   The new C1 whitespace row and the four J-DIFF non-object tool_input rows run in every configuration (no skips).
-EXP_PY_SKIP=277
-EXP_JQ_SKIP=368
+# v7.3.0: python3 +2, jq +193, the Codex rows; measured at ef193eb on agent-host-1: python3 279, jq 480 with 81 failures.
+#   +2 both, rows that need node: enforce-delegation through the launcher 1, retro-brief 1.
+#   +110 jq, rows that need python3 with tomllib: codex-setup 88, DL-CX drift probe 15, IU --codex 7.
+#   +81 jq, the rows that start the launcher (a python3 program): they failed without python3 and skip now (cx_expect).
+EXP_PY_SKIP=279
+EXP_JQ_SKIP=561
 BAND=20
 
 matrix_fail=0
