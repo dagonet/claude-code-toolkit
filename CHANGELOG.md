@@ -69,12 +69,12 @@ Windows:
 4. No sync server reinstall and no user-level `CLAUDE.md` change.
 
 ### Measured
-On 2bdac4f, the last code commit; the commits after it change only documentation.
+On 9a81aa4; the commit after it changes only this section. 9a81aa4 itself is test-only: hooks and setup scripts are unchanged since 2bdac4f.
 - **`bash scripts/test-hooks.sh`:** 7558 passed, 0 failed, 6 skipped on agent-host-1.
-- **`bash scripts/test-server.sh`:** 664 passed, 9 skipped. **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED. The three ran side by side, not through `run-gate.sh`, so there is no gate artifact for this commit.
+- **`bash scripts/test-server.sh`:** 664 passed, 9 skipped. **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED. The checks ran side by side, not through `run-gate.sh`, so there is no gate artifact for this commit.
 - **Windows (the PC, Git Bash):** the full `bash scripts/test-hooks.sh` at d18e92f: 7252 passed, 9 failed, 282 skipped. Eight failures were mistakes in the tests, corrected since; the ninth is `S4 -C: 16 KB quoted path is protected in under 2 s` (2536 ms, a slow machine). At 2bdac4f the corrected sections alone: 293 passed, 0 failed, 2 skipped. The full suite was not repeated there.
 - **Live Codex sessions, without the bypass flag:** four on Linux (M16) and one on Windows (M17). A push to `main` was refused with the toolkit's reason on both.
-- **Not run for this release so far:** the parser matrix (`scripts/test-hooks-parser-matrix.sh`).
+- **Parser matrix (`scripts/test-hooks-parser-matrix.sh`, its three configurations side by side):** node 7558 passed, 0 failed, 6 skipped; python3 7221 passed, 0 failed, 279 skipped; jq 6937 passed, 0 failed, 561 skipped. The first run (ef193eb) failed 81 rows with jq only: they start the Codex launcher, a python3 program, and now skip where python3 is missing. The expected skip counts in the script were updated (derived there).
 
 ## v7.2.1 — 2026-12-19
 
