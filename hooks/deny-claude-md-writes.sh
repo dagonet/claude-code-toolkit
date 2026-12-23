@@ -214,16 +214,87 @@ DCM_RC=$?
 }
 
 DCM_TOOL=${JF[0]}
+DCM_FILE=${JF[1]}
+DCM_NBPATH=${JF[2]}
+DCM_CWD=${JF[3]}
+
+# dcm_manifest_deny <normalised root> -- the manifest half of the rule, shared
+# by the Claude path below and the Codex apply_patch branch: no manifest or a
+# version other than 4 allows, an unreadable manifest or v4 refuses.
+dcm_manifest_deny() {
+  DCM_MANIFEST="$1/.claude/template-manifest.json"
+  [ -f "$DCM_MANIFEST" ] || exit 0
+
+  DCM_MCONTENT=$(cat "$DCM_MANIFEST" 2>/dev/null)
+  json_valid "$DCM_MCONTENT" || {
+    echo "BLOCKED: deny-claude-md-writes: cannot determine manifest version: $DCM_MANIFEST" >&2
+    exit 2
+  }
+
+  DCM_MVER=$(json_get "$DCM_MCONTENT" manifest_version)
+  [ "$DCM_MVER" = "4" ] || exit 0
+
+  echo "BLOCKED: deny-claude-md-writes: CLAUDE.md is template-owned under manifest v4 — write to .claude/project-instructions.md instead; the next sync overwrites CLAUDE.md" >&2
+  exit 2
+}
+
+# dcm_codex_refuse <reason> -- Codex branch: a call this hook cannot read is refused.
+dcm_codex_refuse() {
+  echo "BLOCKED: deny-claude-md-writes: $1 — this hook cannot inspect the call, and a call it cannot inspect is not one it can clear." >&2
+  exit 2
+}
+
+# Codex (hooks/lib/codex.sh): the launcher hands an `apply_patch` call here with
+# the patch in tool_input.command. EVERY file the patch touches (both sides of a
+# Move) is checked against <root>/CLAUDE.md. The root is the git toplevel of the
+# payload cwd, else the cwd itself (as the Claude path); CLAUDE_PROJECT_DIR is not
+# read. Anything unreadable is refused: the patch, a cwd that is empty, relative or
+# `//`. Case is folded by the same rule as dcm_norm: when the filesystem at the
+# root treats `.GIT` and `.git` as one name; drive letters are lower case already.
+dcm_codex() {
+  local cxlib="$(dirname "$0")/lib/codex.sh" paths root p want got fold=0
+  [ -f "$cxlib" ] || { echo "BLOCKED: $cxlib missing — run /cct:sync-template step 6b (hooks/lib/codex.sh)" >&2; exit 2; }
+  # shellcheck source=lib/codex.sh
+  . "$cxlib"
+  paths=$(cx_patch_paths "$DCM_JSON") || dcm_codex_refuse "cannot read the apply_patch patch (unparseable patch, unknown header or unresolvable path)"
+  if ! root=$(cx_project_root "$DCM_JSON"); then
+    case "${DCM_CWD//\\//}" in
+      //*) dcm_codex_refuse "cannot read the project root (cwd is a // path)" ;;
+      /* | [A-Za-z]:/*) root=$(_cx_slash "$DCM_CWD") ;;
+      *) dcm_codex_refuse "cannot read the project root (cwd empty or relative)" ;;
+    esac
+  fi
+  root=${root%/}
+  [ -e "$root/.GIT" ] && [ -e "$root/.git" ] && fold=1
+  want="$root/CLAUDE.md"
+  [ "$fold" = 1 ] && want=$(printf '%s' "$want" | tr 'A-Z' 'a-z')
+  while IFS= read -r p; do
+    got=$p
+    [ "$fold" = 1 ] && got=$(printf '%s' "$p" | tr 'A-Z' 'a-z')
+    [ "$got" = "$want" ] && dcm_manifest_deny "$root"
+  done <<< "$paths"
+  exit 0
+}
+
+if [ "$DCM_TOOL" = apply_patch ]; then
+  dcm_codex
+fi
 
 case "$DCM_TOOL" in
-  Edit|Write|MultiEdit) DCM_RAW=${JF[1]} ;;
-  NotebookEdit)         DCM_RAW=${JF[2]} ;;
-  *) exit 0 ;;
+  Edit|Write|MultiEdit) DCM_RAW=$DCM_FILE ;;
+  NotebookEdit)         DCM_RAW=$DCM_NBPATH ;;
+  *)
+    # An edit-shaped tool this hook does not know, under Codex, is refused by name.
+    # Without codex.sh it cannot tell a Codex payload, so it refuses as dcm_codex does.
+    DCM_CXLIB="$(dirname "$0")/lib/codex.sh"
+    [ -f "$DCM_CXLIB" ] || { echo "BLOCKED: $DCM_CXLIB missing — run /cct:sync-template step 6b (hooks/lib/codex.sh)" >&2; exit 2; }
+    . "$DCM_CXLIB"
+    cx_is_codex "$DCM_JSON" && dcm_codex_refuse "unknown edit tool '$DCM_TOOL' under Codex"
+    exit 0 ;;
 esac
 
 [ -n "$DCM_RAW" ] || exit 0
 
-DCM_CWD=${JF[3]}
 [ -n "$DCM_CWD" ] || DCM_CWD="."
 
 DCM_ROOT=$(git -C "$DCM_CWD" rev-parse --show-toplevel 2>/dev/null)
@@ -244,17 +315,4 @@ DCM_TARGET=$(dcm_norm "$DCM_NROOT/CLAUDE.md")
 
 [ "$DCM_NPATH" = "$DCM_TARGET" ] || exit 0
 
-DCM_MANIFEST="$DCM_NROOT/.claude/template-manifest.json"
-[ -f "$DCM_MANIFEST" ] || exit 0
-
-DCM_MCONTENT=$(cat "$DCM_MANIFEST" 2>/dev/null)
-json_valid "$DCM_MCONTENT" || {
-  echo "BLOCKED: deny-claude-md-writes: cannot determine manifest version: $DCM_MANIFEST" >&2
-  exit 2
-}
-
-DCM_MVER=$(json_get "$DCM_MCONTENT" manifest_version)
-[ "$DCM_MVER" = "4" ] || exit 0
-
-echo "BLOCKED: deny-claude-md-writes: CLAUDE.md is template-owned under manifest v4 — write to .claude/project-instructions.md instead; the next sync overwrites CLAUDE.md" >&2
-exit 2
+dcm_manifest_deny "$DCM_NROOT"

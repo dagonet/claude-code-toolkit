@@ -17,7 +17,9 @@
 #       and one installed but not enabled is no drift. A plugin installed at another version is the (b2) sub-plugin drift,
 #       and stays drift even when settings.json has it disabled (an installed stale copy is still a stale copy). Limit:
 #       any install record counts as installed, so a plugin installed at project scope only reads as installed here;
-# and permissions.autoMode.environment in settings.json matches the reference (below).
+# and permissions.autoMode.environment in settings.json matches the reference (below);
+# and, on a machine with the `codex` CLI, the Codex side (codex-setup.py --check, the four Codex plugins at VERSION,
+# the machine-level Codex hooks.json (/etc/codex, or %ProgramData%\OpenAI\Codex on Windows) as codex-setup.py would install it; see the Codex section at the end).
 # A REF older than v5.0 (no leftovers list) is compared the pre-v5.0 way: CLAUDE.md plus every
 # hooks/, skills/, agents/ and output-styles/ file that REF shipped, byte for byte.
 #
@@ -500,6 +502,95 @@ else
   fi
 fi
 
+# ---------------------------------------------------------------------------
+# Codex (v7.3): only on a machine that has the codex CLI. Three items, each a drift line when wrong:
+#   - codex-setup.py --check (run from the reference's own tree) exits non-zero;
+#   - cct, cct-guards, git-tools and github-tools (@dagonet) are each installed, enabled and at the
+#     reference VERSION in `codex plugin list --json -m dagonet`;
+#   - the machine-level hooks.json equals what codex-setup.py --print-root-steps would install. Absent or
+#     different is drift, because then no Codex rule runs at all. CCT_CODEX_ROOT_HOOKS replaces
+#     /etc/codex/hooks.json, or on Windows (uname MINGW*/MSYS*) %ProgramData%\OpenAI\Codex\hooks.json (a test seam); the file is only read.
+# No codex on PATH: one info line, no drift.
+# ---------------------------------------------------------------------------
+if ! command -v codex >/dev/null 2>&1; then
+  echo "CODEX: not installed; skipped"
+else
+  cx_py=""
+  cx_py3=python3; command -v python3 >/dev/null 2>&1 || cx_py3=python # Git Bash on Windows may only have python
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) cx_fix="python scripts/codex-setup.py, and python scripts/codex-setup.py --print-root-steps for the machine-level hooks.json" ;;
+    *) cx_fix="bash scripts/install-user-level-linux.sh --codex" ;;
+  esac
+  if [ "$MODE" = "worktree" ]; then
+    [ -f scripts/codex-setup.py ] && cx_py="$PWD/scripts/codex-setup.py"
+  elif git cat-file -e "$REF:scripts/codex-setup.py" 2>/dev/null; then
+    # codex-setup.py reads agents/, plugins/ and the rendering helpers next to it: extract the whole reference tree
+    mkdir -p "$TMPD/cx-ref"
+    git archive "$REF" 2>/dev/null | tar -x -C "$TMPD/cx-ref" 2>/dev/null && cx_py="$TMPD/cx-ref/scripts/codex-setup.py"
+  fi
+  if [ -z "$cx_py" ] || [ ! -f "$cx_py" ]; then
+    echo "CODEX: codex-setup.py is not in ${REF:-the working tree}; skipped"
+  elif ! "$cx_py3" -c 'import tomllib' >/dev/null 2>&1; then
+    drift=$((drift + 1))
+    drift_list="$drift_list
+  CODEX CANNOT BE CHECKED: Codex setup needs Python 3.11+ ($cx_py3 -c 'import tomllib' failed)"
+  else
+    cx_out=$("$cx_py3" "$cx_py" --check 2>&1); cx_rc=$?
+    if [ "$cx_rc" -eq 1 ]; then
+      drift=$((drift + 1))
+      drift_list="$drift_list
+  CODEX DRIFT (codex-setup.py --check; fix: $cx_fix): $(printf '%s' "$cx_out" | tr '\n' ';')"
+    elif [ "$cx_rc" -ne 0 ]; then
+      drift=$((drift + 1))
+      drift_list="$drift_list
+  CODEX SETUP ERROR (codex-setup.py --check exit $cx_rc): $(printf '%s' "$cx_out" | tr '\n' ';')"
+    fi
+    cx_vf=$(ref_copy "VERSION")
+    cx_ver=$([ -n "$cx_vf" ] && head -1 "$cx_vf" | tr -d '\r')
+    cx_list=$(codex plugin list --json -m dagonet 2>/dev/null </dev/null)
+    cx_lrc=$?
+    cx_bad=$(printf '%s' "$cx_list" | "$cx_py3" -c '
+import json, sys
+want = sys.argv[1]
+try:
+    have = {p.get("pluginId"): p for p in json.load(sys.stdin).get("installed", [])}
+except Exception:
+    print("CANNOT READ the plugin list"); sys.exit(0)
+for n in ("cct", "cct-guards", "git-tools", "github-tools"):
+    p = have.get(n + "@dagonet")
+    if p is None: print(n + "@dagonet is not installed")
+    elif p.get("enabled") is not True: print(n + "@dagonet is not enabled")
+    elif p.get("version") != want: print("%s@dagonet is at %s, not %s" % (n, p.get("version"), want))' "$cx_ver" 2>&1)
+    if [ -z "$cx_ver" ]; then
+      drift=$((drift + 1))
+      drift_list="$drift_list
+  CANNOT COMPARE the Codex plugins: VERSION is not in ${REF:-the working tree}"
+    elif [ "$cx_lrc" -ne 0 ]; then
+      drift=$((drift + 1))
+      drift_list="$drift_list
+  CODEX PLUGINS: codex plugin list --json -m dagonet exited $cx_lrc"
+    elif [ -n "$cx_bad" ]; then
+      drift=$((drift + 1))
+      drift_list="$drift_list
+  CODEX PLUGIN DRIFT (want $cx_ver; fix: $cx_fix): $(printf '%s' "$cx_bad" | tr '\n' ';')"
+    fi
+    if [ -f "$cx_py" ] && [ -f "${cx_py%/codex-setup.py}/linux/codex-root.sh" ]; then
+      . "${cx_py%/codex-setup.py}/linux/codex-root.sh"
+      codex_root_check "$cx_py"; cx_rrc=$?
+    else
+      cx_rrc=3; CODEX_ROOT_STEPS="scripts/linux/codex-root.sh is not in ${REF:-the working tree}"
+    fi
+    if [ "$cx_rrc" -eq 1 ]; then
+      drift=$((drift + 1))
+      drift_list="$drift_list
+  CODEX ROOT HOOKS: ${CODEX_ROOT_PATH:-/etc/codex/hooks.json} is absent or differs from what codex-setup.py installs, so no Codex rule runs. $(printf '%s' "$CODEX_ROOT_STEPS" | tr '\n' ' ') (the temp hooks file named there is kept for the sudo / Copy-Item line; delete it after running that)"
+    elif [ "$cx_rrc" -ne 0 ]; then
+      drift=$((drift + 1))
+      drift_list="$drift_list
+  CODEX ROOT HOOKS CANNOT BE CHECKED: $(printf '%s' "$CODEX_ROOT_STEPS" | tr '\n' ' ')"
+    fi
+  fi
+fi
 
 if [ "$drift" -gt 0 ]; then
   echo "DRIFT DETECTED. The reference leads. Apply CHANGELOG.md -> latest 'Downstream migration' to resync."

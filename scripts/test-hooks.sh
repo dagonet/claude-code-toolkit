@@ -37,6 +37,7 @@ set -u
 unset RUN_GATE_ACTIVE
 unset RUN_GATE_TERMINAL
 unset CLAUDE_PLUGIN_ROOT
+unset CCT_CODEX_LAUNCHER
 
 pass=0
 fail=0
@@ -50,6 +51,31 @@ trap 'rm -rf "$TMPROOT"' EXIT
 # Every fixture runs with a private TMPDIR, so a stale or foreign dir under the
 # caller's /tmp (e.g. a root-owned claude-bash-out) cannot change a result.
 export TMPDIR="$TMPROOT/tmp"; mkdir -p "$TMPDIR"
+# The real codex CLI is never reachable from any row: the drift probe and codex-setup.py call `codex` whenever it is on
+# PATH, and from a temp HOME it would act on the real Codex home or read /etc/codex. Every PATH directory holding a
+# codex is swapped, for the whole run, for a link farm without it. Rows that need a codex put a stub first on PATH.
+cx_nopath() { # [uname -s] [farm dir prefix] -> the PATH with every codex directory swapped for a farm without it
+  local os=${1:-$(uname -s)} farm=${2:-$TMPROOT/nocodex-path} d out="" i=0 f n sh IFS=:
+  for d in $PATH; do
+    if [ -n "$d" ] && { [ -x "$d/codex" ] || [ -x "$d/codex.exe" ] || [ -x "$d/codex.cmd" ] || [ -x "$d/codex.ps1" ]; }; then
+      i=$((i + 1)); sh="$farm$i"; mkdir -p "$sh"
+      for f in "$d"/*; do
+        n=${f##*/}
+        case "$n" in codex | codex.exe | codex.cmd | codex.ps1) continue ;; esac
+        case "$os" in
+          # Git Bash: ln -s copies the file (the codex entry alone is ~560 MB), so link nothing: a one-line wrapper runs it
+          # (named without .exe: Git Bash runs an extensionless script, not a text file called .exe)
+          MINGW* | MSYS* | CYGWIN*) [ -f "$f" ] && printf '#!/bin/sh\nexec "%s" "$@"\n' "$f" > "$sh/${n%.exe}" && chmod +x "$sh/${n%.exe}" ;;
+          *) ln -sf "$f" "$sh/$n" ;;
+        esac
+      done
+      d=$sh
+    fi
+    out="$out${out:+:}$d"
+  done
+  printf '%s' "$out"
+}
+PATH=$(cx_nopath); hash -r
 
 # --- fixture builders -------------------------------------------------------
 
@@ -162,6 +188,10 @@ mkjson() { # <tool_name> <command> <cwd>
 mkjson_mcp() { # <tool_name> <cwd> -- MCP payload carries no tool_input.command
   printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"owner":"o","repo":"r","pullNumber":1},"cwd":"%s"}\n' \
     "$(jesc "$1")" "$(jesc "$2")"
+}
+
+cxj() { # <payload> -> the same payload with the Codex session members (turn_id, rollout transcript_path) in front
+  printf '{"turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl",%s' "${1#\{}"
 }
 
 mkjson_nocmd() { # <tool_name> <cwd> -- a payload with NO command key at all
@@ -466,6 +496,8 @@ H=hooks/no-push-main.sh
 
 # must BLOCK (exit 2)
 check "push origin main"                 "$H" 2 "$(mkjson Bash 'git push origin main' "$MAINREPO")"
+check "codex: no-push-main push origin main refused" "$H" 2 "$(cxj "$(mkjson Bash 'git push origin main' "$MAINREPO")")"
+check "codex: no-push-main push from a feature branch passes" "$H" 0 "$(cxj "$(mkjson Bash 'git push origin feature/x' "$FEATREPO")")"
 check "push origin HEAD:main"            "$H" 2 "$(mkjson Bash 'git push origin HEAD:main' "$MAINREPO")"
 check "push -u origin main"              "$H" 2 "$(mkjson Bash 'git push -u origin main' "$MAINREPO")"
 check "push --force origin master"       "$H" 2 "$(mkjson Bash 'git push --force origin master' "$MAINREPO")"
@@ -667,6 +699,8 @@ check_msg "success names the elapsed seconds" "$ROOT/$H" 0 \
 expect "(R2-5) Test-path commit leaves no gate artifact" "0" \
   "$(ls "$(gatedir "$OKREPO")"/last-pass.*.json 2>/dev/null | grep -c .)"
 check "commit with failing tests"        "$H" 2 "$(mkjson Bash 'git commit -m "x"' "$BADREPO")"
+check "codex: pre-commit-test commit with failing tests refused" "$H" 2 "$(cxj "$(mkjson Bash 'git commit -m "x"' "$BADREPO")")"
+check "codex: pre-commit-test commit with passing tests passes" "$H" 0 "$(cxj "$(mkjson Bash 'git commit -m "x"' "$OKREPO")")"
 check "commit with no PROJECT_CONTEXT"   "$H" 0 "$(mkjson Bash 'git commit -m "x"' "$BARE")"
 check "non-commit git command"           "$H" 0 "$(mkjson Bash 'git status --short' "$BADREPO")"
 check "git add is not a commit"          "$H" 0 "$(mkjson Bash 'git add -A' "$BADREPO")"
@@ -1260,6 +1294,9 @@ writeartifact "$GATEFEAT" "$FEATSHA"
 # --- MCP branch must survive (controller ruling: the GitHub tools stay)
 check "MCP merge_pull_request, no art."  "$H" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEREPO")"
 check "MCP merge_pull_request, fresh"    "$H" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEFEAT")"
+check "codex: gate-before-merge merge_pull_request without artifact refused" "$H" 2 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEREPO")")"
+check "codex: gate-before-merge merge_pull_request with fresh artifact passes" "$H" 0 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEFEAT")")"
+check "codex: gate-before-merge gh pr merge in the shell tool refused" "$H" 2 "$(cxj "$(mkjson Bash 'gh pr merge 5 --squash' "$GATEREPO")")"
 check "MCP github_pr_auto_merge, no art" "$H" 2 "$(mkjson_mcp mcp__github-tools__github_pr_auto_merge "$GATEREPO")"
 
 # --- v6.1 S5: the plugin-form name is gated through the hooks.json registration itself
@@ -5682,6 +5719,50 @@ expect "PO write surface: placeholder behaves as none" "deny" "$got"
 expect "PO write surface: placeholder reported on stderr" 1 \
   "$(grep -c 'unfilled placeholder' "$PHERR")"
 
+# ---- Codex apply_patch rows: each asserts the verdict of the Claude Edit row for the same file.
+printf -- '- **PO write surface**: none\n' > "$DELEGREPO/PROJECT_CONTEXT.md"
+cx_deleg() { # <patch body, JSON-escaped> [extra members, leading comma] -> pass|deny
+  local o
+  o=$(printf '{"session_id":"s","turn_id":"t","transcript_path":"/h/.codex/sessions/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}' \
+    "$(jesc "$(natpath "$DELEGREPO")")" "$1" "${2:-}" \
+    | CLAUDE_PROJECT_DIR="$DELEGREPO" bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null)
+  case "$o" in *'"permissionDecision":"deny"'*) echo deny ;; *) echo pass ;; esac
+}
+expect "codex: enforce-delegation main-session patch on a source file denies (as Edit)" "deny" "$(cx_deleg '*** Update File: src/x.py\n@@\n-a\n+b')"
+expect "codex: enforce-delegation the same patch from a sub-agent passes (as Edit)" "pass" "$(cx_deleg '*** Update File: src/x.py\n@@\n-a\n+b' ',"agent_id":"a1","agent_type":"cct:coder"')"
+expect "codex: enforce-delegation patch on docs/plans/ passes (as Edit)" "pass" "$(cx_deleg '*** Add File: docs/plans/p.md\n+x')"
+expect "codex: enforce-delegation third of three files is a source file denies" "deny" "$(cx_deleg '*** Add File: docs/plans/p.md\n+x\n*** Update File: PROJECT_STATE.md\n@@\n-a\n+b\n*** Update File: src/x.py\n@@\n-a\n+b')"
+expect "codex: enforce-delegation Move to a source file denies" "deny" "$(cx_deleg '*** Update File: docs/plans/p.md\n*** Move to: src/p.md\n@@\n-a\n+b')"
+expect "codex: enforce-delegation Move from a source file denies" "deny" "$(cx_deleg '*** Update File: src/p.md\n*** Move to: docs/plans/p.md\n@@\n-a\n+b')"
+expect "codex: enforce-delegation all files on the PO surface passes" "pass" "$(cx_deleg '*** Add File: docs/plans/p.md\n+x\n*** Update File: .claude/x.json\n@@\n-a\n+b')"
+expect "codex: enforce-delegation absolute path outside the repo passes (as Edit)" "pass" "$(cx_deleg "*** Add File: $(natpath /tmp/cx-out/x.py)\\n+x")"
+expect "codex: enforce-delegation unreadable patch stays fail-open (as Edit)" "pass" "$(cx_deleg '*** Update File: src/x.py\n*** Rename File: y')"
+printf '%s' '{"transcript_path":"/h/.claude/projects/p/abc.jsonl","cwd":"/r","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: src/x.py\n*** End Patch"}}' \
+  | CLAUDE_PROJECT_DIR="$DELEGREPO" bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null | grep -q deny
+expect "codex: enforce-delegation a non-Codex apply_patch payload is left alone" "1" "$?"
+o=$(printf '{"transcript_path":"/h/.codex/sessions/rollout-1.jsonl","cwd":"%s","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Update File: src/x.py\\n*** Rename File: y\\n*** End Patch"}}' "$(jesc "$DELEGREPO")" \
+  | CLAUDE_PROJECT_DIR="$DELEGREPO" bash "$ROOT/hooks/enforce-delegation.sh" 2>"$TMPROOT/cxdeleg.err")
+case "$o" in *'"permissionDecision":"deny"'*) got=deny ;; *) got=pass ;; esac
+expect "codex: enforce-delegation unreadable patch passes with one WARN line" "pass|1" "$got|$(grep -c '^WARN: enforce-delegation' "$TMPROOT/cxdeleg.err")"
+# Windows: git answers C:/..., Codex paths carry c:/... A stub git first on PATH plays the Windows git.
+CXD_SG="$TMPROOT/cxdeleg-stubgit"; mkdir -p "$CXD_SG"; printf '#!/bin/sh\necho C:/Users/u/repo\n' > "$CXD_SG/git"; chmod +x "$CXD_SG/git"
+cx_deleg_win() { # <path, JSON-escaped> -> "<Claude Edit verdict>|<Codex apply_patch verdict>", cwd C:\Users\u\repo
+  local t pl o v=""
+  for t in Edit apply_patch; do
+    if [ "$t" = Edit ]; then
+      pl=$(printf '{"transcript_path":"/h/.claude/projects/p/a.jsonl","cwd":"C:\\\\Users\\\\u\\\\repo","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$1")
+    else
+      pl=$(printf '{"transcript_path":"/h/.codex/sessions/rollout-1.jsonl","cwd":"C:\\\\Users\\\\u\\\\repo","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Update File: %s\\n*** End Patch"}}' "$1")
+    fi
+    o=$(printf '%s' "$pl" | env -u CLAUDE_PROJECT_DIR PATH="$CXD_SG:$PATH" timeout 30 bash "$ROOT/hooks/enforce-delegation.sh" 2>/dev/null)
+    case "$o" in *'"permissionDecision":"deny"'*) v="$v|deny" ;; *) v="$v|pass" ;; esac
+  done
+  printf '%s' "${v#|}"
+}
+expect "codex: enforce-delegation C:/ git root, src/x.py denies (as Edit)" "deny|deny" "$(cx_deleg_win src/x.py)"
+expect "codex: enforce-delegation C:/ git root, absolute docs/plans passes (as Edit)" "pass|pass" "$(cx_deleg_win 'C:\\Users\\u\\repo\\docs\\plans\\x.md')"
+expect "codex: enforce-delegation C:/ git root, another repo passes (as Edit)" "pass|pass" "$(cx_deleg_win C:/Users/u/other/x.py)"
+
 rm -f "$DELEGREPO/PROJECT_CONTEXT.md"
 else
 skip "enforce-delegation git/gh exemption cases" "no node on this host" 38
@@ -6600,6 +6681,8 @@ else
   printf 'FAIL  %-42s (found a rejected evasion phrase)\n' "(DSR) deny text has no evasion-teaching phrase"; fail=$((fail + 1))
 fi
 check "(DSR) Bash: cat .env denied"           "$DSR" 2 "$(mkjson Bash 'cat .env' "$DSRCWD")"
+check "codex: deny-secret-reads cat .env refused" "$DSR" 2 "$(cxj "$(mkjson Bash 'cat .env' "$DSRCWD")")"
+check "codex: deny-secret-reads cat README passes" "$DSR" 0 "$(cxj "$(mkjson Bash 'cat README.md' "$DSRCWD")")"
 
 # v4.1.2 spec §1 -- DSR reads tool_input.command directly and never sourced
 # git-cmd.sh; its tr tokeniser made the continuation's LF a token boundary.
@@ -6847,6 +6930,63 @@ out=$(printf '%s' "$DCM_V3_PAYLOAD" | bash "$ROOT/hooks/enforce-delegation.sh" 2
 case "$out" in *'"permissionDecision":"deny"'*) got=deny ;; *) got=pass ;; esac
 expect "(R-L) v3: enforce-delegation also allows (both hooks agree)" "pass" "$got"
 
+# ---- Codex apply_patch rows: each asserts the verdict of the Claude row for the same file.
+mkjson_cxpatch() { # <cwd> <patch body, JSON-escaped> [tool_name] [extra members, leading comma]
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}\n' \
+    "$(jesc "$(natpath "$1")")" "${3:-apply_patch}" "$2" "${4:-}"
+}
+check "codex: deny-claude-md-writes Update CLAUDE.md under v4 (as Edit)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes third of three files is CLAUDE.md" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Add File: a.txt\n+x\n*** Update File: docs/b.md\n@@\n-a\n+b\n*** Delete File: CLAUDE.md')"
+check "codex: deny-claude-md-writes Move to CLAUDE.md" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: old.md\n*** Move to: CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes CLAUDE.md from a subdirectory cwd (../)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO/docs" '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes absolute CLAUDE.md path" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" "*** Update File: $(jesc "$(natpath "$DCMREPO/CLAUDE.md")")\\n@@\\n-a\\n+b")"
+check_msg "codex: deny-claude-md-writes names the remedy path" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" ".claude/project-instructions.md"
+check "codex: deny-claude-md-writes allows nested docs/CLAUDE.md (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes allows .claude/project-instructions.md (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: .claude/project-instructions.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes allows CLAUDE.md under manifest v3 (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO_V3" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
+check "codex: deny-claude-md-writes allows CLAUDE.md with no manifest (as Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO_NOMAN" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
+check_msg "codex: deny-claude-md-writes refuses an unreadable manifest" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO_BAD" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" "cannot determine manifest version"
+check_msg "codex: deny-claude-md-writes refuses a patch it cannot read" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n*** Rename File: CLAUDE.md')" "cannot read"
+check_msg "codex: deny-claude-md-writes refuses a missing patch" "$ROOT/$DCM" 2 \
+  '{"transcript_path":"/h/rollout-1.jsonl","cwd":"/r","tool_name":"apply_patch","tool_input":{}}' "cannot read"
+check_msg "codex: deny-claude-md-writes refuses an unknown edit tool and names it" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b' apply_patch_v2)" "apply_patch_v2"
+check_msg "codex: deny-claude-md-writes refuses a relative cwd" "$ROOT/$DCM" 2 \
+  "$(mkjson_cxpatch "docs" '*** Update File: a.md\n@@\n-a\n+b')" "cannot read"
+printf '%s' "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR="$DCMREPO_NOMAN" bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes ignores a CLAUDE_PROJECT_DIR naming a repo without manifest" "2" "$?"
+printf '%s' "$(mkjson_cxpatch "$DCMREPO_NOMAN" '*** Update File: CLAUDE.md\n@@\n-a\n+b')" | CLAUDE_PROJECT_DIR="$DCMREPO" bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes ignores a CLAUDE_PROJECT_DIR naming a v4 repo" "0" "$?"
+DCM_NOGIT="$TMPROOT/dcm-nogit"; mkdir -p "$DCM_NOGIT"
+printf '%s' "$(mkjson_cxpatch "$DCM_NOGIT" '*** Update File: src/x.py\n@@\n-a\n+b')" | env -u CLAUDE_PROJECT_DIR GIT_CEILING_DIRECTORIES="$TMPROOT" bash "$ROOT/$DCM" >/dev/null 2>&1
+expect "codex: deny-claude-md-writes allows a file outside git (root = cwd, as Edit)" "0" "$?"
+# A case-insensitive filesystem (APFS, NTFS) answers for .GIT as for .git: a .GIT file plays it here.
+# No Claude Edit twin on this fake: the Claude path reads the manifest under the lower-cased root, which
+# a really case-sensitive filesystem does not find when $TMPROOT has capitals. The host-filesystem pair
+# next to the #1 rows below compares the two on a real filesystem.
+DCM_CIROOT=$(mkrepo dcm-ci main)
+mkdir -p "$DCM_CIROOT/.claude"; printf '{"manifest_version":4}\n' > "$DCM_CIROOT/.claude/template-manifest.json"; : > "$DCM_CIROOT/.GIT"
+check "codex: deny-claude-md-writes: claude.md where .GIT resolves is CLAUDE.md (deny)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCM_CIROOT" '*** Update File: claude.md\n@@\n-a\n+b')"
+DCM_NOCX="$TMPROOT/dcm-nocx"; rm -rf "$DCM_NOCX"; mkdir -p "$DCM_NOCX/lib"
+cp "$ROOT/$DCM" "$DCM_NOCX/"; cp "$ROOT/hooks/lib/json.sh" "$DCM_NOCX/lib/"
+check_msg "codex: deny-claude-md-writes unknown edit tool with codex.sh missing refuses" "$DCM_NOCX/deny-claude-md-writes.sh" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: docs/a.md\n@@\n-a\n+b' apply_patch_v2)" "codex.sh missing"
+check "codex: deny-claude-md-writes does not read a Claude payload as Codex (Bash passes)" "$DCM" 0 \
+  "$(mkjson_dcm Bash command "$DCMREPO/CLAUDE.md" "$DCMREPO")"
+
 # ===========================================================================
 # v4.1.1 #23/#24 -- deny-claude-md-writes.sh: ONE path normaliser for the
 # payload path, the cwd and the root alike (backslash -> forward slash, MSYS
@@ -6922,9 +7062,13 @@ fi
 if [ -e "$DCMREPO/.GIT" ]; then
 check "#1 claude.md on a case-INSENSITIVE fs: denied" "$DCM" 2 \
   "$(mkjson_dcm_raw Edit file_path "$DCMREPO/claude.md" "$DCMREPO")"
+check "codex: deny-claude-md-writes claude.md patch on a case-INSENSITIVE fs: denied (as #1 Edit)" "$DCM" 2 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: claude.md\n@@\n-a\n+b')"
 else
 check "#1 claude.md on a case-sensitive fs: claude.md is a different file" "$DCM" 0 \
   "$(mkjson_dcm_raw Edit file_path "$DCMREPO/claude.md" "$DCMREPO")"
+check "codex: deny-claude-md-writes claude.md patch on a case-sensitive fs: a different file (as #1 Edit)" "$DCM" 0 \
+  "$(mkjson_cxpatch "$DCMREPO" '*** Update File: claude.md\n@@\n-a\n+b')"
 fi
 
 # --- #23: cwd=<root>/docs + a RELATIVE CLAUDE.md resolves against cwd, not
@@ -8535,6 +8679,8 @@ b1 "ok: cmd 2>&1"                      0 "cmd 2>&1"
 # -- shape 2: a sleep wait loop -> refused
 b1 "wait: until [ -f m ]; sleep"       2 "until [ -f m ]; do sleep 5; done"
 b1 "wait: while true; sleep"           2 "while true; do sleep 1; done"
+check "codex: deny-hang-shapes while/sleep loop refused" hooks/deny-hang-shapes.sh 2 "$(cxj "$(mkjson Bash 'while true; do sleep 1; done' "$TMPROOT")")"
+check "codex: deny-hang-shapes a plain command passes" hooks/deny-hang-shapes.sh 0 "$(cxj "$(mkjson Bash 'ls' "$TMPROOT")")"
 b1 "wait: inside bash -c"              2 "bash -c 'while true; do sleep 1; done'"
 b1 "wait: multi-line loop"             2 "while true${b1nl}do${b1nl}  sleep 1${b1nl}done"
 # -- shape 2: allowed
@@ -8833,6 +8979,29 @@ c1_floor() { # <label> <pathdir|-> <type|-> <want model>
 }
 c1_got() { floor_model "$C1_RC" "$C1OUTF" "$C1ERRF"; }
 
+# Codex spawn (M1): tool collaborationspawn_agent; model / agent_type under tool_input; a generated TOML is
+# ${CODEX_HOME}/agents/<agent_type>.toml. CODEX_HOME is a temp dir, never the real ~/.codex.
+cx_mf_home="$TMPROOT/cxmf-home"; mkdir -p "$cx_mf_home/agents"; : > "$cx_mf_home/agents/cct-coder.toml"
+cx_mf() { # <CODEX_HOME> <tool_input members after task_name> [tool_name] -> exit code of model-floor; stderr in $C1ERRF
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/rollout-1.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"task_name":"w","message":"enc"%s}}' \
+    "$(jesc "$C1CWD")" "${3:-collaborationspawn_agent}" "$2" | CODEX_HOME="$1" HOME="$C1HOME" "$C1_BASH" "$ROOT/hooks/model-floor.sh" >"$C1OUTF" 2>"$C1ERRF"
+}
+cx_mf "$cx_mf_home" ''; expect "codex: model-floor spawn with no model and no agent_type refused" 2 "$?"
+expect "codex: model-floor refusal names the sonnet-rung Codex model" 1 "$(grep -c 'gpt-6.2-sol' "$C1ERRF")"
+expect "codex: model-floor refusal is one stderr line, empty stdout" "1|0" "$(wc -l < "$C1ERRF" | tr -d ' ')|$(wc -c < "$C1OUTF" | tr -d ' ')"
+cx_mf "$cx_mf_home" ',"agent_type":"nogen"'; expect "codex: model-floor agent_type without a TOML refused" 2 "$?"
+expect "codex: model-floor no-TOML refusal names gpt-6.2-sol on one line" "1|1" "$(grep -c 'gpt-6.2-sol' "$C1ERRF")|$(wc -l < "$C1ERRF" | tr -d ' ')"
+CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 cx_mf "$cx_mf_home" ''
+expect "codex: model-floor ignores CLAUDE_CODE_SUBAGENT_MODEL_FORCE" 2 "$?"
+: > "$cx_mf_home/config.toml"
+cx_mf "$cx_mf_home" ',"agent_type":"../config"'; expect "codex: model-floor agent_type ../config (a TOML outside agents/) refused" 2 "$?"
+cx_mf "$cx_mf_home" ',"agent_type":"a\nb"'
+expect "codex: model-floor agent_type with a newline refused on one stderr line" "2|1" "$?|$(wc -l < "$C1ERRF" | tr -d ' ')"
+cx_mf "$cx_mf_home" ',"model":"gpt-6.2-sol"'; expect "codex: model-floor spawn with a model passes" 0 "$?"
+cx_mf "$cx_mf_home" ',"agent_type":"cct-coder"'; expect "codex: model-floor agent_type with its own TOML passes" 0 "$?"
+cx_mf "$cx_mf_home" '' collaborationwait_agent; expect "codex: model-floor non-spawn tool passes" 0 "$?"
+printf '{"session_id":"s","cwd":"%s","tool_name":"collaborationspawn_agent","tool_input":{"task_name":"w"}}' "$(jesc "$C1CWD")" | CODEX_HOME="$cx_mf_home" HOME="$C1HOME" "$C1_BASH" "$ROOT/hooks/model-floor.sh" >/dev/null 2>&1
+expect "codex: model-floor spawn tool name without a Codex transcript is left alone" 0 "$?"
 # row 1 / 4: the same refusal under EACH parser path (node, python3, jq)
 c1_floor "C1 row1 general-purpose (default parser)" - general-purpose sonnet
 c1_floor "C1 row4 inherit (default parser)"         - inh sonnet
@@ -11707,6 +11876,81 @@ if [ "$(uname -s)" = "Linux" ]; then
   expect "DL1 rendered headings = reference's, Platform swapped" \
     "$(grep '^## ' "$DL_REF/CLAUDE.md" | sed 's/^## Platform: Windows + Git Bash$/## Platform: Linux + bash/')" \
     "$(grep '^## ' "$DL_H/.claude/CLAUDE.md")"
+  # DL-CX: the Codex section of the probe. A stub `codex` (builtins only, so there is no real tool to resolve and no
+  # rm-guard wrapper to loop on) answers `plugin list --json -m dagonet` from a fixture and records every argv.
+  # Temp HOME and temp root hooks file only: the real ~/.codex, ~/.claude and /etc/codex are never read or written.
+  cx_stub() { # <dir> -> <dir>/codex
+    printf '#!%s\nprintf "%%s\\n" "$*" >> "$CX_CALLS"\ncase "$*" in\n  "plugin list --json -m dagonet") [ -z "${CX_LIST_RC:-}" ] || exit "$CX_LIST_RC"; while IFS= read -r l; do printf "%%s\\n" "$l"; done < "$CX_FIXTURE"; exit 0 ;;\n  "plugin add "*) [ -z "${CX_FAIL:-}" ] || exit 1 ;;\nesac\nexit 0\n' "$BASH" > "$1/codex"
+    chmod +x "$1/codex"
+  }
+  cx_pyshim() { # <dir> -> <dir>/python3: the real python3, except that it exits 1 when its argv holds $CX_PYFAIL
+    printf '#!%s\nif [ -n "${CX_PYFAIL:-}" ]; then case " $* " in *"$CX_PYFAIL"*) exit 1 ;; esac; fi\nexec %q "$@"\n' "$BASH" "$(command -v python3)" > "$1/python3"
+    chmod +x "$1/python3"
+  }
+  cx_fixture() { # <file> <version> [-<plugin> | old:<plugin> | off:<plugin>]...
+    local f=$1 v=$2 m p ver en skip sep=""; shift 2
+    printf '{"installed": [' > "$f"
+    for p in cct cct-guards git-tools github-tools; do
+      ver=$v; en=true; skip=""
+      for m in "$@"; do case $m in "-$p") skip=1 ;; "old:$p") ver=0.0.1 ;; "off:$p") en=false ;; esac; done
+      [ -z "$skip" ] || continue
+      printf '%s{"pluginId": "%s@dagonet", "name": "%s", "version": "%s", "installed": true, "enabled": %s}' "$sep" "$p" "$p" "$ver" "$en" >> "$f"; sep=", "
+    done
+    printf '], "available": []}\n' >> "$f"
+  }
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null; then
+    CXI="$TMPROOT/cxi"; rm -rf "$CXI"; mkdir -p "$CXI/bin"; cx_stub "$CXI/bin"
+    CXH="$CXI/home"; cp -a "$DL_H" "$CXH"
+    cx_env() { env -u CODEX_HOME HOME="$CXH" PATH="${CXB-$CXI/bin:}$PATH" CX_CALLS="$CXI/calls" CX_FIXTURE="$CXI/fix.json" "$@"; }
+    cx_probe() { cx_env CCT_CODEX_ROOT_HOOKS="${CXR:-$CXI/root.json}" timeout 300 bash "$ROOT/scripts/verify-user-level-drift.sh" --worktree 2>&1; }
+    cx_fixture "$CXI/fix.json" "$DL_VER"
+    cx_env timeout 300 python3 "$ROOT/scripts/codex-setup.py" >/dev/null 2>&1
+    CX_LCH="$CXH/.codex/plugins/cache/dagonet/cct/$DL_VER/hooks"; mkdir -p "$CX_LCH"; : > "$CX_LCH/codex-launch.py" # the stub installs no plugin
+    CX_TMP=$(cx_env timeout 60 python3 "$ROOT/scripts/codex-setup.py" --print-root-steps | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p')
+    cp "$CX_TMP" "$CXI/root.json"; rm -f "$CX_TMP"; : > "$CXI/calls"; CX_SUM=$(cksum < "$CXI/root.json")
+    CX_O=$(cx_probe); CX_RC=$?
+    expect "DL-CX codex on PATH, all in sync: exit 0, 0 drift, no CODEX line" "0|1|0" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c ', 0 drift$')|$(printf '%s\n' "$CX_O" | grep -c 'CODEX')"
+    CX_O=$(CXR="$CXI/none" cx_probe); CX_RC=$?
+    expect "DL-CX an absent root hooks.json is drift: says no rule runs and prints the sudo line" "1|1|1" \
+      "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX ROOT HOOKS: .* is absent or differs.*no Codex rule runs')|$(printf '%s\n' "$CX_O" | grep -c 'sudo install -D -m 644 .* /etc/codex/hooks.json')"
+    printf '{}\n' > "$CXI/other.json"; CX_O=$(CXR="$CXI/other.json" cx_probe); CX_RC=$?
+    expect "DL-CX a different root hooks.json is drift too" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX ROOT HOOKS:')"
+    cx_fixture "$CXI/fix.json" "$DL_VER" old:cct-guards; CX_O=$(cx_probe); CX_RC=$?
+    expect "DL-CX a Codex plugin at another version is drift naming it" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX PLUGIN DRIFT.*cct-guards@dagonet is at 0.0.1, not '"$DL_VER")"
+    cx_fixture "$CXI/fix.json" "$DL_VER" -github-tools off:git-tools; CX_O=$(cx_probe); CX_RC=$?
+    expect "DL-CX a missing and a disabled Codex plugin are both drift" "1|1|1" \
+      "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'github-tools@dagonet is not installed')|$(printf '%s\n' "$CX_O" | grep -c 'git-tools@dagonet is not enabled')"
+    cx_fixture "$CXI/fix.json" "$DL_VER"; CX_N0=$(grep -c . "$CXI/calls")
+    CX_O=$(cd "$ROOT" && cx_env CCT_CODEX_ROOT_HOOKS="$CXI/root.json" timeout 300 bash scripts/verify-user-level-drift.sh "$(git -C "$ROOT" rev-parse HEAD)" 2>&1)
+    # the home and the fixture are built from the WORKING tree and HEAD is probed, so this row asserts only that the
+    # section ran from HEAD's tree (one plugin-list call, no cannot-run line), never that the two trees agree
+    expect "DL-CX tag mode (HEAD): the Codex section ran from the extracted tree (one plugin-list call, no cannot-run line)" "1|0" \
+      "$(($(grep -c . "$CXI/calls") - CX_N0))|$(printf '%s\n' "$CX_O" | grep -c 'CODEX: codex-setup.py is not in\|CODEX SETUP ERROR\|CANNOT COMPARE the Codex plugins\|CANNOT BE CHECKED')"
+    cp "$CXH/.codex/config.toml" "$CXI/config.save"; printf '[[[\n' > "$CXH/.codex/config.toml"
+    CX_O=$(cx_probe); CX_RC=$?; cp "$CXI/config.save" "$CXH/.codex/config.toml"
+    expect "DL-CX codex-setup.py --check exit 2 (a config.toml that does not parse) is drift labelled CODEX SETUP ERROR" "1|1" \
+      "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX SETUP ERROR (codex-setup.py --check exit 2)')"
+    CX_O=$(CX_LIST_RC=3 cx_probe); CX_RC=$?
+    expect "DL-CX a failing codex plugin list is drift" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX PLUGINS: codex plugin list --json -m dagonet exited 3')"
+    printf 'not json\n' > "$CXI/fix.json"; CX_O=$(cx_probe); CX_RC=$?; cx_fixture "$CXI/fix.json" "$DL_VER"
+    expect "DL-CX an unreadable plugin list is drift" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX PLUGIN DRIFT.*CANNOT READ the plugin list')"
+    mkdir -p "$CXI/py"; cx_pyshim "$CXI/py"
+    CX_O=$(CXB="$CXI/py:$CXI/bin:" CX_PYFAIL=--print-root-steps cx_probe); CX_RC=$?
+    expect "DL-CX a root hooks file that cannot be checked (--print-root-steps fails) is drift" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX ROOT HOOKS CANNOT BE CHECKED')"
+    CX_O=$(CXB="$CXI/py:$CXI/bin:" CX_PYFAIL='import tomllib' cx_probe); CX_RC=$?
+    expect "DL-CX a python3 older than 3.11 (no tomllib) is drift whose fix is Python 3.11+, not install --codex" "1|1|0" \
+      "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX CANNOT BE CHECKED: Codex setup needs Python 3.11+')|$(printf '%s\n' "$CX_O" | grep -c 'CODEX.*install-user-level-linux.sh --codex')"
+    mv "$CX_LCH/codex-launch.py" "$CX_LCH/gone.py"; CX_O=$(cx_probe); CX_RC=$?; mv "$CX_LCH/gone.py" "$CX_LCH/codex-launch.py"
+    expect "DL-CX a cct plugin without the Codex launcher is drift naming it" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX DRIFT.*cct plugin has no Codex launcher')"
+    cx_fixture "$CXI/fix.json" "$DL_VER"; printf '# hand edit\n' >> "$CXH/.codex/agents/coder.toml"; CX_O=$(cx_probe); CX_RC=$?
+    expect "DL-CX codex-setup.py --check drift (a hand-edited agent toml) is drift naming the file" "1|1" "$CX_RC|$(printf '%s\n' "$CX_O" | grep -c 'CODEX DRIFT.*agents/coder\.toml')"
+    CX_O=$(CXB= cx_probe); CX_RC=$?
+    expect "DL-CX without codex on PATH: one info line, no drift line" "1|0" "$(printf '%s\n' "$CX_O" | grep -c '^CODEX: not installed; skipped$')|$(printf '%s\n' "$CX_O" | grep -c 'CODEX [A-Z]')"
+    expect "DL-CX the probes wrote nothing: only plugin list calls, the root file unchanged and the absent one still absent" "0|$CX_SUM|no" \
+      "$(grep -vcx 'plugin list --json -m dagonet' "$CXI/calls")|$(cksum < "$CXI/root.json")|$([ -e "$CXI/none" ] && echo yes || echo no)"
+  else
+    skip "DL-CX Codex section of the drift probe" "needs python3 with tomllib (3.11+)" 15
+  fi
   # DL2 wrong plugin version -> drift; back at VERSION -> clean
   dl_plugins "0.0.1"
   expect "DL2 plugin at another version: exit 1"      1 "$(dl_rc)"
@@ -11902,7 +12146,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     skip_host "DL10 older tag falls back to the raw comparison" "tag v4.6.0 absent or already carries linux-render.sh" 2
   fi
 else
-  skip_host "DL1-15 drift script (Linux rendering, plugin, sub-plugins, optional plugins, leftovers, stale registration, CRLF)" "not a Linux host" 68
+  skip_host "DL1-15 drift script (Linux rendering, plugin, sub-plugins, optional plugins, leftovers, stale registration, CRLF)" "not a Linux host" 82
 fi
 # ---- end v5.0 drift
 # ---- v5.0: install-user-level-linux.sh never removes anything before cct@dagonet is installed
@@ -12061,8 +12305,8 @@ if [ "$(uname -s)" = "Linux" ] && command -v jq >/dev/null 2>&1; then
   iu_w() { # <name> <jq filter for the seeded settings.json, or -> <installer args...>: a fresh install; sets iu_h, iu_rc
     iu_h=$(iu_home "$1"); : > "$iu_h/calls"; iu_wf=$2; shift 2
     [ "$iu_wf" = - ] || { jq "$iu_wf" "$iu_h/.claude/settings.json" > "$iu_h/s.t" && mv "$iu_h/s.t" "$iu_h/.claude/settings.json"; }
-    ( cd "$TMPROOT" && env -u CLAUDE_CONFIG_DIR HOME="$iu_h" PATH="$IU_GBIN:$IU_BIN:$PATH" IU_MODE="${IU_WMODE:-ok}" IU_HAS=0 IU_TAG=ok IU_LOG="$iu_h/calls" \
-        IU_VER="$(head -1 "$ROOT/VERSION")" CCT_MARKETPLACE=/ok bash "$ROOT/scripts/install-user-level-linux.sh" "$@" >"$iu_h/out" 2>&1 ); iu_rc=$?
+    ( cd "$TMPROOT" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$iu_h" PATH="$IU_GBIN:$IU_BIN:$PATH" IU_MODE="${IU_WMODE:-ok}" IU_HAS=0 IU_TAG=ok IU_LOG="$iu_h/calls" \
+        IU_VER="$(head -1 "$ROOT/VERSION")" CCT_MARKETPLACE=/ok timeout 300 bash "$ROOT/scripts/install-user-level-linux.sh" "$@" >"$iu_h/out" 2>&1 ); iu_rc=$?
   }
   iu_inst() { grep -E '^plugin install [^ ]+@dagonet$' "$iu_h/calls" | sed 's/^plugin install //' | paste -sd, -; }
   iu_nz() { [ "$iu_rc" -ne 0 ] && echo 1 || echo 0; }
@@ -12171,8 +12415,40 @@ if [ "$(uname -s)" = "Linux" ] && command -v jq >/dev/null 2>&1; then
     "$(grep -c 'claude plugin install dotnet-tools@dagonet' "$iu_h/err"):$(grep -c 'claude plugin disable dotnet-tools@dagonet' "$iu_h/err")"
   expect "IU subs fail: it says saved options must be re-entered with claude plugin configure <id>" 1 "$(grep -c 'claude plugin configure' "$iu_h/err")"
   expect "IU subs fail: no saved value on stdout or stderr" 0 "$(cat "$iu_h/out" "$iu_h/err" | grep -c -- "$IU_FSEC")"
+  # IU --codex (v7.3): runs scripts/codex-setup.py after steps 1-4 and prints the one root line when /etc/codex/hooks.json
+  # is not as codex-setup.py would install it; never sudo. The stub codex (cx_stub, builtins only) sits in IU_BIN; the root
+  # path is a temp file (CCT_CODEX_ROOT_HOOKS), so the real /etc/codex, ~/.codex and ~/.claude are never read or written.
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null; then
+    cx_stub "$IU_BIN"; export CX_CALLS="$TMPROOT/iu-cx-calls" CX_FIXTURE="$TMPROOT/iu-cx-fix.json" CCT_CODEX_ROOT_HOOKS="$TMPROOT/iu-cx-root.json"
+    cx_fixture "$CX_FIXTURE" "$(head -1 "$ROOT/VERSION")"; rm -f "$CCT_CODEX_ROOT_HOOKS"
+    : > "$CX_CALLS"; iu_w nocx -
+    expect "IU no --codex: exit 0, the codex CLI is never called, no Codex home, no word Codex in the output" "0|0|no|0" \
+      "$iu_rc|$(grep -c . "$CX_CALLS")|$([ -e "$iu_h/.codex" ] && echo yes || echo no)|$(grep -c "Codex\|codex-setup" "$iu_h/out")"
+    : > "$CX_CALLS"; iu_w cx - --codex
+    mkdir -p "$iu_h/.codex/plugins/cache/dagonet/cct/1.0.0/hooks"; : > "$iu_h/.codex/plugins/cache/dagonet/cct/1.0.0/hooks/codex-launch.py" # the stub installs no plugin
+    expect "IU --codex: exit 0, and codex-setup.py --check on that home is in sync (exit 0)" "0|0" \
+      "$iu_rc|$(env -u CODEX_HOME HOME="$iu_h" PATH="$IU_BIN:$PATH" timeout 120 python3 "$ROOT/scripts/codex-setup.py" --check >/dev/null 2>&1; echo $?)"
+    expect "IU --codex: the codex CLI got the marketplace and the plugins" "1|1" "$(grep -c '^plugin marketplace add ' "$CX_CALLS")|$(grep -cx 'plugin add cct@dagonet' "$CX_CALLS")"
+    expect "IU --codex, no root hooks file: prints the sudo line and says the installer does not run it" "1|1" \
+      "$(grep -c '^  sudo install -D -m 644 .* /etc/codex/hooks.json$' "$iu_h/out")|$(grep -c 'never runs sudo' "$iu_h/out")"
+    CX_TMP=$(env -u CODEX_HOME HOME="$iu_h" timeout 60 python3 "$ROOT/scripts/codex-setup.py" --print-root-steps | sed -n 's#^  sudo install -D -m 644 \(.*\) /etc/codex/hooks.json$#\1#p')
+    cp "$CX_TMP" "$CCT_CODEX_ROOT_HOOKS"; rm -f "$CX_TMP"
+    ( cd "$TMPROOT" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$iu_h" PATH="$IU_GBIN:$IU_BIN:$PATH" IU_MODE=ok IU_HAS=0 IU_TAG=ok IU_LOG="$iu_h/calls" \
+        IU_VER="$(head -1 "$ROOT/VERSION")" CCT_MARKETPLACE=/ok timeout 300 bash "$ROOT/scripts/install-user-level-linux.sh" --codex >"$iu_h/out2" 2>&1 ); iu_rc=$?
+    expect "IU --codex re-run with the root hooks file in place: exit 0, no sudo line" "0|0" "$iu_rc|$(grep -c 'sudo install' "$iu_h/out2")"
+    mkdir -p "$TMPROOT/iu-cx-py"; cx_pyshim "$TMPROOT/iu-cx-py"; : > "$CX_CALLS"
+    PATH="$TMPROOT/iu-cx-py:$PATH" CX_PYFAIL='import tomllib' iu_w cxpy - --codex
+    expect "IU --codex with a python3 older than 3.11: exit non-zero before step 1, says Codex setup needs Python 3.11+, nothing called" "1|1|0|0|0" \
+      "$(iu_nz)|$(grep -c 'Codex setup needs Python 3.11+' "$iu_h/out")|$(grep -c '^1\. ' "$iu_h/out")|$(grep -c . "$iu_h/calls")|$(grep -c . "$CX_CALLS")"
+    CX_FAIL=1 iu_w cxfail - --codex
+    expect "IU --codex when codex-setup.py fails: exit 1, says so, the Claude side stays installed" "1|1|yes" \
+      "$iu_rc|$(grep -c 'codex-setup.py exited 1' "$iu_h/out")|$([ -s "$iu_h/.claude/CLAUDE.md" ] && echo yes || echo no)"
+    unset CX_CALLS CX_FIXTURE CCT_CODEX_ROOT_HOOKS
+  else
+    skip "IU --codex" "needs python3 with tomllib (3.11+)" 7
+  fi
 else
-  skip_host "IU installer stops before any removal; merge keeps the user's entries; upgrade sequence" "not a Linux host, or no jq" 89
+  skip_host "IU installer stops before any removal; merge keeps the user's entries; upgrade sequence" "not a Linux host, or no jq" 96
 fi
 # ---- end v5.0 installer
 # ---- v5.0 fix round: a pre-v5.0 tag carries skills/ under user-level-reference/; a released file is not UNRELEASED
@@ -13663,12 +13939,15 @@ check_msg "backlog-item-check: Item: none outside the last paragraph is not a tr
 # merge second line (file mode only)
 BIC_R=$(bic_mk bic-mg "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
-for bic_t in mcp__MCP_DOCKER__merge_pull_request mcp__github-tools__github_pr_auto_merge mcp__plugin_github-tools_github-tools__github_pr_auto_merge; do
+for bic_t in mcp__MCP_DOCKER__merge_pull_request mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge mcp__plugin_github-tools_github-tools__github_pr_auto_merge; do
   check_msg "backlog-item-check: file mode merge, no item ($bic_t): refused" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" '### Done'
 done
+check_msg "codex: backlog-item-check merge_pull_request without an item refused" "$BIC_HOOK" 2 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" '### Done'
 BIC_R=$(bic_mk bic-mt "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" "$BIC_TRAILER"; bic_push "$BIC_R"
 check_nomsg "backlog-item-check: file mode merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" "BLOCKED"
+check_nomsg "codex: backlog-item-check merge_pull_request with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" "BLOCKED"
+check_nomsg "codex: backlog-item-check mcp__github_tools (Codex's spelling) merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(cxj "$(mkjson_mcp mcp__github_tools__github_pr_auto_merge "$BIC_R")")" "BLOCKED"
 
 # issue mode
 BIC_R=$(bic_mk bic-is "github-issues" bare originhead)
@@ -14150,6 +14429,860 @@ $ON_MAP
 EOF
 expect "ON5 ... and names no old part itself (the one exemption from check 76 is the script)" "" "$on_named"
 # ---- end v7.0.0 old-name warning
+# ---- Codex payload layer (hooks/lib/codex.sh)
+CXL="$ROOT/hooks/lib/codex.sh"
+cx_run() { # <function> <payload> -- runs it in a clean subshell, prints "rc|stdout"
+  local out rc
+  out=$(env -u CLAUDE_PROJECT_DIR bash -c '. "$1"; shift; "$@"' _ "$CXL" "$1" "$2" 2>/dev/null); rc=$?
+  printf '%s|%s' "$rc" "$(printf '%s' "$out" | tr '\n' ',')"
+}
+CX_TP='/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl'
+CX_P1="{\"session_id\":\"s\",\"turn_id\":\"t\",\"transcript_path\":\"$CX_TP\",\"cwd\":\"/repo/sub\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"apply_patch\",\"tool_input\":{\"command\":\"*** Begin Patch\\n*** Add File: a.txt\\n+hi\\n*** Update File: src/b.py\\n@@\\n-x\\n+y\\n*** Delete File: c.md\\n*** End Patch\"}}"
+expect "codex layer: Add/Update/Delete give three paths" "0|/repo/sub/a.txt,/repo/sub/src/b.py,/repo/sub/c.md" "$(cx_run cx_patch_paths "$CX_P1")"
+CX_P2='{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Update File: x\n*** Move to: CLAUDE.md\n@@\n-a\n+b\n*** End Patch"}}'
+expect "codex layer: Move gives both sides" "0|/repo/x,/repo/CLAUDE.md" "$(cx_run cx_patch_paths "$CX_P2")"
+CX_P3='{"cwd":"/repo","tool_input":{"command":"*** Update File: x\n@@\n-a\n+b"}}'
+expect "codex layer: no Begin Patch is rc 3" "3|" "$(cx_run cx_patch_paths "$CX_P3")"
+CX_P4='{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Add File: a.txt\n+hi"}}'
+expect "codex layer: truncated (no End Patch) is rc 3" "3|" "$(cx_run cx_patch_paths "$CX_P4")"
+CX_P5='{"cwd":"C:\\Users\\u\\repo","tool_input":{"command":"*** Begin Patch\r\n*** Add File: C:\\abs\\a.txt\r\n*** Add File: D:/abs/b.txt\r\n*** End Patch"}}'
+expect "codex layer: absolute paths and CRLF kept, separators made /" "0|c:/abs/a.txt,d:/abs/b.txt" "$(cx_run cx_patch_paths "$CX_P5")"
+expect "codex layer: a path without a drive letter under a Windows cwd is rc 3 (slash and backslash)" "3|/3|" "$(cx_run cx_patch_paths '{"cwd":"C:\\r","tool_input":{"command":"*** Begin Patch\n*** Update File: /r/CLAUDE.md\n*** End Patch"}}')/$(cx_run cx_patch_paths '{"cwd":"C:\\r","tool_input":{"command":"*** Begin Patch\n*** Update File: \\r\\CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: missing cwd with a relative path is rc 3" "3|" "$(cx_run cx_patch_paths '{"tool_input":{"command":"*** Begin Patch\n*** Update File: CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: relative cwd with a relative path is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"repo","tool_input":{"command":"*** Begin Patch\n*** Update File: x\n*** End Patch"}}')"
+expect "codex layer: indented header after Add is still read" "0|/repo/a.txt,/repo/CLAUDE.md" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Add File: a.txt\n+hi\n  *** Update File: CLAUDE.md\n@@\n-a\n+b\n*** End Patch"}}')"
+expect "codex layer: trailing space after a header path is trimmed" "0|/repo/CLAUDE.md" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Update File: CLAUDE.md \n*** End Patch"}}')"
+expect "codex layer: unknown *** header is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Add File: a.txt\n*** Rename File: CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: header with an empty path is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Add File: a.txt\n*** Add File: \n*** End Patch"}}')"
+expect "codex layer: End of File marker is accepted" "0|/repo/a" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Update File: a\n@@\n-a\n+b\n*** End of File\n*** End Patch"}}')"
+expect "codex layer: Windows cwd joins with / separators" "0|c:/Users/u/repo/CLAUDE.md" "$(cx_run cx_patch_paths '{"cwd":"C:\\Users\\u\\repo","tool_input":{"command":"*** Begin Patch\n*** Update File: CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: Windows cwd trailing separator is stripped" "0|c:/Users/u/repo/sub/CLAUDE.md" "$(cx_run cx_patch_paths '{"cwd":"C:\\Users\\u\\repo\\","tool_input":{"command":"*** Begin Patch\n*** Update File: sub\\CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: drive-relative path is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"C:\\r","tool_input":{"command":"*** Begin Patch\n*** Update File: C:x\n*** End Patch"}}')"
+expect "codex layer: . and .. are resolved lexically" "0|/repo/CLAUDE.md,/repo/sub/x/y.txt" "$(cx_run cx_patch_paths '{"cwd":"/repo/sub","tool_input":{"command":"*** Begin Patch\n*** Update File: ../CLAUDE.md\n*** Add File: ./x/./y.txt\n*** End Patch"}}')"
+expect "codex layer: .. above / is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Update File: ../../CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: .. above the drive root is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"C:\\r","tool_input":{"command":"*** Begin Patch\n*** Update File: ..\\..\\x\n*** End Patch"}}')"
+expect "codex layer: cwd / joins without a double slash" "0|/x" "$(cx_run cx_patch_paths '{"cwd":"/","tool_input":{"command":"*** Begin Patch\n*** Update File: x\n*** End Patch"}}')"
+expect "codex layer: invalid JSON is rc 3" "3|" "$(cx_run cx_patch_paths 'not json')"
+expect "codex layer: missing tool_input.command is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{}}')"
+expect "codex layer: UNC cwd is rc 3 (.. could remove server or share)" "3|" "$(cx_run cx_patch_paths '{"cwd":"\\\\server\\share\\sub","tool_input":{"command":"*** Begin Patch\n*** Update File: ..\\..\\..\\CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: UNC cwd is rc 3 with an absolute path too" "3|" "$(cx_run cx_patch_paths '{"cwd":"\\\\server\\share\\sub","tool_input":{"command":"*** Begin Patch\n*** Update File: /abs/x\n*** End Patch"}}')"
+expect "codex layer: patch path starting with // is rc 3" "3|" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Update File: //repo/CLAUDE.md\n*** End Patch"}}')"
+expect "codex layer: indented *** context line is not a header" "0|/repo/a.c" "$(cx_run cx_patch_paths '{"cwd":"/repo","tool_input":{"command":"*** Begin Patch\n*** Update File: a.c\n@@\n  *****************/\n ***\n-a\n+b\n*** End Patch"}}')"
+expect "codex layer: drive letter is lower-cased" "0|c:/r/x,d:/y" "$(cx_run cx_patch_paths '{"cwd":"C:\\r","tool_input":{"command":"*** Begin Patch\n*** Update File: x\n*** Add File: D:\\y\n*** End Patch"}}')"
+CX_REPO="$TMPROOT/cx-repo"; rm -rf "$CX_REPO"; mkdir -p "$CX_REPO/sub/dir"; git -C "$CX_REPO" init -q 2>/dev/null
+CX_RP="{\"cwd\":\"$CX_REPO/sub/dir\"}"
+CX_TOP=$(git -C "$CX_REPO" rev-parse --show-toplevel) # Git for Windows prints C:/...; the layer lower-cases the drive letter
+case $CX_TOP in [A-Z]:*) CX_TOP=$(printf '%s' "${CX_TOP%%:*}" | tr 'A-Z' 'a-z'):${CX_TOP#*:} ;; esac
+expect "codex layer: root is the git toplevel of a subdir cwd" "0|$CX_TOP" "$(cx_run cx_project_root "$CX_RP")"
+CX_NG="$TMPROOT/cx-nogit"; mkdir -p "$CX_NG"
+expect "codex layer: CLAUDE_PROJECT_DIR naming another directory is ignored" "$CX_TOP|rc=0" "$(printf '%s' "$CX_RP" | env CLAUDE_PROJECT_DIR="$CX_NG" bash -c '. "$1"; cx_project_root "$(cat)"; echo "|rc=$?"' _ "$CXL" | tr -d '\n')"
+expect "codex layer: root outside git is rc 1" "1|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cx_run cx_project_root "{\"cwd\":\"$CX_NG\"}")"
+expect "codex layer: root with no cwd is rc 1" "1|" "$(cx_run cx_project_root '{}')"
+expect "codex layer: root of invalid JSON is rc 1" "1|" "$(cx_run cx_project_root 'not json')"
+expect "codex layer: CLAUDE_PROJECT_DIR does not stand in for an empty cwd" "|rc=1" "$(printf '%s' '{}' | env CLAUDE_PROJECT_DIR="$CX_REPO" bash -c '. "$1"; cx_project_root "$(cat)"; echo "|rc=$?"' _ "$CXL" | tr -d '\n')"
+expect "codex layer: root of a Windows cwd outside git is rc 1" "1|" "$(cx_run cx_project_root '{"cwd":"C:\\Users\\u\\nogit\\"}')"
+expect "codex layer: root of a relative cwd is rc 1" "1|" "$(cx_run cx_project_root '{"cwd":"hooks"}')"
+expect "codex layer: root of a UNC cwd is rc 1" "1|" "$(cx_run cx_project_root '{"cwd":"\\\\server\\share\\repo"}')"
+expect "codex layer: Codex payload is recognised" "0|" "$(cx_run cx_is_codex "$CX_P1")"
+expect "codex layer: Windows transcript path is recognised" "0|" "$(cx_run cx_is_codex '{"transcript_path":"C:\\Users\\u\\.codex\\sessions\\rollout-2026-12-19T16-38-27-abc.jsonl"}')"
+expect "codex layer: Claude Edit payload is not Codex" "1|" "$(cx_run cx_is_codex '{"session_id":"s","transcript_path":"/home/u/.claude/projects/p/abc.jsonl","tool_name":"Edit","tool_input":{"file_path":"/r/a"}}')"
+expect "codex layer: payload without transcript_path is not Codex" "1|" "$(cx_run cx_is_codex '{"tool_name":"Edit"}')"
+expect "codex layer: transcript_path null is Codex under the launcher marker, not without it" "0|/1|" "$(CCT_CODEX_LAUNCHER=1 cx_run cx_is_codex '{"transcript_path":null}')/$(cx_run cx_is_codex '{"transcript_path":null}')"
+# ---- end Codex payload layer
+# ---- Codex session context (hooks/codex-context.sh): CLAUDE.md + project-instructions.md at SessionStart
+CC_HOOK="$ROOT/hooks/codex-context.sh"
+cc_run() { # <payload> [VAR=value ...] -- prints "rc|decoded additionalContext" (empty when no output); the raw stdout must be one JSON object
+  local p=$1 out rc; shift
+  out=$(printf '%s' "$p" | env -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER "$@" bash "$CC_HOOK" 2>/dev/null); rc=$?
+  if [ -z "$out" ]; then printf '%s|' "$rc"; return; fi
+  printf '%s|%s' "$rc" "$(bash -c '. "$1"; json_fields "$2" hookSpecificOutput.hookEventName hookSpecificOutput.additionalContext || { echo BADJSON; exit; }; printf "%s:%s" "${JF[0]}" "${JF[1]}"' _ "$ROOT/hooks/lib/json.sh" "$out")"
+}
+CC_TPC='/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl'
+CC_BOTH="$TMPROOT/cc-both"; CC_ONLY="$TMPROOT/cc-only"; CC_NONE="$TMPROOT/cc-none"
+rm -rf "$CC_BOTH" "$CC_ONLY" "$CC_NONE"; mkdir -p "$CC_BOTH/.claude" "$CC_BOTH/sub" "$CC_ONLY" "$CC_NONE"
+for cc_r in "$CC_BOTH" "$CC_ONLY" "$CC_NONE"; do git -C "$cc_r" init -q 2>/dev/null; done
+printf '# Proj\nMARK-CLAUDE say "hi" back\\slash\ttab caf\303\251 \342\202\254\n' > "$CC_BOTH/CLAUDE.md"
+printf 'MARK-PI second "file"\n' > "$CC_BOTH/.claude/project-instructions.md"
+printf 'MARK-ONLY just this\n' > "$CC_ONLY/CLAUDE.md"
+mkdir -p "$CC_NONE/.claude"; printf 'MARK-PI orphan\n' > "$CC_NONE/.claude/project-instructions.md"
+cc_pl() { printf '{"session_id":"s","transcript_path":"%s","cwd":"%s","hook_event_name":"SessionStart","model":"m","permission_mode":"default","source":"startup"}' "$1" "$2"; }
+CC_WANT_BOTH=$(printf 'SessionStart:# Proj\nMARK-CLAUDE say "hi" back\\slash\ttab caf\303\251 \342\202\254\n\n\nMARK-PI second "file"')
+expect "codex: codex-context Claude payload prints nothing" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_BOTH")")"
+expect "codex: codex-context both files, quotes/backslash/tab/non-ASCII survive" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")")"
+expect "codex: codex-context a subdirectory cwd finds the git toplevel's files" "0|$CC_WANT_BOTH" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH/sub")")"
+expect "codex: codex-context without project-instructions.md only CLAUDE.md" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")")"
+expect "codex: codex-context without CLAUDE.md nothing is printed" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_NONE")")"
+expect "codex: codex-context outside git and no launcher dir prints nothing" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")")"
+expect "codex: codex-context the launcher's CLAUDE_PROJECT_DIR is used" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex: codex-context CLAUDE_PROJECT_DIR is ignored without the launcher marker" "0|" "$(GIT_CEILING_DIRECTORIES="$TMPROOT" cc_run "$(cc_pl "$CC_TPC" "$CX_NG")" CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex: codex-context a launcher dir that is not a directory falls back to the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_ONLY")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$TMPROOT/cc-missing")"
+cc_null='{"session_id":"s","transcript_path":null,"cwd":"'"$CC_ONLY"'","hook_event_name":"SessionStart","source":"startup"}'
+expect "codex: codex-context transcript_path null under the launcher marker still sends the context" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$cc_null" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex: codex-context transcript_path null without the marker prints nothing" "0|" "$(cc_run "$cc_null")"
+expect "codex: codex-context unreadable payload prints nothing" "0|" "$(cc_run 'not json')"
+# Codex cuts the middle of a long hook text (M16): above 8,000 bytes the text opens with the files to read in full.
+CC_LONG=$(mkrepo cc-long main); mkdir -p "$CC_LONG/.claude"; printf 'PI-MARK\n' > "$CC_LONG/.claude/project-instructions.md"
+cc_long() { # <CLAUDE.md bytes> -> "rc|IMPORTANT first: y/n|named files|bodies present: y/n"
+  head -c "$1" /dev/zero | tr '\0' x > "$CC_LONG/CLAUDE.md"
+  local o; o=$(cc_run "$(cc_pl "$CC_TPC" "$CC_LONG")")
+  printf '%s|%s|%s|%s' "${o%%|*}" "$(case $o in *'|SessionStart:IMPORTANT: '*) echo y ;; *) echo n ;; esac)" \
+    "$(printf '%s\n' "$o" | grep -c '^- .*/cc-long/.*\.md ([0-9]* bytes)$')" "$(case $o in *xxxx*PI-MARK*) echo y ;; *) echo n ;; esac)"
+}
+expect "codex: codex-context a text over 8,000 bytes opens with the files to read in full" "0|y|2|y" "$(cc_long 7993)"
+expect "codex: codex-context a text of 8,000 bytes is sent as it is" "0|n|0|y" "$(cc_long 7992)"
+expect "codex: codex-context registered on SessionStart in hooks.json" "1" "$(grep -c 'run-hook.sh\\" codex-context' "$ROOT/hooks/hooks.json")"
+# fix round 1: the Codex check itself, launcher precedence, unreadable/empty CLAUDE.md, unscoped rules
+CC_ROLL="$TMPROOT/cc-rollout-repo"; CC_EMPTY="$TMPROOT/cc-empty"; CC_UNR="$TMPROOT/cc-unreadable"; CC_RULES="$TMPROOT/cc-rules"
+rm -rf "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES"; mkdir -p "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES/.claude/rules"
+for cc_r in "$CC_ROLL" "$CC_EMPTY" "$CC_UNR" "$CC_RULES"; do git -C "$cc_r" init -q 2>/dev/null; done
+printf 'MARK-ROLL\n' > "$CC_ROLL/CLAUDE.md"; : > "$CC_EMPTY/CLAUDE.md"
+printf 'MARK-UNR\n' > "$CC_UNR/CLAUDE.md"; chmod 000 "$CC_UNR/CLAUDE.md"
+printf 'MARK-R-CLAUDE\n' > "$CC_RULES/CLAUDE.md"; printf 'MARK-R-PI\n' > "$CC_RULES/.claude/project-instructions.md"
+printf 'MARK-RULE-Z unscoped, no frontmatter\n' > "$CC_RULES/.claude/rules/z-last.md"
+printf -- '---\ndescription: d\n---\nMARK-RULE-A unscoped, frontmatter\n' > "$CC_RULES/.claude/rules/a-first.md"
+printf -- '---\ndescription: d\npaths:\n  - "src/**"\n---\nMARK-RULE-SCOPED\n' > "$CC_RULES/.claude/rules/m-scoped.md"
+expect "codex: codex-context a Claude payload whose cwd holds rollout- prints nothing (the Codex check, not the cheap filter)" "0|" "$(cc_run "$(cc_pl /home/u/.claude/projects/p/abc.jsonl "$CC_ROLL")")"
+expect "codex: codex-context the launcher's CLAUDE_PROJECT_DIR wins over the cwd's repo" "0|SessionStart:MARK-ONLY just this" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_BOTH")" CCT_CODEX_LAUNCHER=1 CLAUDE_PROJECT_DIR="$CC_ONLY")"
+expect "codex: codex-context an empty CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_EMPTY")")"
+if [ -r "$CC_UNR/CLAUDE.md" ]; then skip "codex: codex-context an unreadable CLAUDE.md prints nothing" "chmod 000 does not stop this user reading"
+else expect "codex: codex-context an unreadable CLAUDE.md prints nothing" "0|" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_UNR")")"; fi
+chmod 644 "$CC_UNR/CLAUDE.md"
+CC_WANT_RULES=$(printf 'SessionStart:MARK-R-CLAUDE\n\n\nMARK-R-PI\n\n\n---\ndescription: d\n---\nMARK-RULE-A unscoped, frontmatter\n\n\nMARK-RULE-Z unscoped, no frontmatter')
+expect "codex: codex-context unscoped rules follow project-instructions.md in filename order; a paths: rule is left out" "0|$CC_WANT_RULES" "$(cc_run "$(cc_pl "$CC_TPC" "$CC_RULES")")"
+# ---- end Codex session context
+
+# ---- Codex launcher (hooks/codex-launch.py): runs the plugins' own hooks.json registrations
+CXH="$TMPROOT/cxh"; CXH0="$TMPROOT/cxh-empty"; CXH1="$TMPROOT/cxh-nohooks"; CXH2="$TMPROOT/cxh-badcfg"
+CXL_LOG="$TMPROOT/cxl.log"; CXL_PIDF="$TMPROOT/cxl.pid"; export CXL_LOG CXL_PIDF
+rm -rf "$CXH" "$CXH0" "$CXH1" "$CXH2"; mkdir -p "$CXH0" "$CXH1/plugins/cache/dagonet/cct-helpers/1.0.0" "$CXH2"
+cx_stub='#!/bin/bash
+echo "$(basename "$CLAUDE_PLUGIN_ROOT"):$1" >> "$CXL_LOG"
+cat > /dev/null
+case $1 in
+  deny) printf "%s" "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no\"}}" ;;
+  denybare) printf "%s" "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\"}}" ;;
+  exit2) echo "blocked by stub" >&2; exit 2 ;;
+  mute2) echo "  " >&2; exit 2 ;;
+  fail) exit 1 ;;
+  slow) sleep 5 ;;
+  hang) sleep 30 & echo $! > "$CXL_PIDF"; wait ;;
+  plain) echo "plain text" ;;
+  ctx1|ctx2) printf "%s" "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"$1\"}}" ;;
+  block) printf "%s" "{\"decision\":\"block\",\"reason\":\"r\"}" ;;
+esac
+exit 0
+'
+for cx_v in cct/7.2.1 cct/7.9.0 cct/7.10.0 cct/latest cct-guards/1.0.0; do
+  mkdir -p "$CXH/plugins/cache/dagonet/$cx_v/hooks"; printf '%s' "$cx_stub" > "$CXH/plugins/cache/dagonet/$cx_v/stub.sh"
+done
+mkdir -p "$CXH/plugins/cache/dagonet/cct-helpers/1.0.0" # ships no hooks.json, like 8 of the 12 dagonet plugins
+cx_reg() { # <matcher> <name> [timeout] [extra hook field] -> one hooks.json group
+  printf '{"matcher":"%s","hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/stub.sh %s"%s%s}]}' "$1" "$2" "${3:+,\"timeout\":$3}" "${4:+,$4}"
+}
+cx_p="$CXH/plugins/cache/dagonet"
+for cx_v in 7.2.1 7.9.0 latest; do # older and non-numeric versions register Edit too: running them shows in the log
+  printf '{"hooks":{"PreToolUse":[%s,%s]}}' "$(cx_reg Bash old)" "$(cx_reg 'Edit|Write' old)" > "$cx_p/cct/$cx_v/hooks/hooks.json"
+done
+printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg Bash guards)" > "$cx_p/cct-guards/1.0.0/hooks/hooks.json"
+printf '{"hooks":{"PreToolUse":[%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s],"SessionStart":[%s,%s,%s,%s,%s],"SubagentStop":[%s],"Stop":[%s]}}' \
+  "$(cx_reg 'Edit|Write' edit)" "$(cx_reg Agent agent)" "$(cx_reg Bash allow)" "$(cx_reg Bash deny)" \
+  "$(cx_reg Read exit2)" "$(cx_reg Grep fail)" "$(cx_reg Glob slow 1)" "$(cx_reg Notebook notmatch)" "$(cx_reg '' always)" \
+  "$(cx_reg FailBlock fail '' '"onFailure":"block"')" "$(cx_reg DenyBare denybare)" "$(cx_reg Blk block)" "$(cx_reg Plain plain)" "$(cx_reg Hang hang)" \
+  "$(cx_reg '' ctx1)" "$(cx_reg '*' ctx2)" "$(cx_reg compact compact)" "$(cx_reg 'start.*' startre)" "$(cx_reg resume plain)" \
+  "$(cx_reg '' block)" "$(cx_reg '' fail)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n[plugins."cct-helpers@dagonet"]\nenabled = true\n[plugins."cct-guards@dagonet"]\nenabled = false\n' > "$CXH/config.toml"
+printf '[plugins."cct-helpers@dagonet"]\nenabled = true\n' > "$CXH1/config.toml"
+printf 'plugins = 5\n' > "$CXH2/config.toml"
+cxl() { # <home> <event> <payload> -> "rc|stdout|stderr-first-line"; log reset first
+  # A JSON-object payload that names no cwd gets a usable one ($TMPROOT), as every Codex payload carries one:
+  # without it the launcher refuses (PreToolUse) or warns, and the rows below would stop testing their own subject.
+  # CXL_RAW=1 sends the payload as written.
+  : > "$CXL_LOG"
+  local o rc p=$3
+  if [ -z "${CXL_RAW:-}" ]; then
+    case $3 in
+      *'"cwd"'*) ;;
+      '{}') p="{\"cwd\":\"$(jesc "$(natpath "$TMPROOT")")\"}" ;;
+      '{"'*) p="{\"cwd\":\"$(jesc "$(natpath "$TMPROOT")")\",${3#\{}" ;;
+    esac
+  fi
+  o=$(printf '%s' "$p" | python3 "$ROOT/hooks/codex-launch.py" --codex-home "$1" "$2" 2>"$TMPROOT/cxl.err"); rc=$?
+  printf '%s|%s|%s' "$rc" "$o" "$(head -n1 "$TMPROOT/cxl.err")"
+}
+cxlog() { tr '\n' ' ' < "$CXL_LOG"; }
+# expect for a row that starts the launcher: it is a python3 program, so without python3 (the matrix's jq run) the row skips.
+cx_expect() { if [ -n "$HAVE_PY" ]; then expect "$@"; else skip "$1" "the launcher needs python3"; fi; }
+cxw() { awk -F'|' '{print $1 "|" $2 "|" ($3 != "")}'; } # rc|stdout|warning-present
+cx_expect "codex launcher: unmatched tool runs only the matcher-less registration" "0|| 7.10.0:always " "$(cxl "$CXH" PreToolUse '{"tool_name":"Task"}')$(cxlog | sed 's/^/ /')"
+cxl "$CXH" PreToolUse '{"tool_name":"Edit"}' >/dev/null
+cx_expect "codex launcher: newest version (numeric sort) runs, older ignored" "7.10.0:edit 7.10.0:always " "$(cxlog)"
+cx_expect "codex launcher: an enabled plugin without hooks.json registers nothing" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Edit"}')"
+cx_expect "codex launcher: only plugins without hooks.json enabled is exit 2 on PreToolUse" "2|1" "$(cxl "$CXH1" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
+CXH8="$TMPROOT/cxh-nocct"; CXH9="$TMPROOT/cxh-cctnohooks"; rm -rf "$CXH8" "$CXH9"; cp -R "$CXH" "$CXH8"; cp -R "$CXH" "$CXH9"
+printf '[plugins."cct@dagonet"]\nenabled = false\n[plugins."cct-guards@dagonet"]\nenabled = true\n' > "$CXH8/config.toml"
+printf '[plugins."cct@dagonet"]\nenabled = true\n[plugins."cct-guards@dagonet"]\nenabled = true\n' > "$CXH9/config.toml"; rm "$CXH9/plugins/cache/dagonet/cct/7.10.0/hooks/hooks.json"
+for cx_h in "$CXH8" "$CXH9"; do
+  cx_expect "codex launcher: no cct rules while cct-guards is on (${cx_h##*/}): PreToolUse is exit 2, both ways out named, nothing runs" "2|1|" \
+    "$(cxl "$cx_h" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 ~ /enable the cct plugin.*remove the machine-level hooks.json/)}')|$(cxlog)"
+  cx_expect "codex launcher: no cct rules while cct-guards is on (${cx_h##*/}): PostToolUse goes on as before" "0||" "$(cxl "$cx_h" PostToolUse '{"tool_name":"Bash"}')"
+done
+cxl "$CXH" PreToolUse '{"tool_name":"apply_patch"}' >/dev/null
+cx_expect "codex launcher: apply_patch matches the Edit|Write registration" "7.10.0:edit 7.10.0:always " "$(cxlog)"
+cxl "$CXH" PreToolUse '{"tool_name":"collaborationspawn_agent"}' >/dev/null
+cx_expect "codex launcher: collaborationspawn_agent matches Agent" "7.10.0:agent 7.10.0:always " "$(cxlog)"
+cxl "$CXH" PreToolUse '{"tool_name":"Edi"}' >/dev/null
+cx_expect "codex launcher: matcher must match the whole tool name" "7.10.0:always " "$(cxlog)"
+cx_expect "codex launcher: a JSON deny on PreToolUse is exit 2 with its reason" "2||no" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}')"
+cx_expect "codex launcher: a plugin not enabled in config.toml is skipped" "7.10.0:allow 7.10.0:deny " "$(cxlog)"
+cx_expect "codex launcher: a JSON deny without a reason is exit 2 with a fixed one" "2||BLOCKED by a cct rule" "$(cxl "$CXH" PreToolUse '{"tool_name":"DenyBare"}')"
+cx_expect "codex launcher: decision block on PreToolUse is exit 2 with its reason" "2||r" "$(cxl "$CXH" PreToolUse '{"tool_name":"Blk"}')"
+cx_expect "codex launcher: plain stdout on PreToolUse is ignored" "0||" "$(cxl "$CXH" PreToolUse '{"tool_name":"Plain"}')"
+cx_expect "codex launcher: exit 2 wins and its stderr is forwarded" "2||blocked by stub" "$(cxl "$CXH" PreToolUse '{"tool_name":"Read"}')"
+cx_expect "codex launcher: a failing registration without onFailure warns and allows" "0||1" "$(cxl "$CXH" PreToolUse '{"tool_name":"Grep"}' | cxw)"
+cx_expect "codex launcher: a failing onFailure:block registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"FailBlock"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: a timed-out PreToolUse registration blocks" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Glob"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: non-JSON payload on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse 'not json' | cut -d'|' -f1)|$(cxlog)"
+cx_expect "codex launcher: payload without tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{}' | cut -d'|' -f1)"
+cx_expect "codex launcher: non-string tool_name on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":5}' | cut -d'|' -f1)"
+cx_expect "codex launcher: non-JSON payload on PostToolUse warns, exit 0" "0||1" "$(cxl "$CXH" PostToolUse 'not json' | cxw)"
+cx_expect "codex launcher: non-object payload on Stop warns, nothing runs" "0||1|" "$(cxl "$CXH" Stop '[1]' | cxw)|$(cxlog)"
+cx_expect "codex launcher: bad argv on PreToolUse is exit 2" "2" "$(printf '{}' | python3 "$ROOT/hooks/codex-launch.py" PreToolUse --codex-home 2>/dev/null; echo $?)"
+cx_expect "codex launcher: launcher error on PreToolUse is exit 2" "2|1" "$(cxl "$CXH2" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
+cx_expect "codex launcher: launcher error on Stop warns, exit 0" "0||1" "$(cxl "$CXH2" Stop '{}' | cxw)"
+if [ "$T_MSYS" = 1 ]; then
+  skip_host "codex launcher: killed launcher takes its registration's tree along" "POSIX signal row; Windows uses taskkill /T"
+else
+  rm -f "$CXL_PIDF"; : > "$CXL_LOG"
+  python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH" PreToolUse <<<'{"tool_name":"Hang"}' 2>/dev/null & cx_lp=$!
+  for _ in $(seq 100); do [ -s "$CXL_PIDF" ] && break; sleep 0.1; done
+  kill -TERM "$cx_lp" 2>/dev/null; wait "$cx_lp"; cx_rc=$?
+  cx_sp=$(cat "$CXL_PIDF" 2>/dev/null); cx_alive=0
+  if [ -n "$cx_sp" ]; then
+    for _ in $(seq 30); do cx_alive=0; kill -0 "$cx_sp" 2>/dev/null && cx_alive=1; [ "$cx_alive" = 0 ] && break; sleep 0.1; done
+    kill -9 "$cx_sp" 2>/dev/null
+  fi
+  cx_expect "codex launcher: killed launcher takes its registration's tree along" "2|${cx_sp:+started}|0" "$cx_rc|${cx_sp:+started}|$cx_alive"
+fi
+cx_expect "codex launcher: no plugins on PreToolUse is exit 2" "2" "$(cxl "$CXH0" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: no plugins on SessionStart is exit 0 with a warning" "0|1" "$(cxl "$CXH0" SessionStart '{"source":"startup"}' | awk -F'|' '{print $1 "|" ($3 != "")}')"
+cx_expect "codex launcher: two additionalContext values are joined by a blank line" \
+  '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1\n\nctx2"}}|' "$(cxl "$CXH" SessionStart '{"source":"startup"}')"
+cx_expect "codex launcher: SessionStart plain stdout joins the context" \
+  '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1\n\nctx2\n\nplain text"}}|' "$(cxl "$CXH" SessionStart '{"source":"resume"}')"
+cx_expect "codex launcher: SessionStart matcher is compared to the source" "7.10.0:startre " "$(cxl "$CXH" SessionStart '{"source":"startup"}' >/dev/null; grep -v ctx "$CXL_LOG" | tr '\n' ' ')"
+cxl "$CXH" SessionStart '{"source":"compact"}' >/dev/null
+cx_expect "codex launcher: source compact runs the compact registration" "7.10.0:ctx1 7.10.0:ctx2 7.10.0:compact " "$(cxlog)"
+cx_expect "codex launcher: SubagentStop block is forwarded" '0|{"decision":"block","reason":"r"}|' "$(cxl "$CXH" SubagentStop '{}')"
+cx_expect "codex launcher: a failure on Stop warns and exits 0" "0||1" "$(cxl "$CXH" Stop '{}' | cxw)"
+cx_expect "codex launcher: a PreToolUse exit 2 stays exit 2 + stderr" "2||" "$(printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' exit2)" > "$cx_p/cct/7.10.0/hooks/hooks.json"; cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "||"}')"
+# the registration has the shape of the shipped fail-closed ones: the hook's name is the last word
+printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"f=\"${CLAUDE_PLUGIN_ROOT}/stub.sh\"; [ -r \"$f\" ] || { echo \"BLOCKED: cct plugin files are missing (the plugin was upgraded or removed while this session ran) -- restart this session.\" >&2; exit 2; }; exec \"${BASH:-bash}\" \"$f\" mute2"}]}]}}' > "$cx_p/cct/7.10.0/hooks/hooks.json"
+cx_expect "codex launcher: an exit 2 with blank stderr gets a reason that names the hook" "2||1" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | awk -F'|' '{print $1 "|" $2 "|" ($3 ~ /BLOCKED.*cct.*stub.sh mute2/)}')"
+if [ -n "$HAVE_NODE" ]; then
+  # ---- Codex SubagentStop (M3): the contract is checked on last_assistant_message, agent_type is the bare file name.
+  # Every row has its own agent_id: the prod marker is sticky per agent, so a reused id would pass on the marker alone.
+  CXA_T='/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl'
+  cxa() { # <agent_id> <agent_type> <last_assistant_message as a JSON value; - omits the key> [stop_hook_active] [transcript] -> "rc|stderr first 40 chars"
+    local err="$TMPROOT/cxa.err" rc lam=""
+    [ "$3" = - ] || lam=",\"last_assistant_message\":$3"
+    printf '{"agent_transcript_path":"%s","hook_event_name":"SubagentStop","stop_hook_active":%s,"agent_id":"%s","agent_type":"%s"%s}' \
+      "${5-$CXA_T}" "${4:-false}" "$1" "$2" "$lam" \
+      | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT TMPDIR="$TMPROOT/cxa-tmp" bash "$ROOT/hooks/enforce-agent-contract.sh" >/dev/null 2>"$err"
+    rc=$?; printf '%s|%s' "$rc" "$(head -c 40 "$err")"
+  }
+  rm -rf "$TMPROOT/cxa-tmp"; mkdir -p "$TMPROOT/cxa-tmp"
+  CXA_OK='"- [pass] 1. item\nCommit: none — x\nGate: none — y\nConcerns: none"'
+  CXA_V='2|CONTRACT VIOLATION: your final report is'
+  cx_expect "codex: enforce-agent-contract a coder ending without its report is blocked, as on Claude" "$CXA_V" "$(cxa cxa1 coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract blocked once, then the same agent passes through (sticky marker)" "$CXA_V/0|CONTRACT-ENFORCER: coder/cxa2 ended with" "$(cxa cxa2 coder '"All done."')/$(cxa cxa2 coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract a coder with the short report passes" "0|" "$(cxa cxa3 coder "$CXA_OK")"
+  cx_expect "codex: enforce-agent-contract a code-reviewer ending without a verdict is blocked" "2|CONTRACT VIOLATION: your final message m" "$(cxa cxa4 code-reviewer '"looks fine to me"')"
+  cx_expect "codex: enforce-agent-contract a code-reviewer answering clean passes" "0|" "$(cxa cxa5 code-reviewer '"clean"')"
+  cx_expect "codex: enforce-agent-contract an agent type with no contract is a no-op" "0|" "$(cxa cxa6 explorer '"no report"')"
+  cx_expect "codex: enforce-agent-contract a path-shaped agent type is a no-op" "0|" "$(cxa cxa7 '../coder' '"no report"')"
+  cx_expect "codex: enforce-agent-contract a path-shaped language coder name is a no-op" "0|" "$(cxa cxa8 '../python-coder' '"no report"')"
+  cx_expect "codex: enforce-agent-contract a language coder (python-coder) without its report is blocked, as python-tools:python-coder" "$CXA_V" "$(cxa cxa9 python-coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract a language coder with the short report passes" "0|" "$(cxa cxa10 rust-coder "$CXA_OK")"
+  cx_expect "codex: enforce-agent-contract a -coder name that is no table row is a no-op" "0|" "$(cxa cxa11 foo-coder '"All done."')"
+  cx_expect "codex: enforce-agent-contract stop_hook_active true: blocked once, then passes on the marker" "$CXA_V/0" "$(cxa cxa12 coder '"All done."' true)/$(cxa cxa12 coder '"All done."' true | cut -d'|' -f1)"
+  cx_expect "codex: enforce-agent-contract no last_assistant_message key is not enough information (fail-open)" "0|" "$(cxa cxa13 coder -)"
+  cx_expect "codex: enforce-agent-contract a null last_assistant_message is no report" "$CXA_V" "$(cxa cxa14 coder null)"
+  cx_expect "codex: enforce-agent-contract an empty last_assistant_message is no report" "$CXA_V" "$(cxa cxa15 coder '""')"
+  cx_expect "codex: enforce-agent-contract the same agent_id in another rollout file is prodded again" "$CXA_V/$CXA_V" \
+    "$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-a.jsonl)/$(cxa cxa16 coder '"All done."' false /home/u/.codex/sessions/rollout-b.jsonl)"
+  cx_expect "codex: enforce-agent-contract a Claude-shaped transcript path keeps the transcript rule (missing file fails open)" "0|" "$(cxa cxa17 cct:coder '"All done."' false /home/u/.claude/projects/p/missing.jsonl)"
+  # The M3 payload has no cwd: the launcher starts the project walk from its own cwd (Codex's), so the
+  # project-class contract runs from a subdirectory of the project too. Real hooks.json, run-hook.sh and agents/.
+  CXH7="$TMPROOT/cxh-sas"; rm -rf "$CXH7" "$TMPROOT/cxsas-home"; mkdir -p "$CXH7/plugins/cache/dagonet/cct/1.0.0" "$TMPROOT/cxsas-home"
+  cp -R "$ROOT/hooks" "$ROOT/agents" "$CXH7/plugins/cache/dagonet/cct/1.0.0/"
+  printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH7/config.toml"
+  CXSAS=$(mkrepo cxsas main); mkdir -p "$CXSAS/.claude" "$CXSAS/sub"; printf '{}' > "$CXSAS/.claude/template-manifest.json"
+  cxsas() { # <dir> <agent_id> -> "rc|stderr first 40 chars" of the launcher started in <dir> on an M3 SubagentStop payload
+    (cd "$1" && printf '{"agent_transcript_path":"%s","hook_event_name":"SubagentStop","stop_hook_active":false,"agent_id":"%s","agent_type":"coder","last_assistant_message":"All done."}' "$CXA_T" "$2" \
+      | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT HOME="$TMPROOT/cxsas-home" TMPDIR="$TMPROOT/cxa-tmp" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH7" SubagentStop >/dev/null 2>"$TMPROOT/cxsas.err"
+     printf '%s|%s' "$?" "$(head -c 40 "$TMPROOT/cxsas.err")")
+  }
+  cx_expect "codex launcher: M3 SubagentStop (no cwd) started at the project root: the contract blocks" "$CXA_V" "$(cxsas "$CXSAS" cxs1)"
+  cx_expect "codex launcher: M3 SubagentStop (no cwd) started in a subdirectory: the contract still blocks" "$CXA_V" "$(cxsas "$CXSAS/sub" cxs2)"
+  cx_expect "codex layer: a SubagentStop payload with only agent_transcript_path is Codex" "0|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.codex/sessions/rollout-2026-12-19T16-38-27-abc.jsonl","agent_id":"a"}')"
+  cx_expect "codex layer: a Claude SubagentStop payload is not Codex" "1|" "$(cx_run cx_is_codex '{"agent_transcript_path":"/home/u/.claude/projects/p/subagents/agent-abc.jsonl","transcript_path":"/home/u/.claude/projects/p/abc.jsonl"}')"
+fi
+# -- the plugin's real hooks.json: Codex spells the merge tool's server with an underscore, and may send transcript_path null
+CXH10="$TMPROOT/cxh-real"; rm -rf "$CXH10" "$TMPROOT/cxreal-home"; mkdir -p "$CXH10/plugins/cache/dagonet/cct/1.0.0" "$TMPROOT/cxreal-home"
+cp -R "$ROOT/hooks" "$ROOT/agents" "$CXH10/plugins/cache/dagonet/cct/1.0.0/"; printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH10/config.toml"
+CXREAL=$(mkrepo cxreal feature/x); mkdir -p "$CXREAL/.claude"; printf '{}' > "$CXREAL/.claude/template-manifest.json"
+cxreal() { # <tool_name> <tool_input JSON> -> "rc|yes when a rule (not the launcher itself) gave the reason"; transcript_path null
+  printf '{"session_id":"s","turn_id":"t","transcript_path":null,"cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":%s}' "$(jesc "$(natpath "$CXREAL")")" "$1" "$2" \
+    | env -u CLAUDE_PROJECT_DIR -u CLAUDE_PLUGIN_ROOT HOME="$TMPROOT/cxreal-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH10" PreToolUse >/dev/null 2>"$TMPROOT/cxreal.err"
+  printf '%s|%s' "$?" "$(grep -q '[^[:space:]]' "$TMPROOT/cxreal.err" && ! grep -q 'toolkit rules not found' "$TMPROOT/cxreal.err" && echo yes)"
+}
+# Without a Task source backlog-item-check refuses first, which would hide a gate-before-merge that does not see the name.
+printf '# Ctx\n\n- **Gate**: `true`\n- **Task source**: `plan-files`\n' > "$CXREAL/PROJECT_CONTEXT.md"
+for cx_t in mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge; do
+  cx_expect "codex launcher: $cx_t without a gate artifact is refused by gate-before-merge" "2|yes|1" \
+    "$(cxreal "$cx_t" '{"pr":1}')|$(grep -c 'No gate artifact found' "$TMPROOT/cxreal.err")"
+done
+rm -f "$CXREAL/PROJECT_CONTEXT.md"
+cx_expect "codex: model-floor transcript_path null, a spawn with no model is refused through the launcher" "2|yes" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc"}')"
+cx_expect "codex: model-floor transcript_path null, a spawn with a model passes" "0|" "$(cxreal collaborationspawn_agent '{"task_name":"w","message":"enc","model":"gpt-6.2-sol"}')"
+if [ -n "$HAVE_NODE" ]; then
+  cx_expect "codex: enforce-delegation transcript_path null, a main-session patch on a source file is refused through the launcher" "2|yes" \
+    "$(cxreal apply_patch '{"command":"*** Begin Patch\n*** Update File: src/x.py\n@@\n-a\n+b\n*** End Patch"}')"
+else
+  skip "codex: enforce-delegation transcript_path null through the launcher" "needs node"
+fi
+printf '{"hooks":{"PreToolUse":[%s,%s],"SessionStart":[%s,%s]}}' "$(cx_reg '(' bad)" "$(cx_reg '' always)" "$(cx_reg '(' bad)" "$(cx_reg '' ctx1)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+cx_expect "codex launcher: invalid matcher on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+cx_expect "codex launcher: invalid matcher on SessionStart warns and is skipped" \
+  '0|{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"ctx1"}}|1' "$(cxl "$CXH" SessionStart '{"source":"startup"}' | cxw)"
+printf '{"hooks":{"PreToolUse":[%s]}}' "$(cx_reg '' always '"abc"')" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+cx_expect "codex launcher: non-numeric timeout on PreToolUse is exit 2, nothing runs" "2|" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
+printf '{bad' > "$cx_p/cct/7.10.0/hooks/hooks.json"
+cx_expect "codex launcher: unreadable hooks.json on PreToolUse is exit 2" "2" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)"
+# The project hc_skip checks for a manifest is the payload cwd's git toplevel, never the launcher's own
+# directory or an inherited CLAUDE_PROJECT_DIR: the real deny-claude-md-writes runs through run-hook.sh.
+CXH3="$TMPROOT/cxh-dcm"; rm -rf "$CXH3"; mkdir -p "$CXH3/plugins/cache/dagonet/cct/1.0.0/hooks" "$TMPROOT/cxh-dcm-home"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"bash \\"%s/hooks/run-hook.sh\\" deny-claude-md-writes"}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH3/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH3/config.toml"
+cxl_dcm() { # <inherited CLAUDE_PROJECT_DIR or ""> <patch body, JSON-escaped> -> launcher rc; payload cwd $DCMREPO/docs, run from $TMPROOT
+  (cd "$TMPROOT" && printf '%s' "$(mkjson_cxpatch "$DCMREPO/docs" "$2")" \
+    | env -u CLAUDE_PROJECT_DIR ${1:+CLAUDE_PROJECT_DIR="$1"} HOME="$TMPROOT/cxh-dcm-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH3" PreToolUse >/dev/null 2>&1
+   echo $?)
+}
+cx_expect "codex launcher: no CLAUDE_PROJECT_DIR, subdir cwd of a v4 repo: CLAUDE.md patch refused" "2" "$(cxl_dcm '' '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+cx_expect "codex launcher: inherited CLAUDE_PROJECT_DIR of a repo without manifest: still refused" "2" "$(cxl_dcm "$DCMREPO_NOMAN" '*** Update File: ../CLAUDE.md\n@@\n-a\n+b')"
+cx_expect "codex launcher: the same setup allows a patch on another file" "0" "$(cxl_dcm '' '*** Update File: a.md\n@@\n-a\n+b')"
+# -- fix round 2 (3): a payload cwd that is not an existing absolute directory. PreToolUse refuses before any
+# registration runs; other events warn and go on (no CLAUDE_PROJECT_DIR is set then).
+printf '{"hooks":{"PreToolUse":[%s],"Stop":[%s]}}' "$(cx_reg '' always)" "$(cx_reg '' always)" > "$cx_p/cct/7.10.0/hooks/hooks.json"
+: > "$TMPROOT/cx-afile"
+cxl_cwd() { printf '%s|%s' "$(cxl "$CXH" PreToolUse "{\"tool_name\":\"Bash\",\"cwd\":$1}" | cut -d'|' -f1)" "$(cxlog)"; } # <cwd as JSON value> -> "rc|log"
+cx_expect "codex launcher: PreToolUse with an existing absolute cwd runs the registration" "0|7.10.0:always " "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")\"")"
+cx_expect "codex launcher: PreToolUse without a cwd is exit 2, nothing runs" "2|" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | cut -d'|' -f1)|$(cxlog)"
+cx_expect "codex launcher: the refusal names the cwd" "1" "$(CXL_RAW=1 cxl "$CXH" PreToolUse '{"tool_name":"Bash"}' | grep -c 'BLOCKED: .*cwd')"
+cx_expect "codex launcher: PreToolUse with an empty cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '""')"
+cx_expect "codex launcher: PreToolUse with a relative cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '"sub"')"
+cx_expect "codex launcher: PreToolUse with a UNC cwd (//) is exit 2, nothing runs" "2|" "$(cxl_cwd '"//server/share/repo"')"
+cx_expect "codex launcher: PreToolUse with a UNC cwd (backslashes) is exit 2, nothing runs" "2|" "$(cxl_cwd '"\\\\server\\share\\repo"')"
+cx_expect "codex launcher: PreToolUse with a cwd that does not exist is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-no-such-dir\"")"
+cx_expect "codex launcher: PreToolUse with a cwd that is a file is exit 2, nothing runs" "2|" "$(cxl_cwd "\"$(jesc "$(natpath "$TMPROOT")")/cx-afile\"")"
+cx_expect "codex launcher: PreToolUse with a non-string cwd is exit 2, nothing runs" "2|" "$(cxl_cwd '5')"
+cx_expect "codex launcher: Stop with a relative cwd warns and still runs the registration" "0||1|7.10.0:always " "$(cxl "$CXH" Stop '{"cwd":"sub"}' | cxw)|$(cxlog)"
+cx_expect "codex launcher: Stop without a cwd key starts from the launcher's cwd: no warning, the registration runs" "0||0|7.10.0:always " "$(CXL_RAW=1 cxl "$CXH" Stop '{}' | cxw)|$(cxlog)"
+
+# -- fix round 2 (2): the project dir a registration sees is the nearest ancestor of the payload cwd, up to and
+# including the git toplevel, that holds .claude/template-manifest.json or PROJECT_CONTEXT.md; else the toplevel;
+# else the cwd. Claude's project dir is the session's start directory, which in a monorepo is the package.
+# Edit -> a project-class guard through the real run-hook.sh (runs only where hc_skip finds the manifest);
+# Read -> the same stand-in directly. The stand-in records the LAST path component of CLAUDE_PROJECT_DIR and exits 2.
+CXF="$TMPROOT/cxf-hooks"; CXH4="$TMPROOT/cxh-pd"; CXF_LOG="$TMPROOT/cxf.log"; export CXF_LOG
+rm -rf "$CXF" "$CXH4"; mkdir -p "$CXF/lib" "$CXH4/plugins/cache/dagonet/cct/1.0.0/hooks"
+cp "$ROOT/hooks/run-hook.sh" "$CXF/"; cp "$ROOT/hooks/lib/hook-class.sh" "$CXF/lib/"
+printf '#!/usr/bin/env bash\ncat > /dev/null\np=${CLAUDE_PROJECT_DIR-unset}; printf "%%s" "${p##*[/\\\\]}" > "$CXF_LOG"\nexit 2\n' > "$CXF/pre-commit-test.sh"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"bash \\"%s/run-hook.sh\\" pre-commit-test"}]},{"matcher":"Read","hooks":[{"type":"command","command":"bash \\"%s/pre-commit-test.sh\\""}]}]}}' \
+  "$(jesc "$CXF")" "$(jesc "$CXF")" > "$CXH4/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH4/config.toml"
+cxl_pd() { # <tool> <cwd> -> "rc|last component of the project dir the registration saw" (empty: it did not run)
+  : > "$CXF_LOG"
+  printf '{"tool_name":"%s","cwd":"%s"}' "$1" "$(jesc "$(natpath "$2")")" \
+    | env -u CLAUDE_PROJECT_DIR HOME="$TMPROOT/cxh-dcm-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH4" PreToolUse >/dev/null 2>&1
+  printf '%s|%s' "$?" "$(cat "$CXF_LOG")"
+}
+CXMONO=$(mkrepo cxmono main)
+mkdir -p "$CXMONO/pkg/.claude" "$CXMONO/pkg/src" "$CXMONO/pkg/deep/x" "$CXMONO/pkg2/src" "$CXMONO/plain/src"
+printf '{}' > "$CXMONO/pkg/.claude/template-manifest.json"; : > "$CXMONO/pkg2/PROJECT_CONTEXT.md"; : > "$CXMONO/pkg/deep/PROJECT_CONTEXT.md"
+cx_expect "codex launcher: nested project (manifest in <top>/pkg, cwd pkg/src): the project guard runs with pkg" "2|pkg" "$(cxl_pd Edit "$CXMONO/pkg/src")"
+cx_expect "codex launcher: cwd is the nested project itself: project dir pkg" "2|pkg" "$(cxl_pd Read "$CXMONO/pkg")"
+cx_expect "codex launcher: PROJECT_CONTEXT.md marks a nested project too (pkg2)" "2|pkg2" "$(cxl_pd Read "$CXMONO/pkg2/src")"
+cx_expect "codex launcher: the nearest marked ancestor wins (pkg/deep over pkg)" "2|deep" "$(cxl_pd Read "$CXMONO/pkg/deep/x")"
+cx_expect "codex launcher: no marked ancestor: project dir is the git toplevel" "2|cxmono" "$(cxl_pd Read "$CXMONO/plain/src")"
+cx_expect "codex launcher: no marked ancestor: the project guard is skipped (no manifest at the toplevel)" "0|" "$(cxl_pd Edit "$CXMONO/plain/src")"
+mkdir -p "$TMPROOT/cxouter/.claude"; printf '{}' > "$TMPROOT/cxouter/.claude/template-manifest.json"
+CXINNER=$(mkrepo cxouter/inner main)
+cx_expect "codex launcher: a manifest above the git toplevel is not used (project dir inner)" "2|inner" "$(cxl_pd Read "$CXINNER/sub")"
+cx_expect "codex launcher: a manifest above the git toplevel does not turn the project guard on" "0|" "$(cxl_pd Edit "$CXINNER/sub")"
+
+# -- fix round 2 (1): Codex never runs a project's or the user's own settings.json registrations, so under the
+# launcher (CCT_CODEX_LAUNCHER=1) the plugin's guard never steps aside for one. The Claude path steps aside as before.
+CXSA=$(mkrepo cxsa main); CXSA2=$(mkrepo cxsa2 main)
+mkdir -p "$CXSA/.claude" "$CXSA/hooks" "$TMPROOT/cxsa-home/.claude" "$TMPROOT/cxsa-uhome/.claude"
+printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"bash \"${CLAUDE_PROJECT_DIR}/hooks/no-push-main.sh\""}]}]}}' > "$CXSA/.claude/settings.json"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$CXSA/hooks/no-push-main.sh"
+printf '%s' '{"args":["-c",". \"$0\"","/home/u/.claude/hooks/no-push-main.sh"]}' > "$TMPROOT/cxsa-uhome/.claude/settings.json"
+CXH5="$TMPROOT/cxh-sa-d"; CXH6="$TMPROOT/cxh-sa-r"; rm -rf "$CXH5" "$CXH6"
+mkdir -p "$CXH5/plugins/cache/dagonet/cct/1.0.0/hooks" "$CXH6/plugins/cache/dagonet/cct/1.0.0/hooks"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \\"%s/hooks/dispatch.sh\\" bash"}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH5/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \\"%s/hooks/run-hook.sh\\" no-push-main"}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH6/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH5/config.toml"; cp "$CXH5/config.toml" "$CXH6/config.toml"
+cxsa_json() { # <cwd> -> a Codex Bash payload: git push origin main
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin main"}}' "$(jesc "$(natpath "$1")")"
+}
+cxsa_codex() { # <codex home> <repo> <HOME> -> launcher rc
+  cxsa_json "$2" | env -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER HOME="$3" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$1" PreToolUse >/dev/null 2>&1
+  echo $?
+}
+cxsa_claude() { # <repo> <HOME> <hook command words...> -> rc of the plugin registration as a Claude session runs it
+  local r=$1 h=$2; shift 2
+  (cd "$r" && cxsa_json "$r" | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$r" HOME="$h" timeout 120 bash "$@" >/dev/null 2>&1; echo $?)
+}
+cx_expect "codex launcher: control: git push origin main in a repo with no registration of its own is refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-home")"
+cx_expect "codex launcher: project settings register their own no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA" "$TMPROOT/cxsa-home")"
+cx_expect "codex launcher: project settings register their own no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA" "$TMPROOT/cxsa-home")"
+cx_expect "codex launcher: user settings register no-push-main: still refused (dispatch.sh)" "2" "$(cxsa_codex "$CXH5" "$CXSA2" "$TMPROOT/cxsa-uhome")"
+cx_expect "codex launcher: user settings register no-push-main: still refused (run-hook.sh)" "2" "$(cxsa_codex "$CXH6" "$CXSA2" "$TMPROOT/cxsa-uhome")"
+expect "codex launcher: Claude path, same repo and payload: the plugin still steps aside for the project's copy (dispatch.sh)" "0" "$(cxsa_claude "$CXSA" "$TMPROOT/cxsa-home" "$ROOT/hooks/dispatch.sh" bash)"
+expect "codex launcher: Claude path, same repo and payload: the plugin still steps aside for the project's copy (run-hook.sh)" "0" "$(cxsa_claude "$CXSA" "$TMPROOT/cxsa-home" "$ROOT/hooks/run-hook.sh" no-push-main)"
+expect "codex launcher: Claude path, user settings register it: the plugin still steps aside (run-hook.sh)" "0" "$(cxsa_claude "$CXSA2" "$TMPROOT/cxsa-uhome" "$ROOT/hooks/run-hook.sh" no-push-main)"
+expect "codex launcher: Claude path control: with no registration of its own the plugin refuses (run-hook.sh)" "2" "$(cxsa_claude "$CXSA2" "$TMPROOT/cxsa-home" "$ROOT/hooks/run-hook.sh" no-push-main)"
+# the decision itself (check 88 pins every plugin's hook-class.sh copy to this one outside the class-table lines)
+cx_hc() { env -i PATH="$PATH" CCT_CODEX_LAUNCHER=1 bash -c '. "$1"; shift; hc_skip "$@"; echo "rc=$?"' _ "$ROOT/hooks/lib/hook-class.sh" "$@"; } # <hc_skip args>
+expect "codex launcher: under the launcher marker hc_skip does not step aside for a project registration" "rc=1" "$(cx_hc no-push-main "$CXSA" "$(cat "$CXSA/.claude/settings.json")" "")"
+expect "codex launcher: under the launcher marker hc_skip does not step aside for a user registration" "rc=1" "$(cx_hc no-push-main "$CXSA2" "" "$(cat "$TMPROOT/cxsa-uhome/.claude/settings.json")")"
+expect "codex launcher: under the launcher marker a project-only guard outside a toolkit project is still skipped" "rc=0" "$(cx_hc pre-commit-test "$CXSA2" "" "")"
+# -- fix round 3: a project-class guard that the project's own settings register runs under the launcher even
+# where there is no .claude/template-manifest.json (this toolkit repo is such a repo): Codex does not run that
+# registration, so skipping the plugin's copy would leave the commit and the merge ungated. Without the marker
+# nothing changes, and under the marker a repo with neither manifest nor registration is still skipped.
+CXOWN=$(mkrepo cxown main); mkdir -p "$CXOWN/.claude"
+printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"bash \"${CLAUDE_PROJECT_DIR}/hooks/pre-commit-test.sh\""},{"command":"bash \"${CLAUDE_PROJECT_DIR}/hooks/gate-before-merge.sh\""}]}]}}' > "$CXOWN/.claude/settings.json"
+CXOWN_S=$(cat "$CXOWN/.claude/settings.json")
+cx_hc_claude() { env -i PATH="$PATH" bash -c '. "$1"; shift; hc_skip "$@"; echo "rc=$?"' _ "$ROOT/hooks/lib/hook-class.sh" "$@"; } # <hc_skip args>, no marker
+for g in pre-commit-test gate-before-merge; do
+  expect "codex launcher: under the marker, own registration of $g and no manifest: hc_skip runs the guard" "rc=1" "$(cx_hc "$g" "$CXOWN" "$CXOWN_S" "")"
+  expect "codex launcher: without the marker, own registration of $g and no manifest: skipped as before" "rc=0" "$(cx_hc_claude "$g" "$CXOWN" "$CXOWN_S" "")"
+  expect "codex launcher: under the marker, neither manifest nor registration of $g: still skipped" "rc=0" "$(cx_hc "$g" "$CXSA2" "" "")"
+  expect "codex launcher: under the marker, a registration of another guard does not turn $g on" "rc=0" "$(cx_hc "$g" "$CXSA" "$(cat "$CXSA/.claude/settings.json")" "")"
+done
+# end to end, through the launcher and the real run-hook.sh; the stand-in guard (CXF, exit 2) records the project dir.
+cp "$CXF/pre-commit-test.sh" "$CXF/gate-before-merge.sh"
+cxl_own() { # <guard> <command> <repo> -> "rc|last component of the project dir the guard saw" (empty: it did not run)
+  local h="$TMPROOT/cxh-own-$1"
+  rm -rf "$h"; mkdir -p "$h/plugins/cache/dagonet/cct/1.0.0/hooks"
+  printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \\"%s/run-hook.sh\\" %s"}]}]}}' \
+    "$(jesc "$CXF")" "$1" > "$h/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+  printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$h/config.toml"
+  : > "$CXF_LOG"
+  printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$(jesc "$(natpath "$3")")" "$2" \
+    | env -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER HOME="$TMPROOT/cxsa-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$h" PreToolUse >/dev/null 2>&1
+  printf '%s|%s' "$?" "$(cat "$CXF_LOG")"
+}
+cxl_own_claude() { # <guard> <repo> -> the same for the plugin registration as a Claude session runs it
+  : > "$CXF_LOG"
+  (cd "$2" && printf '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' \
+    | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$2" HOME="$TMPROOT/cxsa-home" timeout 120 bash "$CXF/run-hook.sh" "$1" >/dev/null 2>&1; printf '%s|%s' "$?" "$(cat "$CXF_LOG")")
+}
+cx_expect "codex launcher: Codex commit in a repo with its own pre-commit-test registration and no manifest is gated" "2|cxown" "$(cxl_own pre-commit-test 'git commit -m x' "$CXOWN")"
+cx_expect "codex launcher: Codex merge in a repo with its own gate-before-merge registration and no manifest is gated" "2|cxown" "$(cxl_own gate-before-merge 'git merge feature' "$CXOWN")"
+cx_expect "codex launcher: Codex commit in a repo with neither manifest nor registration: pre-commit-test still skipped" "0|" "$(cxl_own pre-commit-test 'git commit -m x' "$CXSA2")"
+cx_expect "codex launcher: Codex merge in a repo with neither manifest nor registration: gate-before-merge still skipped" "0|" "$(cxl_own gate-before-merge 'git merge feature' "$CXSA2")"
+expect "codex launcher: Claude path, same repo: the plugin's pre-commit-test is skipped as before (no manifest)" "0|" "$(cxl_own_claude pre-commit-test "$CXOWN")"
+expect "codex launcher: Claude path, same repo: the plugin's gate-before-merge is skipped as before (no manifest)" "0|" "$(cxl_own_claude gate-before-merge "$CXOWN")"
+# -- Task 3 fix round 1: the launcher passes its own Codex home as CODEX_HOME (no CODEX* var reaches a hook, M10),
+# so model-floor finds agents/<type>.toml in a non-default home; HOME has no .codex at all.
+CXH7="$TMPROOT/cxh-mf"; rm -rf "$CXH7"; mkdir -p "$CXH7/plugins/cache/dagonet/cct/1.0.0/hooks" "$CXH7/agents" "$TMPROOT/cxh-mf-home"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Agent","hooks":[{"type":"command","command":"bash \\"%s/hooks/model-floor.sh\\""}]}]}}' \
+  "$(jesc "$ROOT")" > "$CXH7/plugins/cache/dagonet/cct/1.0.0/hooks/hooks.json"
+printf '[plugins."cct@dagonet"]\nenabled = true\n' > "$CXH7/config.toml"; : > "$CXH7/agents/cct-coder.toml"
+cxl_mf() { # <agent_type> -> launcher rc for a Codex spawn without a model
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/rollout-1.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"collaborationspawn_agent","tool_input":{"task_name":"w","message":"m","agent_type":"%s"}}' \
+    "$(jesc "$(natpath "$TMPROOT")")" "$1" \
+    | env -u CODEX_HOME -u CLAUDE_PROJECT_DIR -u CCT_CODEX_LAUNCHER HOME="$TMPROOT/cxh-mf-home" timeout 120 python3 "$ROOT/hooks/codex-launch.py" --codex-home "$CXH7" PreToolUse >/dev/null 2>&1
+  echo $?
+}
+cx_expect "codex launcher: a typed spawn without a model passes when the launcher's Codex home has its agents/<type>.toml" "0" "$(cxl_mf cct-coder)"
+cx_expect "codex launcher: control: the same spawn with a type that has no TOML there is refused" "2" "$(cxl_mf nogen)"
+# ---- end Codex launcher
+# -- Task 6: one Codex row per applies script that had none (consistency check 90 reads the labels). Each row runs the
+# script as hooks.json does (run-hook.sh <name>, or the bare script where hooks.json names it bare) on a measured Codex
+# payload shape and asserts the same non-trivial verdict as a Claude row; stderr is captured, so a hook reduced to
+# `exit 0` goes red. The scripts whose Codex payload field is unmeasured are n/a in scripts/lib/codex-guards.txt.
+CXCOV="$TMPROOT/cxcov"; rm -rf "$CXCOV"; mkdir -p "$CXCOV/home" "$CXCOV/tmp"
+cx_proj() { # <name> -> a toolkit project dir (an empty template manifest, no settings.json, so nothing steps aside)
+  mkdir -p "$CXCOV/$1/.claude"; printf '{}\n' > "$CXCOV/$1/.claude/template-manifest.json"; printf '%s\n' "$CXCOV/$1"
+}
+cx_ss() { # <source> <cwd> <session id> -> the measured Codex SessionStart payload (M4)
+  printf '{"session_id":"%s","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"SessionStart","model":"gpt-6.2-sol","permission_mode":"default","source":"%s"}' \
+    "$3" "$(jesc "$2")" "$1"
+}
+cxrun() { # <project> <payload> <script under ROOT> [hook name] -> CX_RC; stdout in $CXCOV/out, stderr in $CXCOV/err
+  printf '%s' "$2" | env -u CLAUDE_MEMORY_HOME CCT_CODEX_LAUNCHER=1 HOME="$CXCOV/home" CLAUDE_PROJECT_DIR="$1" TMPDIR="$CXCOV/tmp" \
+    timeout 60 bash "$ROOT/$3" ${4:+"$4"} >"$CXCOV/out" 2>"$CXCOV/err"; CX_RC=$?
+}
+cx_has() { if grep -qF -- "$2" "$CXCOV/$1"; then echo yes; else echo no; fi; } # <out|err> <fixed string> -> yes|no
+CXP_S=$(cx_proj p-sess)
+cxrun "$CXP_S" "$(cx_ss startup "$CXP_S" cx-ss-1)" hooks/cct-session.sh
+expect "codex: cct-session a Codex SessionStart writes the session marker, as on Claude" "rc=0 marker=yes err=" \
+  "rc=$CX_RC marker=$( [ -f "$CXCOV/tmp/cct-$(id -u)/cx-ss-1" ] && echo yes || echo no) err=$(cat "$CXCOV/err")"
+CXP_B=$(cx_proj p-backlog); printf '# Ctx\n\n- **Task source**: `plan-files`\n' > "$CXP_B/PROJECT_CONTEXT.md"; printf '%b' "$BB_FULL" > "$CXP_B/PROJECT_STATE.md"
+cxrun "$CXP_B" "$(cx_ss startup "$CXP_B" s)" hooks/run-hook.sh backlog-brief
+expect "codex: backlog-brief a Codex SessionStart prints the backlog line, as on Claude" "rc=0 out=$BB_WANT" "rc=$CX_RC out=$(cat "$CXCOV/out")"
+CXP_R=$(cx_proj p-retro); CX_LEDGER="$CXCOV/home/.claude/projects/$(printf '%s' "$CXP_R" | tr ':\\/._' '-----')/memory"
+mkdir -p "$CX_LEDGER"; printf 'cx-entry-1\n' > "$CX_LEDGER/retro.md"
+if [ -n "$HAVE_NODE" ]; then
+  cxrun "$CXP_R" "$(cx_ss startup "$CXP_R" s)" plugins/cct-learning/hooks/run-hook.sh retro-brief
+  expect "codex: retro-brief a Codex SessionStart prints the project's ledger, as on Claude" "rc=0 header=yes entry=yes" \
+    "rc=$CX_RC header=$(cx_has out 'RETRO (last 10 subagent failures') entry=$(cx_has out cx-entry-1)"
+else
+  skip "codex: retro-brief a Codex SessionStart prints the project's ledger, as on Claude" "retro-brief needs node"
+fi
+CXP_E=$(cx_proj p-edit); printf '%s\n' '# ctx' '' '- **Post-edit build**: `printf built-%s ok`' > "$CXP_E/PROJECT_CONTEXT.md"
+cxrun "$CXP_E" "$(cxj "$(printf '{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\\n*** Add File: notes.txt\\n+hello\\n*** End Patch"},"tool_target_is_remote":false,"cwd":"%s"}' "$(jesc "$CXP_E")")")" \
+  plugins/cct-guards/hooks/run-hook.sh post-edit-build
+expect "codex: post-edit-build an apply_patch edit runs the declared build, its output on stderr, as on Claude" "rc=0 built=yes" "rc=$CX_RC built=$(cx_has err built-ok)"
+CXP_A=$(cx_proj p-budget); mkdir -p "$CXCOV/tmp/claude-agent-budget/cx-bud"; printf '119' > "$CXCOV/tmp/claude-agent-budget/cx-bud/cx-a1"
+cxrun "$CXP_A" "$(cxj "$(printf '{"session_id":"cx-bud","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hi"},"cwd":"%s","agent_id":"cx-a1","agent_type":"cct-coder"}' "$(jesc "$CXP_A")")")" \
+  plugins/cct-guards/hooks/run-hook.sh agent-budget-warn
+expect "codex: agent-budget-warn a sub-agent's 120th tool call is blocked, as on Claude" "rc=2 budget=yes" \
+  "rc=$CX_RC budget=$(cx_has err 'BUDGET: this spawn has made 120 tool calls')"
+CXP_V=$(cx_proj p-verify); mkdir -p "$CXCOV/plugin"; cp -R "$ROOT/hooks" "$CXCOV/plugin/hooks"; rm "$CXCOV/plugin/hooks/now-brief.sh"
+CLAUDE_PLUGIN_ROOT="$CXCOV/plugin" cxrun "$CXP_V" "$(cx_ss startup "$CXP_V" s)" hooks/run-hook.sh verify-hooks
+expect "codex: verify-hooks a Codex SessionStart reports a missing plugin hook script, as on Claude" "rc=0 failed=yes missing=yes" \
+  "rc=$CX_RC failed=$(cx_has out 'HOOK CHECK FAILED') missing=$(cx_has out "MISSING: $CXCOV/plugin/hooks/now-brief.sh")"
+CXCOV_R=$(bic_mk cxcov-bic "\`plan-files\`" bare originhead)
+bic_commit "$CXCOV_R" 'feat: work\n'; bic_push "$CXCOV_R"
+check_msg "codex: backlog-item-check a pull request naming no backlog item is refused" "$BIC_HOOK" 2 "$(cxj "$(bic_create "$CXCOV_R" feat main -)")" "BLOCKED: backlog-item-check:"
+
+
+# ---- codex-setup (scripts/codex-setup.py): temp CODEX_HOME and temp HOME only, never the live ones
+CSP="/usr/bin:/bin" # the real codex CLI must never be reachable from these rows (it would act on the temp home)
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null && ! PATH="$CSP" command -v codex >/dev/null 2>&1 \
+   && PATH="$CSP" command -v python3 >/dev/null 2>&1; then
+  CS="$ROOT/scripts/codex-setup.py"; CST="$TMPROOT/cs"; CSH="$CST/home"; CSX="$CST/codex"
+  rm -rf "$CST"; mkdir -p "$CSH/git/repoa/.git" "$CST/stub" "$CST/nocodex"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CS_ARGV"\nexit 0\n' > "$CST/stub/codex"; chmod +x "$CST/stub/codex"
+  cs() { # <codex home> <args...> -> runs the setup script with the temp HOME, no codex CLI on PATH
+    local h=$1; shift
+    HOME="$CSH" PATH="$CST/nocodex:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "$h" "$@" 2>&1
+  }
+  cs_toml() { # <file> <python expression over the parsed dict d> -> prints the expression, or PARSE-ERROR
+    python3 -c 'import sys,tomllib
+try: d=tomllib.load(open(sys.argv[1],"rb"))
+except Exception: print("PARSE-ERROR"); sys.exit()
+print(eval(sys.argv[2]))' "$1" "$2"
+  }
+  CS_DIS='disabled_tools = ["git_push", "git_commit", "git_reset", "git_rebase", "git_revert"]'
+  CS_GTH='[plugins."git-tools@dagonet".mcp_servers.git-tools]'
+  cs "$CSX" --check >/dev/null; expect "codex-setup: a fresh home is drift" "1" "$?"
+  CS_OUT=$(TYPESAFE_API_KEY=cs-secret-value cs "$CSX"); CS_RC=$?
+  expect "codex-setup: apply on a fresh home exits 0" "0" "$CS_RC"
+  CS_O=$(cs "$CSX" --check); expect "codex-setup: --check after apply is in sync and prints nothing" "0|" "$?|$CS_O"
+  CS_ALL=$CS_OUT$(cs "$CSX" --check)$(cs "$CSX" --print-root-steps)
+  expect "codex-setup: no output line carries an env value or a key assignment" "0" "$(printf '%s' "$CS_ALL" | grep -c 'cs-secret-value\|TYPESAFE\|KEY=\|TOKEN=')"
+  expect "codex-setup: coder.toml names the sonnet model, no effort key" "1|0" "$(grep -c '^model = "gpt-6.2-sol"$' "$CSX/agents/coder.toml")|$(grep -c 'model_reasoning_effort' "$CSX/agents/coder.toml")"
+  expect "codex-setup: code-reviewer.toml names the opus model and medium effort" "1|1" "$(grep -c '^model = "gpt-6.3-astra"$' "$CSX/agents/code-reviewer.toml")|$(grep -c '^model_reasoning_effort = "medium"$' "$CSX/agents/code-reviewer.toml")"
+  expect "codex-setup: Explore (haiku) and python-coder (plugin agent) get a toml" "gpt-6-luna|1" "$(sed -n 's/^model = "\(.*\)"$/\1/p' "$CSX/agents/Explore.toml")|$(grep -c '^name = "python-coder"$' "$CSX/agents/python-coder.toml")"
+  expect "codex-setup: the toml parses and carries the agent body" "coder|yes" "$(cs_toml "$CSX/agents/coder.toml" 'd["name"] + "|" + ("yes" if "developer_instructions" in d and d["description"] else "no")')"
+  expect "codex-setup: every agent toml starts with the generated marker" "0" "$(for f in "$CSX"/agents/*.toml; do head -n1 "$f"; done | grep -vc '^# generated by claude-code-toolkit codex-setup.py')"
+  expect "codex-setup: git-tools gets the five disabled tools as a per-plugin override table" "1|1|['git_push', 'git_commit', 'git_reset', 'git_rebase', 'git_revert']" "$(grep -cxF "$CS_GTH" "$CSX/config.toml")|$(grep -cxF "$CS_DIS" "$CSX/config.toml")|$(cs_toml "$CSX/config.toml" 'd["plugins"]["git-tools@dagonet"]["mcp_servers"]["git-tools"]["disabled_tools"]')"
+  expect "codex-setup: the toolkit writes no bare [mcp_servers.*] table (Codex refuses one without a transport)" "0" "$(grep -c '^[[:space:]]*\[mcp_servers' "$CSX/config.toml")"
+  expect "codex-setup: each disabled tool is a git-tools deny entry and the plugin's server is named git-tools" "True|True" "$(python3 - "$CSX/config.toml" "$ROOT" <<'PYEOF'
+import json, sys, tomllib
+dis = tomllib.load(open(sys.argv[1], "rb"))["plugins"]["git-tools@dagonet"]["mcp_servers"]["git-tools"]["disabled_tools"]
+deny = json.load(open(sys.argv[2] + "/templates/general/.claude/settings.json"))["permissions"]["deny"]
+srv = json.load(open(sys.argv[2] + "/plugins/git-tools/.mcp.json"))["mcpServers"]
+print(bool(dis) and all(t.startswith("git_") and "mcp__git-tools__" + t in deny for t in dis), "git-tools" in srv, sep="|")
+PYEOF
+)"
+  expect "codex-setup: sandbox roots are each clone's .git, the worktrees dir and the cct temp dir" "1|1|1" "$(grep -c "$CSH/git/repoa/.git" "$CSX/config.toml")|$(grep -c "$CSH/git/.worktrees" "$CSX/config.toml")|$(grep -c "\"/tmp/cct-$(id -u)\"" "$CSX/config.toml")"
+  CS_ROOTS=$(grep '^writable_roots = ' "$CSX/config.toml")
+  mkdir -p "$CST/other-tmp"; TMPDIR="$CST/other-tmp" cs "$CST/c10" >/dev/null
+  expect "codex-setup: the cct temp root is /tmp/cct-<uid> whatever TMPDIR is (a Claude shell and a terminal agree)" "$CS_ROOTS" "$(grep '^writable_roots = ' "$CST/c10/config.toml")"
+  cs "$CSX" --print-root-steps >/dev/null; CS_RS=$(cs "$CSX" --print-root-steps)
+  CS_RJ=$(printf '%s\n' "$CS_RS" | sed -n 's/^  sudo install -D -m 644 \(.*\) \/etc\/codex\/hooks.json$/\1/p' | tail -n1)
+  expect "codex-setup: --print-root-steps prints the one sudo install line" "1" "$(printf '%s\n' "$CS_RS" | grep -c '^  sudo install -D -m 644 .* /etc/codex/hooks.json$')"
+  expect "codex-setup: the root hooks.json has the five events, matcher *, the shim command, a fixed 14400 s timeout that covers every event's registrations" "SessionStart,PreToolUse,PostToolUse,SubagentStop,SessionEnd|True" "$(python3 - "$CS_RJ" "$CSX" "$ROOT" <<'PYEOF'
+import glob, json, sys
+d = json.load(open(sys.argv[1]))["hooks"]
+ok = True
+for ev, groups in d.items():
+    g, = groups
+    h, = g["hooks"]
+    s = 0
+    for f in [sys.argv[3] + "/hooks/hooks.json"] + glob.glob(sys.argv[3] + "/plugins/*/hooks/hooks.json"):
+        for gr in json.load(open(f)).get("hooks", {}).get(ev, []):
+            s += sum(x.get("timeout", 600) for x in gr["hooks"])
+    ok = ok and g["matcher"] == "*" and h["command"] == "bash %s/cct/launch.sh %s" % (sys.argv[2], ev) and h["timeout"] == 14400 and s <= 14400
+print(",".join(d), ok, sep="|")
+PYEOF
+)"
+  rm -f "$CS_RJ"
+  CS_O=$(cs "$CSX" --help); expect "codex-setup: --help exits 0, names CCT_MARKETPLACE and prints the Windows bash path as written" "0|1|1" "$?|$(printf '%s' "$CS_O" | grep -c 'CCT_MARKETPLACE')|$(printf '%s' "$CS_O" | grep -cF '<Git>\bin\bash.exe')"
+  # a user config: user bytes kept, owned tables appended, backup once, idempotent
+  printf '%s\n' '# my comment' 'model = "x"' '[mcp_servers.mine]' 'command = "foo"' > "$CST/user.toml"
+  mkdir -p "$CST/c2"; cp "$CST/user.toml" "$CST/c2/config.toml"
+  cs "$CST/c2" >/dev/null
+  expect "codex-setup: a user config.toml keeps its bytes, backup written" "yes|1" "$(head -c "$(wc -c < "$CST/user.toml")" "$CST/c2/config.toml" | cmp -s - "$CST/user.toml" && echo yes || echo no)|$(ls "$CST/c2" | grep -c '^config\.toml\.bak-[0-9]\{8\}T[0-9]\{6\}Z$')"
+  expect "codex-setup: that backup is the original file" "yes" "$(cmp -s "$CST"/c2/config.toml.bak-* "$CST/user.toml" && echo yes || echo no)"
+  cs "$CST/c2" --check >/dev/null; expect "codex-setup: the merged config is in sync" "0" "$?"
+  CS_O=$(cs "$CST/c2"); expect "codex-setup: a second apply writes nothing and backs up nothing" "0|0|1" "$?|$(printf '%s' "$CS_O" | grep -c '^wrote:\|^backup:')|$(ls "$CST/c2" | grep -c '^config\.toml\.bak-')"
+  # owned tables already present: body replaced in place, every other byte kept
+  mkdir -p "$CST/c8"
+  printf 'a = 1\n[sandbox_workspace_write]\nwritable_roots = ["/old"]\n\n# about mine\n[mcp_servers.mine]\ncommand = "foo"\n' > "$CST/c8/config.toml"
+  printf 'a = 1\n[sandbox_workspace_write]\n%s\n\n# about mine\n[mcp_servers.mine]\ncommand = "foo"\n\n%s\n%s\n' "$CS_ROOTS" "$CS_GTH" "$CS_DIS" > "$CST/c8.want"
+  cs "$CST/c8" >/dev/null; CS_RC=$?
+  expect "codex-setup: an owned table in the file is replaced in place, every other byte kept" "0|yes" "$CS_RC|$(cmp -s "$CST/c8/config.toml" "$CST/c8.want" && echo yes || echo no)"
+  # refusals (exit 2, file untouched)
+  printf '[sandbox_workspace_write]\nwritable_roots = ["/x"]\nnetwork_access = true\n' > "$CST/c8/config.toml"; cp "$CST/c8/config.toml" "$CST/c8.in"
+  CS_O=$(cs "$CST/c8"); expect "codex-setup: a [sandbox_workspace_write] with keys besides writable_roots is refused, exit 2, file untouched" "2|1|yes" "$?|$(printf '%s' "$CS_O" | grep -c 'network_access.*changes your Codex sandbox')|$(cmp -s "$CST/c8/config.toml" "$CST/c8.in" && echo yes || echo no)"
+  printf 'sandbox_workspace_write = { writable_roots = ["/x"] }\n' > "$CST/c8/config.toml"; cs "$CST/c8" >/dev/null; CS_R1=$?
+  printf '[plugins."git-tools@dagonet"]\nmcp_servers.git-tools.disabled_tools = []\n' > "$CST/c8/config.toml"; cs "$CST/c8" >/dev/null; CS_R2=$?
+  printf '[mcp_servers.git-tools]\ncommand = "uvx"\n' > "$CST/c8/config.toml"; cs "$CST/c8" >/dev/null; CS_R3=$?
+  expect "codex-setup: an owned table written inline or dotted, or a user mcp_servers.git-tools, is refused (exit 2)" "2|2|2" "$CS_R1|$CS_R2|$CS_R3"
+  # the result must parse (review C1); --check never calls an unparseable file in sync
+  printf 'mcp_servers = { mine = { command = "foo" } }\n' > "$CST/c8/config.toml"; cs "$CST/c8" >/dev/null; CS_RC=$?
+  expect "codex-setup: an inline mcp_servers table is kept and the result parses" "0|foo" "$CS_RC|$(cs_toml "$CST/c8/config.toml" 'd["mcp_servers"]["mine"]["command"]')"
+  printf 'plugins = { "git-tools@dagonet" = { enabled = true } }\n' > "$CST/c8/config.toml"; cp "$CST/c8/config.toml" "$CST/c8.in"
+  CS_O=$(cs "$CST/c8"); CS_RC=$?; cs "$CST/c8" --check >/dev/null; CS_R1=$?
+  expect "codex-setup: a config that would not parse with the owned tables added is refused by apply and --check, file untouched" "2|2|1|0|yes" "$CS_RC|$CS_R1|$(printf '%s\n' "$CS_O" | grep -c 'does not parse')|$(printf '%s\n' "$CS_O" | grep -c 'move the file aside')|$(cmp -s "$CST/c8/config.toml" "$CST/c8.in" && echo yes || echo no)"
+  { cat "$CSX/config.toml"; printf 'broken = \n'; } > "$CST/c8/config.toml"
+  CS_O=$(cs "$CST/c8" --check); expect "codex-setup: --check on a config that does not parse exits 2, not in sync" "2|1" "$?|$(printf '%s\n' "$CS_O" | grep -c 'does not parse.*move the file aside')"
+  # CRLF (review I2): user bytes survive, owned tables use the file's line ending
+  mkdir -p "$CST/c9"; printf '# mine\r\nmodel = "x"\r\n' > "$CST/c9.in"; cp "$CST/c9.in" "$CST/c9/config.toml"
+  cs "$CST/c9" >/dev/null; CS_RC=$?; cs "$CST/c9" --check >/dev/null; CS_R1=$?
+  expect "codex-setup: a CRLF config keeps its bytes, the owned lines end in CRLF, in sync afterwards" "0|yes|0|0" "$CS_RC|$(head -c "$(wc -c < "$CST/c9.in")" "$CST/c9/config.toml" | cmp -s - "$CST/c9.in" && echo yes || echo no)|$(grep -vc $'\r$' "$CST/c9/config.toml")|$CS_R1"
+  # hand edits, AGENTS.md, agent tomls, backups
+  sed -i 's/^name = "coder"$/name = "coder" # hand edit/' "$CSX/agents/coder.toml"
+  CS_O=$(cs "$CSX" --check); CS_RC=$?
+  expect "codex-setup: a hand-edited agent toml is drift naming that file" "1|1|1" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'drift: .*/agents/coder\.toml')|$(printf '%s\n' "$CS_O" | wc -l | tr -d ' ')"
+  cs "$CSX" >/dev/null; cs "$CSX" --check >/dev/null; expect "codex-setup: apply repairs the hand edit" "0" "$?"
+  expect "codex-setup: AGENTS.md carries the marker, the Linux platform section and the pm-report rules" "1|1|1" "$(head -n1 "$CSX/AGENTS.md" | grep -c '^<!-- generated by claude-code-toolkit codex-setup.py')|$(grep -c '^## Platform: Linux' "$CSX/AGENTS.md")|$(grep -c '^# Reporting to the user' "$CSX/AGENTS.md")"
+  expect "codex-setup: no backup of a generated file when nothing foreign was there" "0" "$(find "$CSX" -name '*.bak-*' | wc -l | tr -d ' ')"
+  mkdir -p "$CST/c3"; printf 'my own instructions\n' > "$CST/c3/AGENTS.md"; cs "$CST/c3" >/dev/null
+  expect "codex-setup: an AGENTS.md without the marker is backed up, then replaced" "my own instructions|1" "$(cat "$CST"/c3/AGENTS.md.bak-*)|$(head -n1 "$CST/c3/AGENTS.md" | grep -c 'generated by claude-code-toolkit')"
+  printf 'second\n' > "$CST/c3/AGENTS.md"; cs "$CST/c3" >/dev/null; printf 'third\n' > "$CST/c3/AGENTS.md"; cs "$CST/c3" >/dev/null
+  expect "codex-setup: backups never overwrite each other" "3|my own instructions,second,third" "$(ls "$CST/c3" | grep -c '^AGENTS\.md\.bak-')|$(cat "$CST"/c3/AGENTS.md.bak-* | sort | paste -sd, -)"
+  mkdir -p "$CST/c7/agents"; printf 'name = "mine"\n' > "$CST/c7/agents/coder.toml"; cs "$CST/c7" >/dev/null
+  expect "codex-setup: an agent toml without the marker is backed up, then replaced" 'name = "mine"|1' "$(cat "$CST"/c7/agents/coder.toml.bak-*)|$(head -n1 "$CST/c7/agents/coder.toml" | grep -c '^# generated by claude-code-toolkit')"
+  printf 'x\n' > "$CST/afile"; CS_O=$(cs "$CST/afile/home"); CS_RC=$?
+  expect "codex-setup: an OS error is exit 2 with one line" "2|1" "$CS_RC|$(printf '%s\n' "$CS_O" | wc -l | tr -d ' ')"
+  # plugin CLI: stub codex first on PATH records its argv; absent -> a hint, still exit 0
+  rm -f "$CST/argv"; mkdir -p "$CST/c4"
+  HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "$CST/c4" >/dev/null 2>&1
+  expect "codex-setup: with the codex CLI it adds the marketplace and each plugin" "plugin marketplace add dagonet/claude-code-toolkit|plugin add cct@dagonet|plugin add git-tools@dagonet" "$(sed -n 1p "$CST/argv")|$(sed -n 2p "$CST/argv")|$(grep -x 'plugin add git-tools@dagonet' "$CST/argv")"
+  rm -f "$CST/argv"
+  HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" CCT_MARKETPLACE="$CST/mp" timeout 300 python3 "$CS" --codex-home "$CST/c4" >/dev/null 2>&1
+  expect "codex-setup: CCT_MARKETPLACE replaces the marketplace source" "plugin marketplace add $CST/mp" "$(sed -n 1p "$CST/argv")"
+  # the codex CLI rewrites config.toml: it is backed up before the CLI runs, and the backup goes again if the CLI left the file alone
+  mkdir -p "$CST/stubw" "$CST/c11"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CS_ARGV"\ncase "$1 $2" in "plugin add") printf "# rewritten by the cli\\n" >> "$CODEX_HOME/config.toml" ;; esac\nexit 0\n' > "$CST/stubw/codex"; chmod +x "$CST/stubw/codex"
+  csw() { HOME="$CSH" PATH="$1:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "${2:-$CST/c11}" 2>&1; } # <stub dir> [<codex home>]
+  printf '# mine\nmodel = "x"\n' > "$CST/c11.in"; cp "$CST/c11.in" "$CST/c11/config.toml"
+  csw "$CST/stubw" >/dev/null; cs "$CST/c11" --check >/dev/null
+  expect "codex-setup: a config.toml the CLI rewrites: the one backup is the user's original, the CLI's lines (one per plugin) are kept" "1|yes|4" \
+    "$(ls "$CST/c11" | grep -c '^config\.toml\.bak-')|$(cmp -s "$CST"/c11/config.toml.bak-* "$CST/c11.in" && echo yes || echo no)|$(grep -c '^# rewritten by the cli$' "$CST/c11/config.toml")"
+  CS_O=$(csw "$CST/stubw")
+  expect "codex-setup: an in-sync config.toml the CLI then rewrites is backed up before the CLI runs (a second backup)" "2|1" \
+    "$(ls "$CST/c11" | grep -c '^config\.toml\.bak-')|$(printf '%s\n' "$CS_O" | grep -c '^backup: ')"
+  rm -f "$CST"/c11/config.toml.bak-*; CS_O=$(csw "$CST/stub")
+  expect "codex-setup: a CLI that leaves config.toml alone leaves no backup behind" "0|1" \
+    "$(ls "$CST/c11" | grep -c '^config\.toml\.bak-')|$(printf '%s\n' "$CS_O" | grep -c '^backup removed')"
+  CS_O=$(csw "$CST/stubw" "$CST/c12")
+  expect "codex-setup: a fresh home whose config.toml apply just created gets no backup, though the CLI rewrites it" "0|0|4" \
+    "$(ls "$CST/c12" | grep -c '^config\.toml\.bak-')|$(printf '%s\n' "$CS_O" | grep -c '^backup')|$(grep -c '^# rewritten by the cli$' "$CST/c12/config.toml")"
+  CS_O=$(cs "$CST/c5"); expect "codex-setup: without the codex CLI it prints a hint and exits 0" "0|1" "$?|$(printf '%s' "$CS_O" | grep -c 'codex CLI not found')"
+  # a copied repo root: two agent files with one bare name; a rendering that fails its check
+  CSR="$CST/root"; rm -rf "$CSR"; mkdir -p "$CSR/scripts/lib" "$CSR/plugins/x-tools/agents"
+  cp "$CS" "$CSR/scripts/"; cp "$ROOT/scripts/lib/codex-models.json" "$CSR/scripts/lib/"; cp -R "$ROOT/scripts/linux" "$CSR/scripts/"
+  cp -R "$ROOT/agents" "$ROOT/output-styles" "$ROOT/user-level-reference" "$CSR/"; cp "$ROOT/agents/coder.md" "$CSR/plugins/x-tools/agents/coder.md"
+  CS_O=$(HOME="$CSH" PATH="$CST/nocodex:$CSP" timeout 300 python3 "$CSR/scripts/codex-setup.py" --codex-home "$CST/c6" 2>&1); CS_RC=$?
+  expect "codex-setup: two agent files with the same name exit 2 naming both" "2|2" "$CS_RC|$(printf '%s' "$CS_O" | grep -o '/coder\.md' | wc -l | tr -d ' ')"
+  rm -f "$CSR/plugins/x-tools/agents/coder.md"; sed -i 's/^## Platform: Windows + Git Bash/## Platform notes/' "$CSR/user-level-reference/CLAUDE.md"
+  CS_O=$(HOME="$CSH" PATH="$CST/nocodex:$CSP" timeout 300 python3 "$CSR/scripts/codex-setup.py" --codex-home "$CST/c6" 2>&1); CS_RC=$?
+  expect "codex-setup: a rendered CLAUDE.md that fails linux_check_rendered is exit 2, no AGENTS.md" "2|1|no" "$CS_RC|$(printf '%s\n' "$CS_O" | grep -c 'rendering .* failed')|$([ -e "$CST/c6/AGENTS.md" ] && echo yes || echo no)"
+  # the launcher shim
+  CSS="$CSX/cct/launch.sh"
+  CS_O=$(printf '{}' | bash "$CSS" PreToolUse 2>&1 >/dev/null); CS_RC=$?
+  expect "codex-setup: shim with no installed toolkit refuses PreToolUse (exit 2, message)" "2|1" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'toolkit rules not found')"
+  CS_O=$(printf '{}' | bash "$CSS" SessionStart 2>&1 >/dev/null); CS_RC=$?
+  expect "codex-setup: shim with no installed toolkit only warns on other events (exit 0)" "0|1" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'toolkit rules not found')"
+  for cs_v in 1.2.0 1.10.0 1.9.0 9.9.9-dev latest; do
+    mkdir -p "$CSX/plugins/cache/dagonet/cct/$cs_v/hooks"
+    printf 'import sys\nprint("%s", *sys.argv[1:])\n' "$cs_v" > "$CSX/plugins/cache/dagonet/cct/$cs_v/hooks/codex-launch.py"
+  done
+  expect "codex-setup: shim runs the newest numeric-version launcher with the baked --codex-home and the event" "1.10.0 --codex-home $CSX SessionStart" "$(printf '{}' | bash "$CSS" SessionStart 2>&1)"
+  mkdir -p "$CST/nopy"; for cs_t in sort tail; do ln -sf "$(command -v "$cs_t")" "$CST/nopy/$cs_t"; done
+  CS_O=$(printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" PreToolUse 2>&1 >/dev/null); CS_RC=$?
+  printf '{}' | PATH="$CST/nopy" /bin/bash "$CSS" SessionStart >/dev/null 2>&1; CS_R2=$?
+  expect "codex-setup: shim without python3 refuses PreToolUse (exit 2), other events exit 0" "2|1|0" "$CS_RC|$(printf '%s' "$CS_O" | grep -c 'python3')|$CS_R2"
+  # ---- Windows support (task 9): each Windows branch is called on Linux through a parameter (the OS name / the bash
+  # path), never a CLI knob; only a real Windows run proves the rest (see the report)
+  cs_py() { # <python code over the module m, argv[2..] = the arguments> [args...] -> prints what the code prints
+    local code=$1; shift
+    HOME="$CSH" PATH="$CST/nocodex:$CSP" python3 -c 'import importlib.util, sys, json, os
+from pathlib import Path
+sp = importlib.util.spec_from_file_location("cs", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+'"$code" "$CS" "$@" 2>&1
+  }
+  csc() { # <codex home> <args...> -> as cs, with the stub codex on PATH (it is only looked up, never run, by --check)
+    local h=$1; shift
+    HOME="$CSH" PATH="$CST/stub:$CSP" CS_ARGV="$CST/argv" timeout 300 python3 "$CS" --codex-home "$h" "$@" 2>&1
+  }
+  # 1. --git-root
+  mkdir -p "$CST/gr/ra/.git" "$CST/gr/rb/.git" "$CST/gr/.worktrees"
+  cs "$CST/g1" --git-root "$CST/gr" >/dev/null; CS_RC=$?
+  CS_ROOTS=$(grep '^writable_roots = ' "$CST/g1/config.toml")
+  expect "codex-setup: --git-root names the clones and the worktrees folder, not ~/git" "0|1|1|1|0" \
+    "$CS_RC|$(printf '%s' "$CS_ROOTS" | grep -c "$CST/gr/ra/.git")|$(printf '%s' "$CS_ROOTS" | grep -c "$CST/gr/rb/.git")|$(printf '%s' "$CS_ROOTS" | grep -c "$CST/gr/.worktrees")|$(printf '%s' "$CS_ROOTS" | grep -c "$CSH/git")"
+  CS_O=$(cs "$CST/g1" --git-root "$CST/gr" --check); expect "codex-setup: --check with the same --git-root is in sync" "0|" "$?|$CS_O"
+  CS_O=$(cs "$CST/g1" --check); expect "codex-setup: apply with --git-root X, then --check without the flag uses the stored root: in sync" "0|" "$?|$CS_O"
+  expect "codex-setup: apply stores the git root it used in <home>/cct/git-root (one line)" "$CST/gr|1" "$(cat "$CST/g1/cct/git-root" 2>&1)|$(grep -c . "$CST/g1/cct/git-root" 2>&1)"
+  CS_O=$(cs "$CST/g1" --git-root "$CST/other" --check); expect "codex-setup: --check --git-root beats the stored root (another root is drift)" "1|1" "$?|$(printf '%s\n' "$CS_O" | grep -c 'drift: .*/config\.toml')"
+  cs "$CST/g2" >/dev/null; expect "codex-setup: apply without --git-root and nothing stored uses and stores ~/git" "$CSH/git" "$(cat "$CST/g2/cct/git-root" 2>&1)"
+  CS_O=$(cs "$CST/g1" --git-root "$CST/gr" --print-root-steps); expect "codex-setup: --print-root-steps accepts --git-root" "0|1" "$?|$(printf '%s\n' "$CS_O" | grep -c 'hooks.json')"
+  # 2. the temp root on Windows: asked of Git Bash, never guessed
+  mkdir -p "$CST/win/Git/bin" "$CST/win/Windows/System32" "$CST/win/bad"
+  # the fake answers a probe that reads TMPDIR with another folder: the temp root is pinned to /tmp (M13 C/D)
+  printf '#!/bin/bash\ncase "$2" in *TMPDIR*) printf "%%s\\r\\n" "C:\\\\tmpdir" 1000 ;; *) printf "%%s\\r\\n" "C:\\\\Users\\\\u\\\\AppData\\\\Local\\\\Temp" 1000 ;; esac\n' > "$CST/win/Git/bin/bash"
+  printf '#!/bin/bash\nexit 1\n' > "$CST/win/bad/bash"; cp "$CST/win/bad/bash" "$CST/win/Windows/System32/bash"
+  chmod +x "$CST/win/Git/bin/bash" "$CST/win/bad/bash" "$CST/win/Windows/System32/bash"
+  expect "codex-setup: Windows temp root is Git Bash's cygpath -w /tmp (TMPDIR not read) joined with cct-<UID>" 'C:\Users\u\AppData\Local\Temp\cct-1000' \
+    "$(cs_py 'print(m.cct_tmp_root(sys.argv[2], True))' "$CST/win/Git/bin/bash")"
+  expect "codex-setup: Linux temp root stays /tmp/cct-<uid>" "/tmp/cct-$(id -u)" "$(cs_py 'print(m.cct_tmp_root("bash", False))')"
+  expect "codex-setup: a Git Bash that cannot name its temp folder is an error, no guessed path" "1|0" \
+    "$(cs_py 'try: m.cct_tmp_root(sys.argv[2], True)
+except m.SetupError as e: print(e)' "$CST/win/bad/bash" | grep -c 'not guessed')|$(cs_py 'try: m.cct_tmp_root(sys.argv[2], True)
+except m.SetupError as e: print(e)' "$CST/win/bad/bash" | grep -c '\\cct-')"
+  # 3. which bash the hooks call
+  # Git's wrapper <Git>/bin/bash.exe, found from git (cmd/ or mingw64/bin/), never from the bash on PATH (M13 A-D)
+  # stop/lone has git and no bin/bash.exe up to the stop root; win/bin/bash.exe above it stands for a host's /bin/bash.exe
+  mkdir -p "$CST/win/Git/cmd" "$CST/win/Git/mingw64/bin" "$CST/win/stop/lone" "$CST/win/bin"; : > "$CST/win/Git/bin/bash.exe"; : > "$CST/win/bin/bash.exe"
+  for cs_f in "$CST/win/Git/cmd/git" "$CST/win/Git/mingw64/bin/git" "$CST/win/stop/lone/git"; do printf '#!/bin/sh\nexit 0\n' > "$cs_f"; chmod +x "$cs_f"; done
+  cs_bx() { cs_py 'os.environ["PATH"] = sys.argv[2]
+try: print(m.bash_exe(True, *sys.argv[3:]))
+except m.SetupError as e: print("ERR", e)' "$@"; } # <PATH> [stop root] -> the Windows bash, or ERR <message>
+  expect "codex-setup: on Windows the bash is <Git>/bin/bash.exe found from git under cmd/ or mingw64/bin/, a WSL bash first on PATH ignored" \
+    "$CST/win/Git/bin/bash.exe|$CST/win/Git/bin/bash.exe" \
+    "$(cs_bx "$CST/win/Windows/System32:$CST/win/Git/cmd:$CSP")|$(cs_bx "$CST/win/Windows/System32:$CST/win/Git/mingw64/bin:$CSP")"
+  expect "codex-setup: on Linux the bash stays bare" "bash" "$(cs_py 'print(m.bash_exe(False))')"
+  expect "codex-setup: on Windows no git on PATH, or no bin/bash.exe from git up to the stop root (one above it, as a host's /bin/bash.exe, is not taken), is refused (no guess)" "1|1" \
+    "$(cs_bx "$CST/win/Windows/System32:$CST/nocodex" | grep -c '^ERR .*no git on PATH')|$(cs_bx "$CST/win/stop/lone:$CSP" "$CST/win/stop" | grep -c '^ERR .*bash\.exe')"
+  expect "codex-setup: codex-setup.py exits 2 when the Windows bash cannot be found" "2" \
+    "$(cs_py 'os.environ["PATH"] = sys.argv[2]; bx = m.bash_exe; m.bash_exe = lambda nt=None: bx(True)
+print(m.main(["x", "--codex-home", sys.argv[3], "--check"]))' "$CST/nocodex" "$CST/c22" | tail -n 1)"
+  cs_cmd() { # <home> [bash] [nt|linux] [event] -> the root hooks command of that event
+    cs_py 'a = sys.argv[2:] + [None] * 4
+cmd = json.loads(m.root_hooks_text(Path(a[0]), a[1] or "bash", (a[2] == "nt") if a[2] else None))["hooks"][a[3] or "PreToolUse"][0]["hooks"][0]["command"]
+print(cmd)' "$@"; }
+  expect "codex-setup: Linux root hooks command stays bash <shlex-quoted shim> <Event>" "bash /h/cct/launch.sh PreToolUse|bash '/h o/cct/launch.sh' PreToolUse" \
+    "$(cs_cmd /h)|$(cs_cmd '/h o' bash linux)"
+  expect "codex-setup: Windows root hooks command is PowerShell: \$LASTEXITCODE = 2; & '<bash>' '<shim>' <Event>; exit \$LASTEXITCODE (a missing bash.exe blocks, the shim's exit 2 stays 2), forward slashes, path with a space" \
+    "\$LASTEXITCODE = 2; & 'C:/Program Files/Git/bin/bash.exe' 'C:/Users/u/.codex/cct/launch.sh' SessionEnd; exit \$LASTEXITCODE" \
+    "$(cs_cmd 'C:\Users\u\.codex' 'C:\Program Files\Git\bin\bash.exe' nt SessionEnd)"
+  cs_rf() { # <home> <bash> <nt|linux> -> ERR <message> when the root hooks text is refused, else its PreToolUse command
+    cs_py 'try: print(json.loads(m.root_hooks_text(Path(sys.argv[2]), sys.argv[3], sys.argv[4] == "nt"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+except m.SetupError as e: print("ERR", e)' "$@"; }
+  expect "codex-setup: Windows root hooks text is refused when the codex home or the bash path holds an ASCII apostrophe (MSYS drops it: the hook would not run)" "1|1" \
+    "$(cs_rf "C:\\Users\\O'Brien\\.codex" 'C:\Program Files\Git\bin\bash.exe' nt | grep -c '^ERR the Codex home path contains an apostrophe.*cannot pass to bash')|$(cs_rf 'C:\Users\u\.codex' "C:\\Program Files\\O'Neil Git\\bin\\bash.exe" nt | grep -c '^ERR the Git bash path contains an apostrophe.*cannot pass to bash')"
+  CS_N=0; for cs_q in $'\342\200\230' $'\342\200\231' $'\342\200\232' $'\342\200\233'; do # U+2018..U+201B: PowerShell reads each as a single quote
+    CS_N=$((CS_N + $(cs_rf "C:\\Users\\O${cs_q}Brien\\.codex" 'C:\Git\bin\bash.exe' nt | grep -c '^ERR the Codex home path contains an apostrophe')))
+  done
+  expect "codex-setup: Windows root hooks text is refused for each typographic quote U+2018..U+201B in the codex home, and for one in the bash path" "4|1" \
+    "$CS_N|$(cs_rf 'C:\Users\u\.codex' "C:\\O"$'\342\200\231'"Neil\\bin\\bash.exe" nt | grep -c '^ERR the Git bash path contains an apostrophe')"
+  expect "codex-setup: Linux keeps a home with an apostrophe (shlex-quoted, no refusal)" "bash '/h/O'\"'\"'Brien/cct/launch.sh' PreToolUse" "$(cs_rf "/h/O'Brien" bash linux)"
+  expect "codex-setup: codex-setup.py exits 2 with that message on Windows and writes nothing when the codex home holds an apostrophe" "2|1|no" \
+    "$(CS_O=$(cs_py 'm.bash_exe = lambda nt=None: "C:/Git/bin/bash.exe"; rq = m.refuse_quotes; m.refuse_quotes = lambda h, b, nt=None: rq(h, b, True)
+print(m.main(["x", "--codex-home", sys.argv[2]]))' "$CST/c'q"); printf '%s|%s' "$(printf '%s\n' "$CS_O" | tail -n 1)" "$(printf '%s\n' "$CS_O" | grep -c '^codex-setup: the Codex home path contains an apostrophe')")|$([ -e "$CST/c'q" ] && echo yes || echo no)"
+  mkdir -p "$CST/it's" "$CST/it"$'\342\200\231'"s"
+  CS_O=$(cs_py 'import tempfile; tempfile.tempdir = sys.argv[2]; m.print_root_steps(Path("/h"), "C:/Git/bin/bash.exe", True)' "$CST/it's")
+  CS_RT=$(ls "$CST/it's"/cct-codex-hooks-*.json 2>/dev/null | head -n 1)
+  expect "codex-setup: Windows --print-root-steps Copy-Item literal doubles an apostrophe; its file holds the PowerShell commands" "1|1" \
+    "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it''s/cct-codex-hooks-")|$(grep -cF "\"\$LASTEXITCODE = 2; & 'C:/Git/bin/bash.exe' '/h/cct/launch.sh' PreToolUse; exit \$LASTEXITCODE\"" "$CS_RT" 2>&1)"
+  rm -f "$CS_RT"
+  CS_U="$CST/u$(printf "\303\251")"; mkdir -p "$CS_U"; CS_O=$(PYTHONIOENCODING=ascii TMPDIR="$CS_U" cs "$CST/c13" --print-root-steps); CS_RC=$?
+  expect "codex-setup: --print-root-steps that fails writing its output (not encodable) exits 2 and deletes its temp file" "2|0" "$CS_RC|$(find "$CS_U" -name 'cct-codex-hooks-*' | wc -l | tr -d ' ')"
+  CS_O=$(cs_py 'import tempfile; tempfile.tempdir = sys.argv[2]; m.print_root_steps(Path("/h"), "C:/Git/bin/bash.exe", True)' "$CST/it"$'\342\200\231'"s")
+  expect "codex-setup: Windows --print-root-steps Copy-Item literal doubles a typographic quote (U+2019) too" "1" \
+    "$(printf '%s\n' "$CS_O" | grep -cF "Copy-Item '$CST/it"$'\342\200\231\342\200\231'"s/cct-codex-hooks-")"
+  rm -f "$CST/it"$'\342\200\231'"s"/cct-codex-hooks-*.json
+  printf '#!/bin/bash\necho used >> "%s/bashlog"\nexec /bin/bash "$@"\n' "$CST" > "$CST/win/bash-log"; chmod +x "$CST/win/bash-log"; rm -f "$CST/bashlog"
+  cs_py 'm.agents_md(sys.argv[2])' "$CST/win/bash-log" >/dev/null
+  expect "codex-setup: the linux-render call uses the same bash" "1" "$(grep -c used "$CST/bashlog" 2>/dev/null)"
+  # 4. --check: a cct plugin without the Codex launcher
+  cs "$CST/c20" >/dev/null; CS_L="$CST/c20/plugins/cache/dagonet/cct"
+  CS_O=$(csc "$CST/c20" --check); CS_RC=$?
+  expect "codex-setup: --check with the codex CLI and no cct plugin cached is drift naming the launcher path" "1|1" \
+    "$CS_RC|$(printf '%s\n' "$CS_O" | grep -cxF "drift: cct plugin has no Codex launcher under $CS_L/<numeric version>/hooks/codex-launch.py (update the cct plugin)")"
+  mkdir -p "$CS_L/latest/hooks" "$CS_L/1.2.3/hooks"; : > "$CS_L/latest/hooks/codex-launch.py"
+  CS_O=$(csc "$CST/c20" --check); CS_RC=$?
+  expect "codex-setup: --check: a launcher only under a non-numeric version dir, or a numeric dir without it, is still drift" "1|1" \
+    "$CS_RC|$(printf '%s\n' "$CS_O" | grep -c 'cct plugin has no Codex launcher')"
+  : > "$CS_L/1.2.3/hooks/codex-launch.py"; CS_O=$(csc "$CST/c20" --check)
+  expect "codex-setup: --check: a numeric version dir holding the launcher is in sync" "0|" "$?|$CS_O"
+  rm -rf "$CS_L"; CS_O=$(cs "$CST/c20" --check)
+  expect "codex-setup: --check without the codex CLI does not look for the launcher" "0|" "$?|$CS_O"
+  CS_O=$(csc "$CST/c21"); CS_RC=$?
+  expect "codex-setup: apply with the codex CLI and no launcher cached warns (one line), exit unchanged" "0|1" \
+    "$CS_RC|$(printf '%s\n' "$CS_O" | grep -c '^warning: cct plugin has no Codex launcher under ')"
+  mkdir -p "$CST/c21/plugins/cache/dagonet/cct/1.0.0/hooks"; : > "$CST/c21/plugins/cache/dagonet/cct/1.0.0/hooks/codex-launch.py"
+  CS_O=$(csc "$CST/c21"); CS_RC=$?
+  expect "codex-setup: apply with a launcher cached, or without the codex CLI, does not warn" "0|0|0" \
+    "$CS_RC|$(printf '%s\n' "$CS_O" | grep -c '^warning:')|$(cs "$CST/c23" | grep -c '^warning:')"
+  # 6. the suite's codex-free PATH: no codex.exe/.cmd/.ps1, and on Git Bash nothing is copied
+  mkdir -p "$CST/np/a/node_modules" "$CST/np/b"
+  printf '#!/bin/sh\necho tool-ran\n' > "$CST/np/a/tool"; chmod +x "$CST/np/a/tool"
+  printf '#!/bin/sh\necho tool2-ran\n' > "$CST/np/a/tool2.exe"; chmod +x "$CST/np/a/tool2.exe"
+  for cs_f in codex codex.exe codex.cmd codex.ps1; do : > "$CST/np/a/$cs_f"; chmod +x "$CST/np/a/$cs_f"; done
+  : > "$CST/np/b/codex.exe"; chmod +x "$CST/np/b/codex.exe"
+  CS_P=$(PATH="$CST/np/a:$CST/np/b:$CSP" cx_nopath Linux "$CST/farml")
+  expect "codex-setup: suite PATH (Linux): every codex name is gone, the other tool is linked" "node_modules tool tool2.exe|yes" "$(ls "$CST/farml1" | tr '\n' ' ' | sed 's/ $//')|$([ -L "$CST/farml1/tool" ] && echo yes || echo no)"
+  CS_P=$(PATH="$CST/np/a:$CST/np/b:$CSP" cx_nopath MINGW64_NT-10.0 "$CST/farmw")
+  expect "codex-setup: suite PATH (Git Bash): no codex name, the other tools are small wrappers named without .exe that run them, nothing copied" "tool tool2|no|tool-ran|tool2-ran|0|2" \
+    "$(ls "$CST/farmw1" | tr '\n' ' ' | sed 's/ $//')|$([ -L "$CST/farmw1/tool" ] && echo yes || echo no)|$("$CST/farmw1/tool")|$("$CST/farmw1/tool2" 2>&1)|$(find "$CST/farmw1" "$CST/farmw2" -type f -size +1k | wc -l | tr -d ' ')|$(printf '%s' "$CS_P" | tr ':' '\n' | grep -c "^$CST/farmw")"
+  # 5. the root hooks file on Windows (scripts/linux/codex-root.sh, the Windows branch called with the OS name)
+  mkdir -p "$CST/rw/pd/OpenAI/Codex"; CS_RWT="$CST/rw/new.json"
+  printf 'import sys\nopen(%s, "w").write("NEW\\n")\nprint("Run in an elevated PowerShell:")\nprint("  New-Item -ItemType Directory -Force \\"$env:ProgramData\\\\OpenAI\\\\Codex\\"; Copy-Item \x27%s\x27 \\"$env:ProgramData\\\\OpenAI\\\\Codex\\\\hooks.json\\"")\n' "\"$CS_RWT\"" "$CS_RWT" > "$CST/rw/fake.py"
+  crw() { # <uname -s> -> "rc|root path read|Copy-Item lines in the fix text|temp file kept or gone", CCT_CODEX_ROOT_HOOKS / ProgramData from the caller
+    bash -c '. "$1"; codex_root_check "$2" "$3"; rc=$?; echo "$rc|$CODEX_ROOT_PATH|$(printf "%s" "$CODEX_ROOT_STEPS" | grep -c "Copy-Item")|$([ -f "$4" ] && echo kept || echo gone)"' _ \
+      "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py" "$1" "$CS_RWT"
+  }
+  printf 'NEW\n' > "$CST/rw/same.json"; printf 'OLD\n' > "$CST/rw/other.json"
+  expect "codex-root: Windows, the override file equal to the Copy-Item text is in sync (temp file removed)" "0|$CST/rw/same.json|1|gone" "$(CCT_CODEX_ROOT_HOOKS="$CST/rw/same.json" crw MINGW64_NT-10.0)"
+  expect "codex-root: Windows, a different file is drift with the PowerShell line as the fix, temp file kept" "1|$CST/rw/other.json|1|kept" "$(CCT_CODEX_ROOT_HOOKS="$CST/rw/other.json" crw MSYS_NT-10.0)"
+  expect "codex-root: Windows, an absent file is drift" "1|$CST/rw/none.json|1|kept" "$(CCT_CODEX_ROOT_HOOKS="$CST/rw/none.json" crw MINGW64_NT-10.0)"
+  printf 'NEW\n' > "$CST/rw/pd/OpenAI/Codex/hooks.json"
+  expect "codex-root: Windows reads %ProgramData%/OpenAI/Codex/hooks.json by default" "0|$CST/rw/pd/OpenAI/Codex/hooks.json|1|gone" "$(ProgramData="$CST/rw/pd" crw MINGW64_NT-10.0)"
+  expect "codex-root: Windows with neither ProgramData nor PROGRAMDATA set (no override) is exit 2 with a plain message, no guessed path" \
+    "2|ProgramData is not set; cannot locate the machine-level hooks.json" \
+    "$(bash -c 'unset ProgramData PROGRAMDATA CCT_CODEX_ROOT_HOOKS; . "$1"; codex_root_check "$2" MINGW64_NT-10.0; echo "$?|$CODEX_ROOT_STEPS"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py")"
+  crq() { # <quote character> -> "rc|temp file kept or gone" for a Copy-Item temp path holding that quote, doubled as PowerShell needs
+    mkdir -p "$CST/rw/it${1}s"
+    CS_RWQ="$CST/rw/it${1}s/new.json" CS_Q="$1" python3 -c 'import os, sys
+t, q = os.environ["CS_RWQ"], os.environ["CS_Q"]
+line = "  New-Item -ItemType Directory -Force \"$env:ProgramData\\OpenAI\\Codex\"; Copy-Item \x27" + t.replace(q, q + q) + "\x27 \"$env:ProgramData\\OpenAI\\Codex\\hooks.json\""
+open(sys.argv[1], "w", encoding="utf-8").write("import sys\nsys.stdout.reconfigure(encoding=\"utf-8\")\nopen(%r, \"w\").write(\"NEW\\n\")\nprint(\"Run in an elevated PowerShell:\")\nprint(%r)\n" % (t, line))' "$CST/rw/fakeq.py"
+    CCT_CODEX_ROOT_HOOKS="$CST/rw/same.json" bash -c '. "$1"; codex_root_check "$2" MINGW64_NT-10.0; echo "$?|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fakeq.py" "$CST/rw/it${1}s/new.json"
+  }
+  expect "codex-root: Windows reads a Copy-Item temp path holding a doubled apostrophe back (in sync, temp file removed)" "0|gone" "$(crq "'")"
+  expect "codex-root: Windows reads a Copy-Item temp path holding a doubled typographic quote (U+2018..U+201B) back; checks UTF-8 output (in sync, temp file removed)" "0|gone|0|gone|0|gone|0|gone" \
+    "$(crq $'\342\200\230')|$(crq $'\342\200\231')|$(crq $'\342\200\232')|$(crq $'\342\200\233')"
+  expect "codex-root: Linux still reads /etc/codex/hooks.json by default and cannot parse the PowerShell line (exit 2)" "2|/etc/codex/hooks.json|1|kept" "$(env -u CCT_CODEX_ROOT_HOOKS ProgramData="$CST/rw/pd" bash -c 'unset CCT_CODEX_ROOT_HOOKS; . "$1"; codex_root_check "$2" Linux; rc=$?; echo "$rc|$CODEX_ROOT_PATH|$(printf "%s" "$CODEX_ROOT_STEPS" | grep -c "Copy-Item")|$([ -f "$3" ] && echo kept || echo gone)"' _ "$ROOT/scripts/linux/codex-root.sh" "$CST/rw/fake.py" "$CS_RWT")"
+else
+  skip "codex-setup: setup script rows" "python3 with tomllib (3.11+) and no codex CLI on a clean PATH are needed" 88
+fi
+# ---- end codex-setup
 
 echo "----------------------------------------------------------------"
 # The total is printed so a wrong `skip <n>` count is visible immediately: it

@@ -1,5 +1,81 @@
 # Changelog
 
+## v7.3.0 — 2026-12-23
+
+Minor. The toolkit's guard rails now also run in OpenAI Codex, on Linux and on a Windows PC. One setup script prepares the Codex home, a launcher runs the plugins' own hooks under Codex from one machine-level `hooks.json`, and the drift probe checks it. Nothing changes for a Claude Code session. No backlog item: this is a feature release. Design, plan and the Codex measurements (M1-M17): `docs/plans/2026-12-19-codex-sessions-design.md`, `docs/plans/2026-12-19-codex-sessions-plan.md` and `docs/plans/2026-12-19-codex-measurements.md`.
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. No template changed and no server source changed (only the mirrored `server/src/template_sync/VERSION`), so the sync server needs no reinstall. The sync-template `SKILL.md` marker and `server/src/template_sync/VERSION` move to v7.3.0 because consistency checks 21c-2g and 44 require them to equal `VERSION`.
+
+### Added
+- **`scripts/codex-setup.py`, the one Codex-side install step** (Python 3.11+, standard library only; never prints environment values). It writes, in the Codex home (`--codex-home`, else `$CODEX_HOME`, else `~/.codex`): one `agents/<name>.toml` per toolkit agent type (the model per rung comes from `scripts/lib/codex-models.json`: haiku `gpt-6-luna`, sonnet `gpt-6.2-sol`, opus `gpt-6.3-astra` at medium effort, fable `gpt-6.3-astra` at high); `AGENTS.md`, the user-level `CLAUDE.md` as the Linux installer renders it (on Windows, the reference as is) plus the `pm-report` rules (Codex has no output styles); two toolkit-owned tables in `config.toml` (the `git-tools` server's `disabled_tools`, which hides `git_push`, `git_commit`, `git_reset`, `git_rebase`, `git_revert`, and `[sandbox_workspace_write]` `writable_roots`: each clone's `.git`, the `.worktrees` folder and the hook marker folder `/tmp/cct-<uid>`; every other byte of the file is kept and a backup is made first); and the hook launcher shim `cct/launch.sh`. With the `codex` CLI on PATH it also adds the `dagonet` marketplace and installs `cct`, `cct-guards`, `git-tools` and `github-tools`. `--git-root DIR` says where the repos and the `.worktrees` folder live (default `~/git`) and is remembered in `<home>/cct/git-root` on every OS: a later run or `--check` without `--git-root` uses it, so pass it again to change it. `--check` changes nothing and prints one `drift:` line per difference. `--print-root-steps` prints the one root command (below). `CCT_MARKETPLACE` replaces the marketplace source for trials.
+- **`bash scripts/install-user-level-linux.sh --codex`** runs that script after the Claude steps, then prints the sudo line for the root step when `/etc/codex/hooks.json` is absent or differs, and stops: sudo needs a real terminal and the installer never runs it. Without `--codex` nothing about Codex is touched.
+- **The launcher, `hooks/codex-launch.py`.** Codex trusts only a machine-level hooks file, so that file calls the launcher once per event (SessionStart, PreToolUse, PostToolUse, SubagentStop, SessionEnd). The launcher reads the newest cached version of every enabled `dagonet` plugin, runs each registration of that event whose matcher matches and merges the answers by Claude's contract; a refused tool call leaves as exit 2 with the reason on stderr; on other events a JSON block is passed on as JSON with exit 0, and a registration's own exit 2 passes through as exit 2. The plugins' `hooks.json` files stay the only registration source, so the root file never changes after the one-time step and a plugin update needs no new trust.
+- **`hooks/codex-context.sh`** (SessionStart, only under Codex): sends `CLAUDE.md`, `.claude/project-instructions.md` and the unscoped `.claude/rules/*.md` of the project as session context, because Codex reads none of them. Codex cuts the middle out of a long hook text (M16), so above 8,000 bytes the text opens with a line that names the files, with their sizes, and says to read them in full. A project's own `AGENTS.md` is still read by Codex as usual; no file is written into a project.
+- **Codex-aware guards.** The shell, merge, spawn and path guards decide on Codex's payload shapes as they do on Claude's, including every file of an `apply_patch` patch and the `collaborationspawn_agent` spawn tool; `model-floor` refuses a Codex spawn that names no model and no agent file of its own; `enforce-agent-contract` checks Codex sub-agents. `scripts/lib/codex-guards.txt` lists every registered hook script as `applies` or `n/a` with a reason, and consistency check 90 keeps that list and the `codex:` rows of `scripts/test-hooks.sh` in step.
+- **User-only skills stay user-only in Codex.** `sprint`, `sync-template`, `commit`, `contribute-upstream`, `jev` and `retro-review` get `agents/openai.yaml` with `allow_implicit_invocation: false`; Codex users start them with `$name`. Consistency check 89 requires that file for every user-only skill.
+- **Drift probe:** `scripts/verify-user-level-drift.sh` gains a Codex section, run only on a machine with `codex`: `codex-setup.py --check`, the four Codex plugins installed and enabled at `VERSION`, and the machine-level `hooks.json` equal to what `--print-root-steps` installs. An absent or different file is drift, because then no Codex rule runs at all.
+- **Windows PC.** The same `codex-setup.py` runs from Git Bash. The hook commands call Git's `<Git>\bin\bash.exe` (found from `git` on PATH) in PowerShell syntax, the shell Codex runs hook commands with there, and end in `; exit $LASTEXITCODE` so a refusal keeps exit code 2 (PowerShell turns it into 1 otherwise; measured, M14).
+
+### One-time root step on each machine
+Codex trusts hooks only from a machine-level file, and no policy key trusts a plugin's hooks (M6). Run `--print-root-steps` (the Linux installer prints the same line) and run the line it prints:
+- **Linux:** `sudo install -D -m 644 <temp file> /etc/codex/hooks.json`.
+- **Windows:** in an elevated PowerShell, `Copy-Item '<temp file>' ...` to `%ProgramData%\OpenAI\Codex\hooks.json`.
+
+The temp file is kept for that line; delete it afterwards. Without this step no Codex rule runs; the drift probe reports it.
+
+To remove Codex support, delete the machine-level hooks.json first (`/etc/codex/hooks.json`, `%ProgramData%\OpenAI\Codex\hooks.json`); while it is there and the plugins are gone, Codex refuses every tool call. On Windows the step above also created the folder `%ProgramData%\OpenAI\Codex`; delete it too if it is empty.
+
+**Never approve the cct/dagonet plugins' own hooks in Codex's `/hooks`, and never use `--dangerously-bypass-hook-trust`.** On Windows every tool call is then blocked, with or without the root file (the plugins' bash commands fail under PowerShell); on Linux, with the root file installed, each rule runs twice, because the launcher already runs those hooks. The early Windows trials ran with the bypass flag and showed exactly this.
+
+### Known gaps
+Not enforced in Codex yet (each is a `not enforced in Codex yet` line in `scripts/lib/codex-guards.txt`):
+- `agent-result-notes`: keys on the tool name `Agent`; Codex sends `collaborationspawn_agent` and its `tool_response` shape is unmeasured.
+- `bash-output-guard`: reads the PostToolUse `tool_response`, whose Codex shape is unmeasured.
+- `now-brief`: Codex's SessionStart source after a compaction is unmeasured (only `startup` was seen).
+- `retro-ledger`: reads the sub-agent transcript in Claude's format; Codex writes its own `rollout-*.jsonl`.
+- `read-size-gate` is `n/a` (Codex has no Read tool; `deny-secret-reads` covers the shell), and the three `cct-jev` hooks are `n/a` (Jev is a Claude-only decision layer).
+
+Not carried over from Claude:
+- Ancestor `CLAUDE.md` files (a parent folder's) are not loaded under Codex; only the project's own files reach the session through `codex-context`.
+- A project's own `.claude/agents/*.md` get no Codex agent file, so they are unenforced under Codex; there is no project `.codex/agents`.
+- The plugin-off guard that a template's `.claude/settings.json` registers inline (refuse every tool when the plugin is not active) is not read by Codex. With the root file installed, the shim and the launcher do the same: every tool call is refused when no cct plugin is in the plugin cache, or when `cct` is disabled or its cached `hooks.json` is missing, also while another `dagonet` plugin stays enabled.
+- Claude's `permissions` and `autoMode` do not apply; the hard rules are the hooks and the `disabled_tools` list. The approval mode stays yours.
+
+Limits of the hooks under Codex:
+- The launcher maps Codex's tool names to Claude's with a fixed list (`ALIASES` in `hooks/codex-launch.py`). A Codex release that renames its edit or spawn tool drops the rules for that tool until the list is updated.
+- Text typed into an already open shell (`write_stdin`) is not checked.
+- Project instructions over about 10,000 characters do not reach the model whole at session start (M16). It is told to read the files, but nothing enforces that: in the trial a small model read the first half and searched the rest. Keep `CLAUDE.md`, `.claude/project-instructions.md` and the unscoped rules together under 8,000 bytes where you can.
+
+What `codex-setup.py` does not do:
+- It replaces an existing `writable_roots` list (a backup is kept), cannot be used with a config that needs other `[sandbox_workspace_write]` keys such as `network_access`, and sets no `sandbox_mode`.
+- The root `hooks.json` names one user's `<codex home>/cct/launch.sh`, so the setup serves one Codex user per machine (one machine-level hooks.json).
+- The root file's per-event timeout is fixed at 14,400 s; the registered PreToolUse timeouts add up to 12,125 s against it (Task 8), so a new slow guard needs that number checked.
+- `--check` does not cover plugin install state (the drift probe does); a removed agent's TOML is not deleted.
+- The `dagonet` marketplace is added without a version pin: whether `codex plugin marketplace add` accepts a `#v7.3.0` pin is not measured. The drift probe reports a plugin that is not at `VERSION`.
+
+Windows:
+- An allowed command has not been seen running to its end in a session without the bypass flag (M17). The hooks let it through, but Codex did not run it: the session was read-only although it was started with `--sandbox workspace-write`. The cause is not established. After installing, run `git status` in a first session; if Codex rejects it, check the sandbox mode in the session header.
+- A Codex home or Git path that holds an apostrophe (`'` or U+2018 to U+201B) is refused with exit 2 (it makes a hook command that does not run). That also stops `apply` and `--check`.
+- The SessionEnd hook's timeout is clamped by Codex to 3 s (measured on the PC).
+- A typographic quote in the temp path through a cp1252 pipe fails loudly with exit 2.
+- The command sets exit code 2 first (`$LASTEXITCODE = 2; & ... ; exit $LASTEXITCODE`), so a missing `bash.exe` blocks. The whole command with that prefix is measured on Windows PowerShell 5.1.26100 and PowerShell 7.7.1 (M15): an allowed command is exit 0, a push to main is exit 2 with the reason unchanged, a missing `bash.exe` is exit 2.
+- PowerShell `Get-Content .env` is not covered by `deny-secret-reads`.
+- There is no Windows installer for the Codex side (the design planned a PowerShell `--codex` part): on the PC run `codex-setup.py` directly. The `codex-setup` rows of the hook suite skip on the PC: they need Python 3.11+ and no `codex` in `/usr/bin:/bin`.
+
+### Downstream migration
+1. Update the plugin and restart every session: `claude plugin marketplace remove dagonet`, `claude plugin marketplace add dagonet/claude-code-toolkit#v7.3.0`, `claude plugin install cct@dagonet` and each other `@dagonet` plugin you noted by name (the remove uninstalls them all). On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run. Update your toolkit checkout to the same tag.
+2. Nothing to sync: no template file changed. No behaviour change in Claude sessions.
+3. To use Codex (optional): on Linux run `bash scripts/install-user-level-linux.sh --codex`, then the printed `sudo install ...` line. On the PC, from Git Bash: `python scripts/codex-setup.py --git-root <your repos folder>`, then `python scripts/codex-setup.py --print-root-steps`, then the printed elevated PowerShell `Copy-Item` line. Check with `bash scripts/verify-user-level-drift.sh`, which must report 0 drift.
+4. No sync server reinstall and no user-level `CLAUDE.md` change.
+
+### Measured
+On 9a81aa4; the commit after it changes only this section. 9a81aa4 itself is test-only: hooks and setup scripts are unchanged since 2bdac4f.
+- **`bash scripts/test-hooks.sh`:** 7558 passed, 0 failed, 6 skipped on agent-host-1.
+- **`bash scripts/test-server.sh`:** 664 passed, 9 skipped. **`bash scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED. The checks ran side by side, not through `run-gate.sh`, so there is no gate artifact for this commit.
+- **Windows (the PC, Git Bash):** the full `bash scripts/test-hooks.sh` at d18e92f: 7252 passed, 9 failed, 282 skipped. Eight failures were mistakes in the tests, corrected since; the ninth is `S4 -C: 16 KB quoted path is protected in under 2 s` (2536 ms, a slow machine). At 2bdac4f the corrected sections alone: 293 passed, 0 failed, 2 skipped. The full suite was not repeated there.
+- **Live Codex sessions, without the bypass flag:** four on Linux (M16) and one on Windows (M17). A push to `main` was refused with the toolkit's reason on both.
+- **Parser matrix (`scripts/test-hooks-parser-matrix.sh`, its three configurations side by side):** node 7558 passed, 0 failed, 6 skipped; python3 7221 passed, 0 failed, 279 skipped; jq 6937 passed, 0 failed, 561 skipped. The first run (ef193eb) failed 81 rows with jq only: they start the Codex launcher, a python3 program, and now skip where python3 is missing. The expected skip counts in the script were updated (derived there).
+
 ## v7.2.1 — 2026-12-19
 
 Patch. The self-review counter counts each sub-agent record once per project (B-34) and prints the rows the last three reports asked for (B-35). Counting only: no hook, rule, template or agent file changed; one hook-suite row gets a test-only fix. Backlog items: B-34, B-35. Design and plan: `docs/plans/2026-12-13-v7.2.1-design.md` and `docs/plans/2026-12-13-v7.2.1-plan.md`. The report of 2026-12-11 (`docs/self-review/2026-12-11.md`) carries a dated correction block (2026-12-13) that names the Linux figures that were about twice too high.

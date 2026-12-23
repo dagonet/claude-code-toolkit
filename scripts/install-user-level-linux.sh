@@ -44,7 +44,14 @@
 #                     ~/.claude/v4-leftovers.bak-<UTC>/ (outside agents/ and skills/, where a
 #                     backup copy would still load)
 #
-# Usage: bash scripts/install-user-level-linux.sh [--with <plugin,...>]
+#   5. Codex          only with --codex, after steps 1-4: scripts/codex-setup.py (the Codex home: agent types,
+#                     AGENTS.md, the toolkit's two config.toml tables, the hook launcher, and through the codex CLI
+#                     the marketplace and plugins). A failure there exits non-zero and leaves steps 1-4 as they are.
+#                     Then, when /etc/codex/hooks.json is absent or differs, it prints the one sudo line that installs
+#                     it and stops: sudo needs a real terminal, so this script never runs it. Without --codex no
+#                     Codex path is read or written.
+#
+# Usage: bash scripts/install-user-level-linux.sh [--with <plugin,...>] [--codex]
 #   e.g. --with cct-guards,cct-learning,cct-helpers  (names as in .claude-plugin/marketplace.json, minus cct;
 #   the flag may repeat; a re-run without it leaves the optional plugins that are already installed as they were)
 set -euo pipefail
@@ -103,11 +110,13 @@ for t in bash git jq claude; do command -v "$t" >/dev/null 2>&1 || die "missing 
 # --with <plugin,...> (repeatable, also --with=<list>): the optional plugins to install next to cct. Read and checked against
 # this checkout's marketplace.json BEFORE anything is removed, so a bad argument changes nothing. A name may carry @dagonet.
 WITH_IDS=""
+DO_CODEX=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --with) [ $# -ge 2 ] || die "--with needs a plugin list (usage: $0 [--with <plugin,...>])"; with_list=$2; shift 2 ;;
+    --with) [ $# -ge 2 ] || die "--with needs a plugin list (usage: $0 [--with <plugin,...>] [--codex])"; with_list=$2; shift 2 ;;
     --with=*) with_list=${1#--with=}; shift ;;
-    *) die "unknown argument: $1 (usage: $0 [--with <plugin,...>])" ;;
+    --codex) DO_CODEX=1; shift; continue ;;
+    *) die "unknown argument: $1 (usage: $0 [--with <plugin,...>] [--codex])" ;;
   esac
   # no globbing in the word split below (a `*` is a name, and an unknown one), and at least one name per --with
   set -f; with_n=0
@@ -121,6 +130,10 @@ while [ $# -gt 0 ]; do
   set +f
   [ "$with_n" -gt 0 ] || die "--with needs at least one plugin name"
 done
+if [ -n "$DO_CODEX" ]; then   # checked before anything is removed, like --with
+  [ -f "$ROOT/scripts/codex-setup.py" ] || die "--codex needs scripts/codex-setup.py: $NR"
+  python3 -c 'import tomllib' >/dev/null 2>&1 || die "Codex setup needs Python 3.11+ (python3 -c 'import tomllib' failed): $NR"
+fi
 CCT_SRC=${CCT_MARKETPLACE:-dagonet/claude-code-toolkit#v$(head -1 "$ROOT/VERSION")}
 # The default source is a release tag. Check it exists BEFORE anything is removed (an upgrade removes the old
 # marketplace entry). A CCT_MARKETPLACE override (a path, a fork) is not checked here.
@@ -255,6 +268,25 @@ while IFS= read -r rel; do
   echo "  moved: $rel"
 done < "$LEFTOVERS"
 rmdir "$L/hooks/lib" "$L/hooks" 2>/dev/null || true
+
+if [ -n "$DO_CODEX" ]; then
+  echo "5. Codex (scripts/codex-setup.py: agent types, AGENTS.md, config tables, hook launcher, plugins)"
+  cx_rc=0; python3 "$ROOT/scripts/codex-setup.py" || cx_rc=$?
+  if [ "$cx_rc" -ne 0 ]; then   # not die(): the Claude side is finished and must stay as it is
+    echo "install-user-level-linux: codex-setup.py exited $cx_rc (message above); the Claude Code side is installed, fix the Codex side and re-run with --codex" >&2
+    exit 1
+  fi
+  . "$ROOT/scripts/linux/codex-root.sh"
+  cx_rc=0; codex_root_check "$ROOT/scripts/codex-setup.py" || cx_rc=$?
+  if [ "$cx_rc" -eq 2 ]; then
+    echo "install-user-level-linux: cannot work out the machine-level Codex hooks.json: $CODEX_ROOT_STEPS" >&2
+    exit 1
+  elif [ "$cx_rc" -eq 1 ]; then
+    echo "The machine-level Codex hooks file is absent or differs; until it is installed no Codex rule runs."
+    echo "$CODEX_ROOT_STEPS"
+    echo "Run that one line yourself in a real terminal; this installer never runs sudo."
+  fi
+fi
 
 echo "done. Restart every running Claude session (they lost the toolkit hooks; plugins load at session start)."
 if [ -n "$WITH_IDS" ]; then echo "Optional plugins installed by --with: $WITH_IDS"

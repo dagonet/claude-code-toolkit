@@ -78,7 +78,7 @@ Without `node`, six hooks do nothing: delegation, read-size capping and the Bash
 In Claude Code, once per machine (the same on Windows, macOS and Linux), then restart the session:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.2.1
+/plugin marketplace add dagonet/claude-code-toolkit#v7.3.0
 /plugin install cct@dagonet
 ```
 
@@ -86,10 +86,10 @@ Optional: copy [`user-level-reference/CLAUDE.md`](user-level-reference/CLAUDE.md
 Its Platform section assumes Windows with Git Bash, so adapt it on macOS and Linux (the Linux installer below does).
 Its `settings.json` needs merging, not copying: see [`user-level-reference/README.md`](user-level-reference/README.md).
 
-- **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run.
+- **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (see [Optional: OpenAI Codex](#optional-openai-codex)).
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
-  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.2.1 && claude plugin install cct@dagonet`
+  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.3.0 && claude plugin install cct@dagonet`
   To add MCP server plugins (next section), install `uv` first and append `&& claude plugin install <name>@dagonet` for each. `uv` is present in cloud sessions, and PyPI and GitHub are reachable from them.
 - **Moving to a new release:** a pinned install does not advance by itself: `claude plugin marketplace update` and `claude plugin update cct@dagonet` leave it where it is.
   Note every `@dagonet` plugin in `claude plugin list`, run `claude plugin marketplace remove dagonet` (this uninstalls `cct` and every other `@dagonet` plugin), add the new `#tag` the same way, run `claude plugin install cct@dagonet`, then reinstall each noted plugin by name (details: [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md), *Later releases*)
@@ -112,6 +112,16 @@ Since v7.0.0 the `cct` plugin is the core. The parts that not every machine need
 | `claude plugin install <dotnet\|python\|rust\|java>-tools@dagonet` | The coder agent for that language (the first three also start their MCP server, below) |
 
 A plain `claude plugin update cct@dagonet` does not install any of them, and v7.0.0 took these parts out of `cct`: install each one you use by name. The old-to-new name map is in the CHANGELOG's v7.0.0 section.
+
+## Optional: OpenAI Codex
+
+Since v7.3.0 the same guard rails run in [OpenAI Codex](https://github.com/openai/codex). Codex trusts hooks only from a machine-level file, so there is one root step per machine, which the setup prints and never runs itself. Details and the named gaps are in the CHANGELOG's v7.3.0 section.
+
+- **Linux:** `bash scripts/install-user-level-linux.sh --codex`, then the `sudo install ...` line it prints. Repos outside `~/git`: run `python3 scripts/codex-setup.py --git-root DIR` once first; it is remembered (the installer passes no `--git-root`).
+- **Windows PC:** from Git Bash, `python scripts/codex-setup.py --git-root <your repos folder>` (remembered, so later runs and `--check` need no flag), then `python scripts/codex-setup.py --print-root-steps` and run the elevated PowerShell `Copy-Item` line it prints. A Codex home or Git folder with an apostrophe in its path is refused (a Windows hook command cannot pass one to bash).
+- Never approve the cct/dagonet plugins' own hooks in Codex's `/hooks` and never start Codex with `--dangerously-bypass-hook-trust`: on Windows every tool call is then blocked (with or without the root file), on Linux, with the root file installed, each rule runs twice. Without the root file no Codex rule runs; the drift probe reports it.
+- To remove Codex support, delete the machine-level `hooks.json` first: while it is there and the plugins are gone, Codex refuses every tool call.
+- `bash scripts/verify-user-level-drift.sh` gains a Codex section on a machine that has `codex`: the setup check, the four Codex plugins at the release version and the machine-level `hooks.json`.
 
 ## MCP server plugins
 

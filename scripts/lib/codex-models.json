@@ -1,0 +1,6 @@
+{
+  "haiku": {"model": "gpt-6-luna"},
+  "sonnet": {"model": "gpt-6.2-sol"},
+  "opus": {"model": "gpt-6.3-astra", "model_reasoning_effort": "medium"},
+  "fable": {"model": "gpt-6.3-astra", "model_reasoning_effort": "high"}
+}

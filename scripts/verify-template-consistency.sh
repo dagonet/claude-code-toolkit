@@ -4793,7 +4793,8 @@ PreToolUse;mcp__MCP_DOCKER__create_pull_request;backlog-item-check
 PreToolUse;mcp__MCP_DOCKER__merge_pull_request;backlog-item-check
 PreToolUse;mcp__github-tools__github_pr_auto_merge;backlog-item-check
 PreToolUse;mcp__plugin_github-tools_github-tools__github_pr_auto_merge;backlog-item-check
-SessionStart;;backlog-brief'
+SessionStart;;backlog-brief
+SessionStart;;codex-context'
 c71_tmp=$(mktemp -d)
 if ! command -v node >/dev/null 2>&1; then
   ko "check 71: node is not available -- the registration extractor cannot run"
@@ -4822,7 +4823,7 @@ else
   c71_shapes() { c71_px "$1" | awk -F';' -v pol="$2" 'BEGIN { n=split(pol, L, "\n"); for (i=1; i<=n; i++) { split(L[i], a, " "); P[a[1]]=a[2] } } $3=="cct-session" || $3=="cct-jev-session" || $3 ~ /^dispatch:/ { next } { want=(P[$3]=="closed") ? "G" : "B"; if ($4 != want) printf "%s(%s) ", $3, $4 }'; }
   c71_rhall() { for c71_hf in $(c71_hcs); do c71_rhtab "$c71_hf"; done | LC_ALL=C sort; } # the union of cct's table and every plugin's; NOT deduped, so a hook listed in two tables stays a duplicate line and goes red against the frozen forms
   c71_rh=$(c71_rhall)
-  c71_rh_want=$(printf '%s\n' "$C71_TABLE" | awk -F';' '$1=="general" { print $4, ($5=="F" ? "closed" : $5=="W" ? "warn" : "open") }'; printf 'jev-route open\njev-notice open\nagent-result-notes open\nbacklog-item-check closed\nbacklog-brief open\n')
+  c71_rh_want=$(printf '%s\n' "$C71_TABLE" | awk -F';' '$1=="general" { print $4, ($5=="F" ? "closed" : $5=="W" ? "warn" : "open") }'; printf 'jev-route open\njev-notice open\nagent-result-notes open\nbacklog-item-check closed\nbacklog-brief open\ncodex-context open\n')
   c71_rh_want=$(printf '%s\n' "$c71_rh_want" | LC_ALL=C sort -u)
   [ -n "$c71_rh" ] && [ "$c71_rh" = "$c71_rh_want" ] || c71_bad="$c71_bad [the hook-class.sh class/polarity tables (cct + every plugin) differ from the frozen forms: $(printf '%s\n' "$c71_rh_want" > "$c71_tmp/want"; printf '%s\n' "$c71_rh" > "$c71_tmp/got"; diff "$c71_tmp/want" "$c71_tmp/got" | grep '^[<>]' | tr '\n' ' ')]"
   # (1d) two-sided registration shape: a closed-class hook carries the inline existence check (G), every other one stays bare (B)
@@ -5860,6 +5861,91 @@ if [ "$c88_ctl_ok" -ne 1 ]; then ko "check 88: CONTROL failed:$c88_ctl_why"
 elif [ "${c88_counts%%|*}" -lt 3 ] || [ "${c88_counts##*|}" -lt 11 ]; then ko "check 88: expected at least 3 plugins with hooks (cct-guards, cct-learning, cct-jev) and 11 pinned copies (run-hook.sh, json.sh and hook-class.sh in each, git-cmd.sh in cct-guards, agent-model.sh in cct-jev), got plugins|files '$c88_counts'"
 elif [ -n "$c88_probs" ]; then ko "check 88: a pinned plugin copy differs from cct's original: $c88_probs"
 else ok "check 88: $c88_counts (plugins|files): every pinned copy equals cct's original (hook-class.sh outside its class table); controls fire on a changed byte, a changed hc_skip line, a changed default arm, an added *) arm and a deleted lib, flag a deleted run-hook.sh exactly once, and stay quiet on a changed table line"
+fi
+
+# ---------------------------------------------------------------------------
+# 89: a user-only skill stays user-only under Codex. Claude's `disable-model-invocation: true` means nothing to Codex,
+# which offers every skill to the model; a sibling agents/openai.yaml with `allow_implicit_invocation: false` says it.
+# Only the shipped skills are scanned (skills/ and plugins/*/skills/); the repo-local .claude/skills never reach Codex.
+# TWO-SIDED: a copy with one openai.yaml removed is flagged, and the unmutated copy is not.
+c89_eval() { # <root> -> one PROBLEM line per user-only skill without the yaml, then "COUNT <user-only skills>"
+  local r=$1 f y n=0
+  for f in "$r"/skills/*/SKILL.md "$r"/plugins/*/skills/*/SKILL.md; do
+    [ -f "$f" ] || continue
+    grep -q '^disable-model-invocation: true' "$f" || continue
+    n=$((n + 1)); y="$(dirname "$f")/agents/openai.yaml"
+    { grep -qx 'policy:' "$y" && grep -qx '  allow_implicit_invocation: false' "$y"; } 2>/dev/null \
+      || printf 'PROBLEM %s: no agents/openai.yaml with policy: / allow_implicit_invocation: false\n' "${f#"$r"/}"
+  done
+  printf 'COUNT %s\n' "$n"
+}
+c89_out=$(c89_eval .); c89_n=$(printf '%s\n' "$c89_out" | sed -n 's/^COUNT //p'); c89_probs=$(printf '%s\n' "$c89_out" | grep '^PROBLEM' | tr '\n' ';')
+c89_tmp=$(mktemp -d); mkdir -p "$c89_tmp/t"; cp -R skills plugins "$c89_tmp/t/"
+c89_ctl_ok=1; [ "$(c89_eval "$c89_tmp/t" | grep -c '^PROBLEM')" -eq 0 ] || c89_ctl_ok=0 # the unmutated copy is clean
+rm -f "$c89_tmp/t/skills/sprint/agents/openai.yaml"
+[ "$(c89_eval "$c89_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || c89_ctl_ok=0
+rm -rf "$c89_tmp"
+if [ "$c89_ctl_ok" -ne 1 ]; then ko "check 89: CONTROL failed (the unmutated copy was flagged, or a copy without skills/sprint/agents/openai.yaml was not)"
+elif [ "$c89_n" -lt 6 ]; then ko "check 89: expected at least 6 user-only skills (sync-template, sprint, jev, commit, contribute-upstream, retro-review), found $c89_n"
+elif [ -n "$c89_probs" ]; then ko "check 89: a user-only skill is not user-only under Codex: $c89_probs"
+else ok "check 89: all $c89_n user-only skills carry agents/openai.yaml with allow_implicit_invocation: false; control fires on a removed yaml"
+fi
+
+# ---------------------------------------------------------------------------
+# 90: every hook script a tracked hooks.json registers has exactly one line in scripts/lib/codex-guards.txt (`applies`
+# or `n/a: <reason>`), and every `applies` script has at least one test-hooks.sh assertion row (expect, check, check_msg,
+# check_nomsg at the start of a line; a skip or a comment does not count) labelled `codex: <script> ...`.
+# Registered = named after run-hook.sh or the "$f" launcher, a bare hooks/<x>.sh, or in the dispatch.sh tables (read by
+# c71_dtab). A "command" that yields no script name is itself a PROBLEM: the scrape must not lose a registration.
+# TWO-SIDED: the unmutated copy is clean, and each of these is flagged: every codex: label of one applies script broken,
+# one codex-guards.txt line deleted, one stale line added.
+c90_eval() { # <root> -> one PROBLEM line per disagreement, then "COUNT <registered scripts>"
+  local r=$1 all reg s n=0 l w f c m
+  all=$(for f in "$r"/hooks/hooks.json "$r"/plugins/*/hooks/hooks.json; do
+      [ -f "$f" ] || continue
+      grep '"command"' "$f" | while IFS= read -r c; do
+        m=$( { printf '%s\n' "$c" | grep -oE '(run-hook\.sh|\$f)\\" [a-z][a-z-]*' | sed 's/.* //'
+               printf '%s\n' "$c" | grep -oE 'hooks/[a-z-]+\.sh' | sed 's|hooks/||; s|\.sh$||' | grep -vE '^(run-hook|dispatch)$'
+             } | grep -vxE 'bash|powershell') # bash|powershell after "$f" are the dispatch.sh table names
+        if [ -n "$m" ]; then printf '%s\n' "$m"
+        elif printf '%s' "$c" | grep -q 'hooks/dispatch\.sh'; then c71_dtab "$r/hooks/dispatch.sh" | awk '{print $2}'
+        else printf 'PROBLEM %s: a "command" yields no hook script name: %s\n' "${f#"$r"/}" "$c"; fi
+      done
+    done)
+  printf '%s\n' "$all" | grep '^PROBLEM'
+  reg=$(printf '%s\n' "$all" | grep -v '^PROBLEM' | grep . | sort -u)
+  for s in $reg; do
+    n=$((n + 1))
+    l=$(grep -E "^$s " "$r/scripts/lib/codex-guards.txt" | wc -l | tr -d ' ')
+    [ "$l" = 1 ] || { printf 'PROBLEM %s: %s lines in codex-guards.txt, want 1\n' "$s" "$l"; continue; }
+    w=$(grep -E "^$s " "$r/scripts/lib/codex-guards.txt" | cut -d' ' -f2-)
+    case $w in
+      applies) grep -qE "^[[:space:]]*(expect|cx_expect|check|check_msg|check_nomsg) \"codex: $s[ :]" "$r/scripts/test-hooks.sh" \
+                 || printf 'PROBLEM %s: applies, but no test-hooks.sh assertion row is labelled "codex: %s ..."\n' "$s" "$s" ;;
+      'n/a: '?*) : ;;
+      *) printf 'PROBLEM %s: the line must say "applies" or "n/a: <reason>"\n' "$s" ;;
+    esac
+  done
+  for s in $(grep -vE '^(#|$)' "$r/scripts/lib/codex-guards.txt" | cut -d' ' -f1); do
+    printf '%s\n' "$reg" | grep -qx "$s" || printf 'PROBLEM %s: in codex-guards.txt but registered in no hooks.json\n' "$s"
+  done
+  printf 'COUNT %s\n' "$n"
+}
+c90_out=$(c90_eval .); c90_n=$(printf '%s\n' "$c90_out" | sed -n 's/^COUNT //p'); c90_probs=$(printf '%s\n' "$c90_out" | grep '^PROBLEM' | tr '\n' ';')
+c90_tmp=$(mktemp -d); c90_ctl_ok=1; c90_ctl_why=""
+c90_mk() { rm -rf "$c90_tmp/t"; mkdir -p "$c90_tmp/t/scripts/lib"; cp -R hooks plugins "$c90_tmp/t/"; cp scripts/test-hooks.sh "$c90_tmp/t/scripts/"; cp scripts/lib/codex-guards.txt "$c90_tmp/t/scripts/lib/"; }
+c90_mk; [ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -eq 0 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [the unmutated copy was flagged]"; }
+c90_mk; sed -i 's/"codex: model-floor /"codex model-floor /g' "$c90_tmp/t/scripts/test-hooks.sh"
+[ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [every codex: model-floor label broken]"; }
+c90_mk; sed -i '/^jev-route /d' "$c90_tmp/t/scripts/lib/codex-guards.txt"
+[ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [the jev-route line deleted]"; }
+c90_mk; printf 'no-such-hook applies\n' >> "$c90_tmp/t/scripts/lib/codex-guards.txt"
+[ "$(c90_eval "$c90_tmp/t" | grep -c '^PROBLEM')" -ge 1 ] || { c90_ctl_ok=0; c90_ctl_why="$c90_ctl_why [a stale no-such-hook line added]"; }
+rm -rf "$c90_tmp"
+if [ "$c90_ctl_ok" -ne 1 ]; then ko "check 90: CONTROL failed:$c90_ctl_why"
+elif [ "$c90_n" -lt 20 ]; then ko "check 90: expected at least 20 registered hook scripts, found $c90_n (did the registration shape change?)"
+elif [ -n "$c90_probs" ]; then ko "check 90: Codex coverage is incomplete: $c90_probs"
+else ok "check 90: all $c90_n registered hook scripts have one line in codex-guards.txt; every applies script has a codex: assertion row in test-hooks.sh; controls fire on broken labels, a deleted line and a stale line"
 fi
 
 

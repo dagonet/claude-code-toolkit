@@ -22,7 +22,12 @@ hc_class() {
 hc_skip() {
   local name=$1 proj=$2 s=$3 u=$4
   hc_class "$name" || return 1
+  # Under the Codex launcher (hooks/codex-launch.py sets the marker) Codex runs neither a project's nor the user's
+  # own settings.json registrations, so the plugin's copy is the only one there is. A guard the project registers
+  # itself therefore always runs, manifest or not; below, the marker also rules out step-aside.
+  if [ "${CCT_CODEX_LAUNCHER:-}" = 1 ]; then case $s in *'}/hooks/'"$name"'.sh\"'*) return 1 ;; esac; fi
   if [ "$HC_CLS" = project ] && [ ! -f "$proj/.claude/template-manifest.json" ]; then return 0; fi
+  if [ "${CCT_CODEX_LAUNCHER:-}" = 1 ]; then return 1; fi
   # step-aside (spec §3.2): the same literal substring tests as v4's user-level registrations.
   # Like v4's wrappers, step aside only when the project's own copy is there to run: a registration
   # whose script is missing would otherwise leave NO hook running.

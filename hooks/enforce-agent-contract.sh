@@ -27,8 +27,10 @@
 # The stderr is fed back to the agent, which continues and produces the report.
 #
 # Loop guard: a marker file bounds enforcement to EXACTLY ONE forced continuation
-# per session+agent (SubagentStop carries no stop_hook_active field — see below —
-# so we keep our own state). The marker is STICKY: once written it is never
+# per session+agent (Claude's SubagentStop carries no stop_hook_active field — see
+# below — so we keep our own state; Codex's carries one (M3), and the marker is
+# still what bounds the prods there, keyed by agent_id + rollout file name, as its
+# payload has no session_id). The marker is STICKY: once written it is never
 # removed by this hook, on any path. Every later stop for that same session+agent
 # passes through with a non-blocking CONTRACT-ENFORCER stderr line telling the PO
 # to treat the report as incomplete.
@@ -43,14 +45,16 @@
 # SubagentStop terminal detection: investigated in v2.2.2, not available. The
 # measured payload (user-level-reference/settings-reference.md, "Measured stdin
 # fields") carries agent_id, agent_type, agent_transcript_path and
-# last_assistant_message — no stop_hook_active and no "this agent will resume"
+# last_assistant_message — no stop_hook_active (Claude; Codex's has one, unused)
+# and no "this agent will resume"
 # flag. A trailing tool_use block is NOT a substitute discriminator: that is the
 # same fact this hook already encodes as "empty text => no report". So the hook
 # cannot tell a terminal stop from an intermediate yield, and the sticky marker
 # is what bounds the cost of not knowing. Do not add a heuristic here.
 #
-# Deliberately FAIL-OPEN when broken (transcript missing, node absent, fields
-# absent, marker dir unwritable): a broken enforcer must never trap an agent.
+# Deliberately FAIL-OPEN when broken (transcript missing on the Claude path, node
+# absent, fields absent, marker dir unwritable): a broken enforcer must never trap
+# an agent.
 # Do NOT wrap this hook's registration in the exit-127 fail-closed wrapper used
 # for PreToolUse guards — a missing enforcer would otherwise block stops forever.
 
@@ -68,6 +72,23 @@ jlib="$(dirname "$0")/lib/json.sh"
 json_require_node enforce-agent-contract "$(json_session "$INPUT")" || exit 0
 
 AGENT_TYPE=$(json_get "$INPUT" agent_type)
+
+# Codex (M3): the payload names the agent by its bare file name (`coder`, as
+# <codex-home>/agents/<name>.toml) and carries the final answer in
+# last_assistant_message; the transcript is Codex's rollout format and is not
+# read. A bare name is a plugin agent here: `<lang>-coder` is the language
+# plugin's `<lang>-tools:<lang>-coder` (an agent type table row), any other is
+# cct:<name>; a name with no file or row has no contract (exit 0), as an unknown
+# Claude type does.
+CODEX=""
+codexlib="$(dirname "$0")/lib/codex.sh"
+if [ -f "$codexlib" ]; then
+  . "$codexlib"
+  if cx_is_codex "$INPUT"; then
+    CODEX=1
+    case "$AGENT_TYPE" in *:*) ;; *-coder) AGENT_TYPE="${AGENT_TYPE%-coder}-tools:$AGENT_TYPE" ;; *) AGENT_TYPE="cct:$AGENT_TYPE" ;; esac
+  fi
+fi
 
 # v3.1 (R17): reject any agent_type containing a path separator or `..`
 # before building the path so this can never read outside .claude/agents/.
@@ -116,12 +137,20 @@ AGENT_ID=$(json_get "$INPUT" agent_id)
 SESSION_ID=$(json_get "$INPUT" session_id)
 
 # Fail-open: not enough information to enforce.
-if [ -z "$AGENT_TYPE" ] || [ -z "$TRANSCRIPT" ] || [ ! -f "$TRANSCRIPT" ]; then
+if [ -z "$AGENT_TYPE" ]; then
+  exit 0
+fi
+if [ -z "$CODEX" ] && { [ -z "$TRANSCRIPT" ] || [ ! -f "$TRANSCRIPT" ]; }; then
   exit 0
 fi
 
 # Last assistant entry's text blocks (empty when the final entry is tool_use-only —
 # that counts as non-compliant: the agent ended without a report).
+if [ -n "$CODEX" ]; then
+  # An absent key is not enough information (fail-open); null or "" is no report.
+  printf '%s' "$INPUT" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{let o;try{o=JSON.parse(d)}catch(e){process.exit(1)}process.exit(o&&typeof o==="object"&&Object.prototype.hasOwnProperty.call(o,"last_assistant_message")?0:1)})' 2>/dev/null || exit 0
+  LAST_TEXT=$(json_get "$INPUT" last_assistant_message)
+else
 LAST_TEXT=$(tail -c 300000 "$TRANSCRIPT" | node -e '
 let d="";
 process.stdin.on("data",c=>d+=c);
@@ -143,6 +172,7 @@ process.stdin.on("end",()=>{
   }
   process.stdout.write(txt);
 });' 2>/dev/null)
+fi
 
 # Verdict per agent type.
 ok=0
@@ -195,6 +225,7 @@ esac
 
 TMPBASE="${TMPDIR:-${TMP:-${TEMP:-/tmp}}}"
 MARKER="$TMPBASE/.contract-prod-${SESSION_ID}-${AGENT_ID}"
+[ -z "$CODEX" ] || MARKER="$MARKER-${TRANSCRIPT##*[/\\]}"  # Codex: no session_id; the rollout file names the session
 
 if [ "$ok" = "1" ]; then
   exit 0
