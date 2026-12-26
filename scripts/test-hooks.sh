@@ -5191,6 +5191,185 @@ ctr "compliant stop does not re-arm"   "$LOOPTMP" coder a-loop "$CT_ARR" 0
 ctr "then a later bare stop still passes" "$LOOPTMP" coder a-loop "$CT_LOOP" 0 \
   "CONTRACT-ENFORCER"
 
+# --- 6. v7.4.0: a terminal session hands the report over as SubagentHandback ---
+trow_hand() { # <report> -> an assistant entry ending in the hand-back call, and its tool result
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_h","name":"SubagentHandback","input":{"message":"%s"}}]}}\n' "$(jesc "$1")"
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_h","content":"ok"}]}}\n'
+}
+HB="$TMPROOT/hb.jsonl"
+trow_hand "$CONTRACT_OK" > "$HB"
+ctr "handback: compliant coder report passes" "$TMPROOT/hb1" coder h1 "$HB" 0
+trow_hand 'Done, I think.' > "$HB"
+ctr "handback: non-compliant coder blocks" "$TMPROOT/hb2" coder h2 "$HB" 2 "CONTRACT VIOLATION"
+trow_hand 'clean' > "$HB"
+ctr "handback: reviewer 'clean' passes" "$TMPROOT/hb3" code-reviewer h3 "$HB" 0
+trow_hand 'Looks fine.' > "$HB"
+ctr "handback: non-compliant reviewer blocks" "$TMPROOT/hb4" code-reviewer h4 "$HB" 2 "CONTRACT VIOLATION"
+{ printf 'ut off"}]}}\n'; trow_hand "$CONTRACT_OK"; trow_str 'Report sent.'; } > "$HB"
+ctr "handback: closing text does not hide it" "$TMPROOT/hb5" coder h5 "$HB" 0
+{ trow_str "$CONTRACT_OK"; trow_hand 'Done.'; } > "$HB"
+ctr "handback: after a text report, it counts" "$TMPROOT/hb6" coder h6 "$HB" 2 "CONTRACT VIOLATION"
+{ trow_hand 'Done.'
+  printf '{"type":"user","isMeta":true,"message":{"role":"user","content":"Your report is not complete."}}\n'
+  trow_str "$CONTRACT_OK"; } > "$HB"
+ctr "handback: text after a new prompt counts" "$TMPROOT/hb7" coder h7 "$HB" 0
+
+# --- 7. v7.4.0: the review record (<gate dir>/review.<change id>) -------------
+# A throwaway repo only: a verdict line with a real cwd would write into this checkout.
+RVREPO=$(mkrepo reviewrec main)
+git -C "$RVREPO" update-ref refs/remotes/origin/main HEAD
+git -C "$RVREPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$RVREPO" checkout -q -b feat/x
+echo change >> "$RVREPO/seed.txt"
+git -C "$RVREPO" commit -q -am change
+RVSHA=$(git -C "$RVREPO" rev-parse HEAD)
+RVID=$(. "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$RVREPO" origin/main "$RVSHA")
+# RVSHA is the older commit of the branch: a record of the newer one reads as "wrong" below.
+echo more >> "$RVREPO/seed.txt"
+git -C "$RVREPO" commit -q -am more
+RVNEW=$(git -C "$RVREPO" rev-parse HEAD)
+git -C "$RVREPO" worktree add -q "$TMPROOT/reviewrec-wt" main >/dev/null 2>&1
+RVGATE=$(gatedir "$RVREPO")
+RVYES="Approved: $RVSHA"
+RVNO="Not approved: $RVSHA"
+RVSUG='**[style] Name**
+**Severity**: suggestion
+**File**: a:1'
+
+# <label> <agent_type> <report> <want_exit> <record yes|no|wrong> [cwd] [hook] [codex]
+# RV_PRE=1: a record of RVSHA is there before the report. RV_KEEP=1: the last row's folder stays.
+rvrow() {
+  rv_cwd="${6:-$RVREPO}"; rv_hook="${7:-$ROOT/hooks/enforce-agent-contract.sh}"
+  [ -n "${RV_KEEP:-}" ] || rm -rf "$RVGATE"
+  [ -z "${RV_BLOCK:-}" ] || : > "$RVGATE"
+  [ -z "${RV_PRE:-}" ] || { mkdir -p "$RVGATE"; printf '%s before\n' "$RVSHA" > "$RVGATE/review.$RVID"; }
+  mkdir -p "$TMPROOT/rv-tmp"; rm -f "$TMPROOT/rv-tmp/".contract-prod-*
+  trow_hand "$3" > "$HB"
+  rv_json=$(mkstop "$rv_cwd" "$2" rv "$HB")
+  if [ -n "${8:-}" ]; then
+    rv_json=$(cxj "${rv_json/\"last_assistant_message\":\"done\"/\"last_assistant_message\":\"$(jesc "$3")\"}")
+  fi
+  printf '%s' "$rv_json" \
+    | TMPDIR="$TMPROOT/rv-tmp" CLAUDE_PROJECT_DIR="$CONTRACT_PROJ" bash "$rv_hook" >/dev/null 2>&1
+  rv_got=$?
+  case $(find "$RVGATE" -name 'review.*' 2>/dev/null | wc -l | tr -d ' ') in
+    0) rv_rec=no ;;
+    1) rv_rec=wrong; grep -q "^$RVSHA " "$RVGATE/review.$RVID" 2>/dev/null && rv_rec=yes ;;
+    *) rv_rec=wrong ;;
+  esac
+  expect "$1" "$4 $5" "$rv_got $rv_rec"
+}
+
+rvrow "record: clean + Approved"            code-reviewer "clean
+$RVYES" 0 yes
+rvrow "record: Approved then Follow-ups"    code-reviewer "clean
+$RVYES
+Follow-ups:
+- one" 0 yes
+rvrow "record: Follow-ups then Approved"    code-reviewer "clean
+Follow-ups:
+- one
+$RVYES" 0 yes
+rvrow "record: suggestions only"            code-reviewer "$RVSUG
+$RVYES" 0 yes
+rvrow "record: cwd is another worktree"     code-reviewer "clean
+$RVYES" 0 yes "$TMPROOT/reviewrec-wt"
+rvrow "record: codex payload"               code-reviewer "clean
+$RVYES" 0 yes "$RVREPO" "" codex
+for rv_line in "**Approved:** $RVSHA" "**Approved**: \`$RVSHA\`" "- Approved: $RVSHA" "  1. **Approved: $RVSHA**"; do
+  rvrow "record: marks, ${rv_line%%"$RVSHA"*}" code-reviewer "clean
+$rv_line" 0 yes
+done
+rvrow "record: 'critical' in prose is no tag" code-reviewer "$RVSUG
+**Issue**: the warning text names no critical path
+$RVYES" 0 yes
+
+# Each of these leaves no record, and leaves one that is there alone.
+rvnone() { # <label> <report> <want_exit>
+  rvrow "no record: $1" code-reviewer "$2" "$3" no
+  RV_PRE=1; rvrow "record kept: $1" code-reviewer "$2" "$3" yes; RV_PRE=
+}
+rvnone "no verdict line"             "clean" 0
+rvnone "verdict only in a sentence"  "$RVSUG
+This is Approved: $RVSHA" 0
+rvnone "short id"                    "clean
+Approved: ${RVSHA:0:12}" 0
+rvnone "rejection with a short id"   "$RVSUG
+Not approved: ${RVSHA:0:12}" 0
+rvnone "text after the id"           "clean
+$RVYES (hooks only)" 0
+rvnone "unknown id"                  "clean
+Approved: 0000000000000000000000000000000000000001" 0
+rvnone "full id + malformed line"    "clean
+$RVYES
+Approved: the rest" 0
+rvnone "malformed rejection + full id" "clean
+**Not approved:** see above
+$RVYES" 0
+rvnone "the same line twice"         "clean
+$RVYES
+$RVYES" 0
+rvnone "two different ids"           "clean
+$RVYES
+Approved: $RVNEW" 0
+rvnone "approved and not approved"   "$RVSUG
+$RVYES
+$RVNO" 0
+rvnone "contract not met"            "Fine.
+$RVYES" 2
+
+# Each of these leaves no record, and removes one that is there.
+rvgone() { # <label> <report> <want_exit>
+  rvrow "no record: $1" code-reviewer "$2" "$3" no
+  RV_PRE=1; rvrow "record removed: $1" code-reviewer "$2" "$3" no; RV_PRE=
+}
+rvgone "Not approved"                "$RVSUG
+$RVNO" 0
+rvgone "clean + Not approved"        "clean
+$RVNO" 0
+rvgone "bold Not approved"           "$RVSUG
+**Not approved:** $RVSHA" 0
+rvgone "untagged finding, contract not met" "### Important
+a:1 loses data
+$RVNO" 2
+for rv_sev in '**Severity**: warning' '**Severity:** CRITICAL' '**severity**: [Warning]' '**Severity**: `critical`'; do
+  rvgone "Approved with $rv_sev"     "$RVSUG
+
+$rv_sev
+$RVYES" 0
+done
+
+rvrow "sequence: approval"                  code-reviewer "clean
+$RVYES" 0 yes
+RV_KEEP=1
+rvrow "sequence: then rejection, gone"      code-reviewer "$RVSUG
+$RVNO" 0 no
+rvrow "sequence: then approval, there"      code-reviewer "clean
+$RVYES" 0 yes
+rvrow "sequence: a newer commit rejected, the older one's record stays" code-reviewer "$RVSUG
+Not approved: $RVNEW" 0 yes
+RV_KEEP=
+rvrow "a newer commit approved is not the older one's record" code-reviewer "clean
+Approved: $RVNEW" 0 wrong
+
+rvrow "no record: a coder's report"         coder "$CONTRACT_OK
+$RVYES" 0 no
+rvrow "no record: cwd is no repository"     code-reviewer "clean
+$RVYES" 0 no "$TMPROOT/rv-tmp"
+RV_BLOCK=1
+rvrow "no record: unwritable gate folder"   code-reviewer "clean
+$RVYES" 0 no
+RV_BLOCK=
+RVNOLIB="$TMPROOT/rv-nolib"
+mkdir -p "$RVNOLIB/lib"
+cp "$ROOT/hooks/enforce-agent-contract.sh" "$RVNOLIB/"
+cp "$ROOT/hooks/lib/json.sh" "$ROOT/hooks/lib/git-cmd.sh" "$RVNOLIB/lib/"
+rvrow "no record: merge-consent.sh missing" code-reviewer "clean
+$RVYES" 0 no "$RVREPO" "$RVNOLIB/enforce-agent-contract.sh"
+git -C "$RVREPO" symbolic-ref -d refs/remotes/origin/HEAD
+rvrow "no record: origin/HEAD not set"      code-reviewer "clean
+$RVYES" 0 no
+
 # ===========================================================================
 # v3.1: eligibility -- and behavior -- derived from the project's own agent
 # definition. Fixture project with coder.md (pipeline: true), helper.md (no
@@ -5345,7 +5524,7 @@ elig "R17: pipeline: yes is an invalid value, ineligible" \
   "$TMPROOT/el14" yesval "$ELIG_NODELIV" 0 "" "PIPELINE:"
 
 else
-skip "enforce-agent-contract verdict + loop guard" "no node on this host" 12
+skip "enforce-agent-contract verdict + loop guard" "no node on this host" 85
 skip "enforce-agent-contract derived eligibility" "no node on this host" 14
 fi
 
