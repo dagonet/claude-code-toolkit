@@ -29,6 +29,16 @@
         ]
       },
       {
+        "matcher": "mcp__.*__push_files|mcp__.*__create_or_update_file|mcp__.*__delete_file",
+        "hooks": [
+          {
+            "type": "command",
+            "onFailure": "block",
+            "command": "f=\"${CLAUDE_PROJECT_DIR:-.}/hooks/no-push-main.sh\"; [ -r \"$f\" ] || { echo \"HOOK SCRIPT MISSING: $f -- enforcement offline. Check that hooks/ exists at the project root.\" >&2; exit 2; }; command -v bash >/dev/null 2>&1 || { echo \"HOOK BLOCKED: bash not found on PATH -- $f cannot run\" >&2; exit 2; }; exec bash \"$f\""
+          }
+        ]
+      },
+      {
         "matcher": "mcp__MCP_DOCKER__create_pull_request",
         "hooks": [
           {

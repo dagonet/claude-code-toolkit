@@ -636,6 +636,65 @@ check "bare push while on main"          "$H" 2 "$(mkjson Bash 'git push' "$MAIN
 check "PowerShell push origin main"      "$H" 2 "$(mkjson PowerShell 'git push origin main' "$FEATREPO")"
 check "push after a ; separator"         "$H" 2 "$(mkjson Bash 'echo hi; git push origin main' "$FEATREPO")"
 
+# B-47: the GitHub MCP tools that write to a branch directly (push_files, create_or_update_file, delete_file).
+mkw() { # <tool_name> <cwd> <tool_input members, JSON> -> an MCP write payload
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{%s},"cwd":"%s"}\n' \
+    "$(jesc "$1")" "$3" "$(jesc "$2")"
+}
+mkwb() { # <tool_name> <cwd> <branch> [owner] [repo]
+  mkw "$1" "$2" "\"owner\":\"${4-Own}\",\"repo\":\"${5-Proj}\",\"branch\":\"$3\""
+}
+B47OWN=$(mkrepo b47own feature/x)   # origin Own/Proj, its own list: develop
+git -C "$B47OWN" remote add origin https://github.com/Own/Proj.git
+printf -- '- **Protected branches**: develop\n' > "$B47OWN/PROJECT_CONTEXT.md"
+B47NONE=$(mkrepo b47none main)      # origin Own/Proj, list: none
+git -C "$B47NONE" remote add origin git@github.com:Own/Proj.git
+printf -- '- **Protected branches**: none\n' > "$B47NONE/PROJECT_CONTEXT.md"
+B47PF=mcp__MCP_DOCKER__push_files
+for b47_t in push_files create_or_update_file delete_file; do
+  b47_n=mcp__MCP_DOCKER__$b47_t
+  check "B-47: $b47_t to main refused"        "$H" 2 "$(mkwb "$b47_n" "$FEATREPO" main)"
+  check "B-47: $b47_t to a feature branch"    "$H" 0 "$(mkwb "$b47_n" "$FEATREPO" feature/x)"
+  check "B-47: $b47_t without a branch"       "$H" 2 "$(mkw "$b47_n" "$FEATREPO" '"owner":"Own","repo":"Proj"')"
+done
+check "B-47: master refused"                  "$H" 2 "$(mkwb $B47PF "$FEATREPO" master)"
+check "B-47: refs/heads/main refused"         "$H" 2 "$(mkwb $B47PF "$FEATREPO" refs/heads/main)"
+check "B-47: heads/main refused"              "$H" 2 "$(mkwb $B47PF "$FEATREPO" heads/main)"
+check "B-47: Main passes (case, as a push)"   "$H" 0 "$(mkwb $B47PF "$FEATREPO" Main)"
+check "B-47: feature/main passes"             "$H" 0 "$(mkwb $B47PF "$FEATREPO" feature/main)"
+check "B-47: empty branch refused"            "$H" 2 "$(mkwb $B47PF "$FEATREPO" '')"
+check "B-47: blank branch refused"            "$H" 2 "$(mkwb $B47PF "$FEATREPO" '   ')"
+check "B-47: object branch refused"           "$H" 2 "$(mkw $B47PF "$FEATREPO" '"branch":{"name":"x"}')"
+check "B-47: own list, develop refused"       "$H" 2 "$(mkwb $B47PF "$B47OWN" develop)"
+check "B-47: own list, main passes"           "$H" 0 "$(mkwb $B47PF "$B47OWN" main)"
+check "B-47: own repo in other letter case"   "$H" 0 "$(mkwb $B47PF "$B47OWN" main own PROJ)"
+check "B-47: another repo, main refused"      "$H" 2 "$(mkwb $B47PF "$B47OWN" main Other Lib)"
+check "B-47: another repo, master refused"    "$H" 2 "$(mkwb $B47PF "$B47NONE" master Other Lib)"
+check "B-47: another repo, develop passes"    "$H" 0 "$(mkwb $B47PF "$B47OWN" develop Other Lib)"
+check "B-47: no owner, main still refused"    "$H" 2 "$(mkw $B47PF "$B47OWN" '"branch":"main"')"
+check "B-47: no owner, own list still counts" "$H" 2 "$(mkw $B47PF "$B47OWN" '"branch":"develop"')"
+check "B-47: list none, own main passes"      "$H" 0 "$(mkwb $B47PF "$B47NONE" main)"
+check "B-47: list none, no branch refused"    "$H" 2 "$(mkwb $B47PF "$B47NONE" '')"
+check "B-47: second server name"              "$H" 2 "$(mkwb mcp__plugin_github_github__delete_file "$FEATREPO" main)"
+check "B-47: codex spelling, main refused"    "$H" 2 "$(cxj "$(mkwb mcp__github__push_files "$FEATREPO" main)")"
+check "B-47: codex spelling, branch passes"   "$H" 0 "$(cxj "$(mkwb mcp__github__push_files "$FEATREPO" feature/x)")"
+check "B-47: another tool passes"             "$H" 0 "$(mkwb mcp__MCP_DOCKER__get_file_contents "$FEATREPO" main)"
+check_msg "B-47: the refusal says what to do" "$ROOT/$H" 2 "$(mkwb $B47PF "$FEATREPO" main)" \
+  "the protected branch 'main': commit on a branch and open a pull request"
+mkdir -p "$B47OWN/.claude" && : > "$B47OWN/.claude/git-guard-off"
+check "B-47: kill switch opens it"            "$H" 0 "$(mkwb $B47PF "$B47OWN" develop)"
+rm -f "$B47OWN/.claude/git-guard-off"
+# the registrations: each tool of any server reaches the hook, a neighbour does not
+for b47_f in hooks/hooks.json .claude/settings.json; do
+  b47_m=$(grep -m1 '__push_files' "$ROOT/$b47_f" | sed -e 's/^.*"matcher": *"//' -e 's/".*$//')
+  for b47_t in mcp__MCP_DOCKER__push_files mcp__github__create_or_update_file mcp__github_tools__delete_file \
+               mcp__MCP_DOCKER__get_file_contents mcp__MCP_DOCKER__merge_pull_request; do
+    case $b47_t in *__get_file_contents|*__merge_pull_request) b47_w=nomatch ;; *) b47_w=match ;; esac
+    if [ -n "$b47_m" ] && printf '%s' "$b47_t" | grep -Eq "^($b47_m)\$"; then b47_g=match; else b47_g=nomatch; fi
+    expect "$b47_f write matcher: $b47_t" "$b47_w" "$b47_g"
+  done
+done
+
 # v4.1.2 spec §1 -- backslash-newline continuations are ONE shell line (POSIX
 # deletes the pair). Every reader of the command text joins them ONCE at the
 # origin (gc_read, via cmd_join_continuations in lib/json.sh). Fixture files

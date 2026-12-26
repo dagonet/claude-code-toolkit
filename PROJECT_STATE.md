@@ -4,7 +4,7 @@
 
 - **Goal:** projects that stay in order and follow the user's goal (B-48).
 - **Done:** v7.4.0, the merge consent (B-43), and v7.5.0, the backlog that follows the goal (B-44). Open there: the first live merge by an agent and the first live `/goal`, after the installation.
-- **Next step:** B-47 as a small fix, then v7.6.0, order in the project (B-45). Its design waits for approval: `docs/plans/2026-12-26-order-design.md`.
+- **Next step:** v7.6.0, order in the project (B-45). Its design waits for approval: `docs/plans/2026-12-26-order-design.md`.
 - **Waits for the user:** the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
 
 ## Backlog
@@ -15,8 +15,6 @@
 
 - B-48 [p1] [2026-12-26] Goal: projects that stay in order and follow the user's goal
   Text: projects that stay in order and work towards the user's goal, in four small releases: `docs/plans/2026-12-26-order-and-goal-plan.md`.
-- B-47 [p1] `no-push-main` does not see the GitHub MCP tools that write to a branch directly (push_files, create_or_update_file, delete_file): refuse them for a protected branch (found in the v7.4.0 final review)
-  Helps: an agent can write to the trunk past every check, so the order the goal asks for is not held.
 - B-45 [p3] Order in the project (v7.6.0): one health line at session start, clean-up of merged branches and worktrees, a docs answer in every pull request
   Helps: it keeps branches, worktrees and docs in order.
 - B-46 [p3] Data and short texts (v7.7.0): one data folder per project with an index, an inventory per machine, length limits for reports, pull requests and documents
@@ -42,6 +40,7 @@
 
 ### Done
 
+- B-47 `no-push-main` also refuses the GitHub MCP tools that write to a protected branch directly (push_files, create_or_update_file, delete_file) (v7.5.0)
 - B-44 Backlog that follows the goal: `/goal` creates and sorts the items; one set of rules for the project file, GitHub issues and open-brain; one line at session start; a pull request names its item in all three places (v7.5.0)
 - B-43 Merge consent per project: `/cct:merges on`, typed by the user, lets an agent merge a pull request alone when the gate, the review, the newest trunk and the ask paths allow it; the hook suite runs in ten parts (v7.4.0)
 - B-41 `deny-claude-md-writes` asks the filesystem whether the edited file is the root `CLAUDE.md`, so a write through a symlinked folder, from a session opened in one, or through a symlinked `AGENTS.md` is refused (v7.4.0)

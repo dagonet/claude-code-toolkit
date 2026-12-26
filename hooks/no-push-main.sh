@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # PreToolUse hook: block push to main/master
-# Matcher: the Bash and PowerShell dispatcher tables (hooks/dispatch.sh; v6.0), no registration of its own
+# Matcher: the Bash and PowerShell dispatcher tables (hooks/dispatch.sh; v6.0), and a registration of its own for
+# the MCP write tools push_files, create_or_update_file and delete_file (v7.5.0)
 #
-# Prevents direct pushes to main/master branches. Forces feature branch + PR.
+# Prevents direct pushes (and MCP writes) to main/master branches. Forces feature branch + PR.
 #
 # v2.0: the native git CLI is allowed again, so this gate parses
 # tool_input.command instead of keying on the retired mcp__git-tools__git_push
@@ -80,6 +81,42 @@ case "$GC_TOOL" in
   mcp__git-tools__git_push|mcp__git-tools__git_commit)
     echo "BLOCKED: settings.json predates this hook (MCP matcher) — restart the session after /cct:sync-template" >&2
     exit 2 ;;
+esac
+
+# v7.5.0 (B-47): the GitHub MCP tools that write to a branch directly, from any server. Same rule as a push: the
+# branch is compared with the protected list. That list is this checkout's own; for another repository (the tool's
+# owner/repo is not origin's) it is main and master; when which of the two it is cannot be told, both count.
+case "$GC_TOOL" in
+  mcp__*__push_files|mcp__*__create_or_update_file|mcp__*__delete_file)
+    np_tool=${GC_TOOL##*__}
+    np_fix="commit on a branch and open a pull request."
+    if ! json_fields "$GC_JSON" tool_input.branch tool_input.owner tool_input.repo; then
+      echo "BLOCKED: no-push-main: the $np_tool call could not be read: $np_fix" >&2
+      exit 2
+    fi
+    np_branch=${JF[0]} np_owner=${JF[1]} np_name=${JF[2]}
+    case "$np_branch" in
+      ''|*[[:space:]]*)
+        echo "BLOCKED: no-push-main: the $np_tool call names no readable branch, so it may write to a protected one: $np_fix" >&2
+        exit 2 ;;
+    esac
+    np_own=""
+    np_top=$(git -C "$GC_CWD" rev-parse --show-toplevel 2>/dev/null)
+    if [ -n "$np_top" ] && [ -n "$np_owner" ] && [ -n "$np_name" ] &&
+       . "$cctg_dir/lib/backlog.sh" 2>/dev/null && _bl_repo "$np_top"; then
+      np_own=no
+      [ "${BL_REPO#*/}" = "$(printf '%s/%s' "$np_owner" "$np_name" | LC_ALL=C tr 'A-Z' 'a-z')" ] && np_own=yes
+    fi
+    case "$np_own" in
+      yes) np_alt=$(gc_protected_alt "$GC_CWD") ;;
+      no)  np_alt="main|master" ;;
+      *)   np_alt=$(gc_protected_alt "$GC_CWD"); np_alt="main|master${np_alt:+|$np_alt}" ;;
+    esac
+    if [ -n "$np_alt" ] && printf '%s\n' "$np_branch" | grep -qE "^(refs/)?(heads/)?($np_alt)\$"; then
+      echo "BLOCKED: no-push-main: $np_tool would write to the protected branch '${np_branch##*heads/}': $np_fix" >&2
+      exit 2
+    fi
+    exit 0 ;;
 esac
 
 # v2.2.6 round 2 — THE 14th FAIL-OPEN, same shape as pre-commit-test.sh: a bare

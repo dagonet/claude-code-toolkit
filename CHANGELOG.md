@@ -21,6 +21,9 @@ Minor. The backlog follows your goal: type `/goal`, and the next task is the one
 - The follow-ups note asks for priority 4, unless an item brings the goal closer or is urgent.
 - The self-review counter counts the new refusals.
 
+### Fixed
+- **The GitHub MCP tools that write to a branch are guarded** (B-47): `push_files`, `create_or_update_file` and `delete_file`, from any server, are refused on a protected branch, like a push, and when they name no branch. This closes the v7.4.0 known gap for these tools; `gh api` stays unguarded.
+
 ### Known gaps
 - The project file is right only after a merge. It suits small projects.
 - An issue's author can still change the title of a labelled issue. It may then appear as the next item.

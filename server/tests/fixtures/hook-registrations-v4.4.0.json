@@ -24,6 +24,7 @@
     "root;PreToolUse;Bash|PowerShell;pre-commit-test;F",
     "root;PreToolUse;Bash|PowerShell;no-push-main;F",
     "root;PreToolUse;Bash|PowerShell;gate-before-merge;F",
+    "root;PreToolUse;mcp__.*__push_files|mcp__.*__create_or_update_file|mcp__.*__delete_file;no-push-main;F",
     "root;PreToolUse;mcp__MCP_DOCKER__create_pull_request;backlog-item-check;F",
     "root;PreToolUse;mcp__MCP_DOCKER__merge_pull_request|mcp__.*__merge_pull_request|mcp__github-tools__github_pr_auto_merge|mcp__plugin_github-tools_github-tools__github_pr_auto_merge;gate-before-merge;F",
     "root;PreToolUse;mcp__MCP_DOCKER__merge_pull_request|mcp__.*__merge_pull_request|mcp__github-tools__github_pr_auto_merge|mcp__plugin_github-tools_github-tools__github_pr_auto_merge;backlog-item-check;F",
