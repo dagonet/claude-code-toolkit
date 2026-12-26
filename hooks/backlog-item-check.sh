@@ -21,8 +21,11 @@
 #   mode, `github-issues` = issue mode, `open-brain` = brain mode, anything else or missing = refuse.
 # ISSUE MODE: the PR body holds a closing keyword plus `#<n>` (close/closes/closed, fix/fixes/fixed,
 #   resolve/resolves/resolved; a cross-repo owner/repo#n does not count), or a line that is exactly `Item: none`.
-#   A create reads the body it is given. A merge reads the body as GitHub has it (mc_judge's gh call) and, unless it
-#   says `Item: none`, asks for at least one of its numbers to be an open issue; none open and one unreadable = refuse.
+#   A create reads the body it is given. A merge takes the issues it closes from GitHub's own list (mc_judge's gh
+#   call), never from words in the body: one of them the goal (label `goal` or title `Goal: ...`) or unreadable =
+#   refuse, also next to `Item: none`; else one open issue of this repository, or the line `Item: none`, passes.
+#   KNOWN LIMIT: that list holds the body's keywords and the linked issues. A closing keyword in a commit message or in
+#   the merge call's own message closes its issue too and is not seen.
 # BRAIN MODE (create and merge): the trailers `Item: <id>` (T-12, 12 or the full id) or `Item: none` of the commits in
 #   <base>..HEAD. Every id named must be an item of this project that is not finished and not the goal (`Goal: ...`);
 #   `none` counts only when no id is named. The backlog cannot be read: a create passes with a note, a merge is refused.
@@ -253,23 +256,22 @@ bic_body_ok() {
 }
 
 
-# bic_issue_merge: issue mode, after bic_consent. MC_BODY is the body GitHub has.
+# bic_issue_merge: issue mode, after bic_consent. MC_CLOSES holds the issues of this repository that GitHub closes with
+# the merge, MC_BODY the body GitHub has. An unreadable issue may be the goal, so it refuses.
 bic_issue_merge() {
-  local body n state unread=0
-  bic_body_ok "$MC_BODY" || bic_refuse "$BIC_MSG"
-  body=$(printf '%s\n' "$MC_BODY" | tr -d '\r')
-  printf '%s\n' "$body" | grep -qx 'Item: none' && return 0
-  for n in $(printf '%s\n' "$body" | grep -Eo "(^|[^[:alnum:]_])${BIC_KW}[[:space:]]+#[0-9]+[[:alnum:]_]*" |
-             sed -n 's/.*#\([0-9][0-9]*\)$/\1/p'); do
-    state=$(bl_item "$BIC_TOP" "$n")
-    case $? in
-      0) [ "$state" = done ] || return 0 ;;
-      2) ;;
-      *) unread=1 ;;
+  local n state open=0
+  for n in $MC_CLOSES; do
+    state=$(_bl_issue_item "$BIC_TOP" "$n") ||
+      bic_refuse "cannot read issue #$n, which this merge closes, with gh: try again, or the user merges."
+    case $state in
+      *$'\t'goal) bic_refuse "this merge would close issue #$n, the goal: take its closing keyword or its link out of the pull request and name the issue this work belongs to." ;;
+      done) ;;
+      *) open=1 ;;
     esac
   done
-  [ "$unread" = 0 ] || bic_refuse "cannot read the issue the PR body names with gh, so a merge waits: try again, or the user merges."
-  bic_refuse "the PR body names no open issue of this repository (closed, or not found): name an open one in the body, or a line that is exactly \`Item: none\` (T1 only)."
+  [ "$open" = 0 ] || return 0
+  printf '%s\n' "$MC_BODY" | tr -d '\r' | grep -qx 'Item: none' && return 0
+  bic_refuse "this merge closes no open issue of this repository (GitHub's own list; a keyword in code, or an issue that is closed or elsewhere, does not count): put \`Closes #<n>\` with an open issue in the PR body, or a line that is exactly \`Item: none\` (T1 only)."
 }
 
 # bic_unread <create|merge>: brain mode, the backlog cannot be read. A merge waits; a create passes with one note.
@@ -290,18 +292,16 @@ bic_brain() {
   case $(printf '%s' "$ids" | tr -d '\n') in
     *[!A-Za-z0-9-]*) bic_refuse "an Item trailer holds something that is not an item id: one id per \`Item:\` line (T-12, 12 or the full id)." ;;
   esac
-  # one call for all ids, with the title (bl_item gives none, and a goal is no item)
+  # one call for all ids
   rows=$(_bl_brain "$BIC_TOP" open,in_progress,blocked,done); rc=$?
   [ "$rc" = 0 ] || [ "$rc" = 4 ] || { bic_unread "$1"; return 0; }
   for id in $ids; do
-    row=$(printf '%s\n' "$rows" | BL_ID=$id awk -F'\t' '
-      BEGIN { id = ENVIRON["BL_ID"]; if (id ~ /^[0-9]+$/) id = "T-" id }
-      $1 == id || $6 == id { sub(/^ +/, "", $5); print $2 "\t" $5; exit }')
+    row=$(printf '%s\n' "$rows" | bl_find "$id")
     if [ -z "$row" ]; then
       [ "$rc" != 4 ] || { bic_unread "$1"; return 0; }   # a full page: the item may be on the next one
       bic_refuse "no open-brain item $id in this project: name an item that exists (\`brain task list\`)."
     fi
-    state=${row%%$'\t'*}; title=${row#*$'\t'}
+    row=${row#*$'\t'}; state=${row%%$'\t'*}; title=${row#*$'\t'}
     [ "$state" != done ] || bic_refuse "open-brain item $id is finished: name an unfinished item, or open a new one."
     case $title in Goal:*) bic_refuse "open-brain item $id is the goal, not an item for a pull request: name the item this work belongs to." ;; esac
   done

@@ -16,7 +16,7 @@ Minor. The backlog follows your goal: type `/goal`, and the next task is the one
 ### Changed
 - **The session line** is the same for all three places: goal, items per state, next item, what is wrong. It replaces the untriaged counts ([fields](docs/verification.md#the-session-line)).
 - **The item check** knows open-brain: a trailer `Item: <id>`, for an existing, unfinished item.
-- **GitHub merges** are checked too: the body must name an open issue, or say `Item: none` ([refusals](docs/verification.md#refusals-of-the-item-check)).
+- **GitHub merges** are checked too: the merge must close an open issue, or the body say `Item: none`, and it must not close the goal ([refusals](docs/verification.md#refusals-of-the-item-check)).
 - `AGENT_TEAM.md`: new *Backlog* rules and mode table. `skills/sprint` follows them.
 - The follow-ups note asks for priority 4, unless an item brings the goal closer or is urgent.
 - The self-review counter counts the new refusals.

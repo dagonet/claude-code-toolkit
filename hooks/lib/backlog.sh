@@ -11,8 +11,12 @@
 #                       when it holds a full page (200 issues, 1000 tasks) or more: a count would be wrong.
 #   bl_item <top> <id>  the state of one item (open, in progress, waiting, done); returns 1 when it cannot be read,
 #                       2 when there is no such item. Ids: B-12; #12 or 12; T-12, 12 or the full id.
+#   bl_find <id>        stdin: rows of _bl_brain. Prints full id, state and title (tab-separated) of the open-brain item
+#                       named T-12, 12 or by its full id; nothing when no row has it.
 #   bl_safe             stdin to stdout: | and every control, format, line-separator and direction character except
 #                       tab and newline becomes a space, so a title cannot forge a field, hide text or turn it.
+#
+# Issues are read from the repository of the origin address, never from gh's own default or an inherited GH_REPO.
 #
 # Titles are other people's text: anybody can open an issue in a public repository, only people with triage rights
 # can label it. So the goal is an item titled `Goal: ...` WITH priority 1, and a title without a priority is not shown.
@@ -88,19 +92,31 @@ _BL_JQ_ROWS='if length >= 200 then "full" else sort_by(.number) | .[] | [.labels
      (.updatedAt | fromdateiso8601 | strflocaltime("%Y-%m-%d")),
      (.title | gsub("[[:cntrl:]]"; " ") | if test("Goal:") and ($l | index("goal") | not) then "(no goal label) " + . else . end)]
   | join("\t") end'
-_BL_JQ_ITEM='if (.url | test("/pull/")) then "none" elif .state == "CLOSED" then "done" elif .state != "OPEN" then "?"
+_BL_JQ_ITEM='. as $i | if (.url | test("/pull/")) then "none" elif .state == "CLOSED" then "done" elif .state != "OPEN" then "?"
   else [.labels[].name] as $l
-  | if $l | index("waiting") then "waiting" elif $l | index("in progress") then "in progress" else "open" end end'
+  | if $l | index("waiting") then "waiting" elif $l | index("in progress") then "in progress" else "open" end end
+  | . + (if ($i.labels | any(.name == "goal")) or ($i.title // "" | startswith("Goal:")) then "\tgoal" else "" end)'
 
 # _bl_timed <command...>: 3 seconds at most; one second later the hard kill, where this timeout knows -k.
 _bl_timed() {
   if timeout -k 1 1 true >/dev/null 2>&1; then timeout -k 1 3 "$@"; else timeout 3 "$@"; fi
 }
 
-# _bl_gh <top> <gh arguments>: one gh call in the project, 3 seconds at most.
+# _bl_repo <top>: sets BL_REPO, host/owner/repo of the origin address (mc_key reads it). 1 when it is no such address.
+case ${BASH_SOURCE[0]} in */*) _BL_DIR=${BASH_SOURCE[0]%/*} ;; *) _BL_DIR=. ;; esac
+_bl_repo() {
+  local MC_KEY MC_FILE
+  command -v mc_key >/dev/null 2>&1 || . "$_BL_DIR/merge-consent.sh" 2>/dev/null || return 1
+  mc_key "$1"
+  BL_REPO=${MC_KEY//+//}
+  case $BL_REPO in */*/*/*|/*|*/|*//*) return 1 ;; */*/*) return 0 ;; *) return 1 ;; esac
+}
+
+# _bl_gh <top> <gh arguments>: one gh call on the origin's repository, 3 seconds at most.
 _bl_gh() {
-  command -v timeout >/dev/null 2>&1 && command -v gh >/dev/null 2>&1 || return 1
-  ( cd "$1" 2>/dev/null || exit 1; shift; GH_PROMPT_DISABLED=1 _bl_timed gh "$@" </dev/null )
+  local BL_REPO
+  command -v timeout >/dev/null 2>&1 && command -v gh >/dev/null 2>&1 && _bl_repo "$1" || return 1
+  ( cd "$1" 2>/dev/null || exit 1; shift; GH_PROMPT_DISABLED=1 _bl_timed gh "$@" -R "$BL_REPO" </dev/null )
 }
 
 # node turns brain's JSON into rows (6th column: the full id). Exit 1: unusable. Exit 4: a full page.
@@ -180,38 +196,44 @@ _bl_file_item() {
     END { if (open != "") print open; else if (done) print "done"; else exit 2 }'
 }
 
+# _bl_issue_item <top> <id>: the state, then a tab and `goal` when the issue has the label goal or a title `Goal: ...`.
 _bl_issue_item() {
   local n=${2#\#} out
   case $n in ''|*[!0-9]*) return 2 ;; esac
-  if ! out=$(_bl_gh "$1" issue view "$n" --json state,labels,url --jq "$_BL_JQ_ITEM" 2>&1); then
+  if ! out=$(_bl_gh "$1" issue view "$n" --json state,title,labels,url --jq "$_BL_JQ_ITEM" 2>&1); then
     case $out in *'Could not resolve to an issue'*) return 2 ;; esac
     return 1
   fi
   out=$(printf '%s\n' "$out" | sed -n '$p')   # the answer is the last line; warnings come before it
-  case $out in
+  case ${out%$'\t'goal} in
     open|'in progress'|waiting|done) printf '%s\n' "$out" ;;
     none) return 2 ;;
     *) return 1 ;;
   esac
 }
 
+bl_find() {
+  BL_ID=$1 awk -F'\t' '
+    BEGIN { id = ENVIRON["BL_ID"]; if (id ~ /^[0-9]+$/) id = "T-" id }
+    $1 == id || $6 == id { sub(/^ +/, "", $5); print $6 "\t" $2 "\t" $5; exit }'
+}
+
 _bl_brain_item() {
   local r rc found
   r=$(_bl_brain "$1" open,in_progress,blocked,done); rc=$?
   [ "$rc" = 0 ] || [ "$rc" = 4 ] || return 1
-  found=$(printf '%s\n' "$r" | BL_ID=$2 awk -F'\t' '
-    BEGIN { id = ENVIRON["BL_ID"]; if (id ~ /^[0-9]+$/) id = "T-" id }
-    $1 == id || $6 == id { print $2; exit }')
+  found=$(printf '%s\n' "$r" | bl_find "$2" | cut -f2)
   if [ -n "$found" ]; then printf '%s\n' "$found"; return 0; fi
   [ "$rc" = 4 ] && return 1
   return 2
 }
 
 bl_item() {
+  local r
   bl_mode "$1"
   case $BL_MODE in
     file) _bl_file_item "$1" "$2" ;;
-    issue) _bl_issue_item "$1" "$2" ;;
+    issue) r=$(_bl_issue_item "$1" "$2") || return; printf '%s\n' "${r%%$'\t'*}" ;;
     brain) _bl_brain_item "$1" "$2" ;;
     *) return 1 ;;
   esac
