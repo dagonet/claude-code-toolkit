@@ -127,7 +127,7 @@ flowchart LR
 goal: Ship the pit stop planner | 12 open, 2 in progress, 1 waiting | next: B-12 [p1] Pit stop rule | check: 3 without priority
 ```
 
-[Each part explained](docs/verification.md#the-session-line). [The fields](docs/templates.md#task-source-and-backlog-project). A typed `/goal` does nothing in Codex yet.
+[Each part explained](docs/verification.md#the-session-line). [The fields](docs/templates.md#task-source-and-backlog-project). The `/goal` note does not run in Codex yet.
 
 ### Project templates
 

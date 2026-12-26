@@ -216,7 +216,7 @@ goal: Win the title | 12 open, 2 in progress, 1 waiting | next: B-12 [p1] Pit st
 
 | Part | Means |
 |---|---|
-| `goal:` | the item titled `Goal: ...` with priority 1. `none, ask the user to set one with /goal` when there is none |
+| `goal:` | the item titled `Goal: ...` with priority 1 (on GitHub also the label `goal`). `none, ask the user to set one with /goal` when there is none |
 | `open`, `in progress`, `waiting` | unfinished items in each state. The goal is not counted |
 | `next:` | the open item with the highest priority from 1 to 3; equal ones by age, in a file by position. `none` if there is none |
 | `[p1]` | its priority. A `### Ranked` line without a tag ranks as 3 and shows no tag |
@@ -253,6 +253,14 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 | checkout is on another branch, or push first | file, open-brain | run from the pushed branch of the pull request |
 | cannot read the diff, commits or trailers | file, open-brain | run from the pull request's own checkout |
 | `gh pr` must be one plain command, or `--body-file` | any | run `gh pr create --body-file F` alone |
+| the title holds a flag-shaped word | any | reword: no word starting with `-` |
+| a flag has no value, or is given twice | any | give each flag once, with a value |
+| cannot read the body file, or its path holds `$`, a glob or `~` | any | pass a plain path to an existing file |
+| not a branch name, or detached HEAD | file, open-brain | pass `--base <branch>`, check out the branch |
+| not inside a git checkout, or names no repository | any | run from the checkout; give `owner` and `repo` |
+| payload, command or tool input cannot be read, no JSON parser, unknown tool | any | re-run it; install node, python3 or jq |
+| a hook library is missing or corrupt | any | run `/cct:sync-template` step 6b |
+| auto-merge, or a `gh` merge | any | use `merge_pull_request` ([merge check](#merge-consent-v740)) |
 
 - **Item trailers** go in the last paragraph of a commit message.
 - **`Item: none`** is for trivial work and template syncs.
