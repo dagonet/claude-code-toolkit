@@ -48,7 +48,10 @@ bl_mode "$top" 2>/dev/null
 case $BL_MODE in
   file) place='PROJECT_STATE.md'; text='in one indented line under the item, starting Text:, line breaks as spaces' ;;
   issue) place='GitHub issues'; text='in the body; the issue also gets the label goal' ;;
-  brain) place='open-brain tasks, created with the MCP tool task_create'; text='in the body' ;;
+  brain)   # without the project's name a new task lands where no hook looks
+    bl_project "$top"
+    case $BL_PROJECT in ''|*[!A-Za-z0-9._-]*) BL_PROJECT='the Backlog project named in PROJECT_CONTEXT.md' ;; esac
+    place="open-brain tasks, created with the MCP tool task_create and project = $BL_PROJECT"; text='in the body' ;;
   *) exit 0 ;;
 esac
 

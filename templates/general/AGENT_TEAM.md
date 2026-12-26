@@ -100,7 +100,7 @@ One backlog per project, in the place **Task source** names:
 - A line: `- B-<n> [p2] [in progress] [YYYY-MM-DD] <title>`. Tags are optional; the date is the last change; numbers are never reused.
 - A `### Ranked` line without `[p…]` counts as prioritised: its place is its rank.
 - `github-issues`: the PO creates a missing label when an item first needs it.
-- `open-brain`: the PO creates items with the MCP tool `task_create`; `brain task set T-12` changes one.
+- `open-brain`: the PO creates items with the MCP tool `task_create`, `project` = `**Backlog project**`; `brain task set T-12` changes one.
 
 **Priority:**
 
@@ -141,7 +141,7 @@ Use:
 - One item = one pull request: split a larger item when you rank it.
 - `github-issues`: `Closes #N` in the PR body.
 - `plan-files`: the PR moves the item into `### Done`.
-- `open-brain`: a commit trailer `Item: <full id>`. The merge sets the item `done`; if that step fails, set it yourself.
+- `open-brain`: a commit trailer `Item: T-12`. An agent's merge sets it `done`; else set it yourself.
 - No item (T1 and template sync only; counted): `Item: none`, as a PR-body line for `github-issues`, else in the commit's last trailer block.
 - Grooming lands on the trunk before any helper starts (`plan-files`): a PR that touches only `PROJECT_STATE.md` needs no item.
 

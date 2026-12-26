@@ -216,7 +216,7 @@ goal: Win the title | 12 open, 2 in progress, 1 waiting | next: B-12 [p1] Pit st
 
 | Part | Means |
 |---|---|
-| `goal:` | the item titled `Goal: ...` with priority 1 (on GitHub also the label `goal`). `none, ask the user to set one with /goal` when there is none |
+| `goal:` | the item titled `Goal: ...` (keep that word for the goal) with priority 1 (on GitHub also the label `goal`). `none, ask the user to set one with /goal` when there is none |
 | `open`, `in progress`, `waiting` | unfinished items in each state. The goal is not counted |
 | `next:` | the open item with the highest priority from 1 to 3; equal ones by age, in a file by position. `none` if there is none |
 | `[p1]` | its priority. A `### Ranked` line without a tag ranks as 3 and shows no tag |
@@ -229,7 +229,7 @@ A title without a priority is never shown: anybody can open an issue. On GitHub 
 | `a full page of open items or more` | 200 issues or 1000 tasks: counts would be wrong | close or drop items |
 | `PROJECT_STATE.md has no ### Untriaged/...` | the file lacks a subsection | add the three headings |
 | `open-brain project "x": no unfinished items` | nothing open, or the wrong name | check `**Backlog project**`, letter case too |
-| nothing | not a synced project, no `Task source`, or the place cannot be read | `gh auth status`, or `brain task list` |
+| nothing | not a synced project, no `Task source`, or the place cannot be read (on GitHub also an ssh host alias as `origin`) | `gh auth status`, or `brain task list` |
 
 ### Refusals of the item check
 
@@ -269,12 +269,12 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 - **A change to `PROJECT_STATE.md` only** needs no item (file).
 - **open-brain cannot be read on create:** the pull request is created, with a note that the item was not checked.
 
-### After the merge (open-brain)
+### After an agent's merge (open-brain)
 
-`hooks/backlog-finish.sh` sets the named items to `done`. It never blocks. If it says `backlog-finish: ...` (an item could not be set, the merge's answer could not be read, or the pull request has 100 commits or more), set the item yourself:
+`hooks/backlog-finish.sh` sets the named items to `done`. It sees only merges by an agent: after a merge on the website, tell the agent, or set the item yourself. It never blocks. If it says `backlog-finish: ...` (an item could not be set, the merge's answer could not be read, or the pull request has 100 commits or more), set the item yourself:
 
 ```
-brain task set <full id> --status done
+brain task set T-12 --status done
 ```
 
 GitHub closes the issue through `Closes #12`. The file is updated by the pull request itself.

@@ -9,7 +9,7 @@ Minor. The backlog follows your goal: type `/goal`, and the next task is the one
 ### Added
 - **A third place for the backlog: `open-brain`,** beside GitHub issues and the project file. One set of rules: five states, priorities 1 to 5.
 - **The goal.** A typed `/goal <text>` tells the agent to record it, derive the items and sort them. [How it works](README.md#a-backlog-that-follows-your-goal).
-- **`hooks/backlog-finish.sh`:** after a merge, open-brain items are set to `done`.
+- **`hooks/backlog-finish.sh`:** after a merge by an agent, open-brain items are set to `done`. You merged on the website? Tell the agent, and it finishes the item.
 - **`hooks/lib/backlog.sh`:** one reader for all three places.
 - **`**Backlog project**`,** an optional field in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#task-source-and-backlog-project)).
 

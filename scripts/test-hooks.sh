@@ -15684,6 +15684,12 @@ gn_text() { case $1 in *'under the item, starting Text:'*) echo line ;; *task_cr
 gn_run "$GN_FILE" '/goal win'; expect "goal-note: PROJECT_STATE.md: the user's text goes into a line under the item" line "$(gn_text "$(gn_ctx)")"
 gn_run "$GN_ISSUE" '/goal win'; expect "goal-note: GitHub issues: the user's text goes into the body" body "$(gn_text "$(gn_ctx)")"
 gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: task_create, the user's text goes into the body" body+task_create "$(gn_text "$(gn_ctx)")"
+gn_proj() { gn_ctx | grep -o 'project = [^;]*' | head -1; }
+expect "goal-note: open-brain: no project name anywhere: the note says where it stands" "project = the Backlog project named in PROJECT_CONTEXT.md" "$(gn_proj)"
+git -C "$GN_BRAIN" config remote.origin.url https://github.com/o/pit-planner.git
+gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: the project's name from the origin address" "project = pit-planner" "$(gn_proj)"
+printf -- '- **Backlog project**: a "b\\" c\n' >> "$GN_BRAIN/PROJECT_CONTEXT.md"
+gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: a name that would break the JSON is not printed" "project = the Backlog project named in PROJECT_CONTEXT.md" "$(gn_proj)"
 for gn_m in "$GN_FILE|PROJECT_STATE.md" "$GN_ISSUE|GitHub issues" "$GN_BRAIN|open-brain tasks"; do
   gn_run "${gn_m%|*}" '/goal Win the "Zeppelin" title'
   gn_c=$(gn_ctx)
