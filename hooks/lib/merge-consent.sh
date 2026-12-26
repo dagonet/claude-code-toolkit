@@ -5,18 +5,27 @@
 # The user's consent is one file per project and machine, ~/.claude/cct/merge-consent/<key>. Its existence is the
 # consent; only hooks/merge-consent.sh writes it, on a command the user typed. A guard rail, not a wall.
 # Every function that cannot determine its answer returns 1 (no consent, no record, refused).
+#
+# KNOWN LIMITS. A push, or a change of the pull request's base, between this check and the merge lands unseen. Only
+# tools named merge_pull_request (any GitHub MCP server) and the gh command reach the check: a merge through a tool of
+# another kind (gh api, curl, a script in another language, the web page) does not.
 
-# mc_key <dir>: sets MC_KEY (origin address as host__owner__repo, lower case, no scheme, user or .git) and MC_FILE.
+# mc_key <dir>: sets MC_KEY (origin address as host+owner+repo, lower case, no scheme, user or .git) and MC_FILE. No
+# address part can hold a `+`, so two addresses never share a key. An `@` anywhere but before the host is refused.
 mc_key() {
-  local u
+  local u h
   MC_KEY=""; MC_FILE=""
   u=$(git -C "$1" config --get remote.origin.url 2>/dev/null) || return 1
   u=${u%/}; u=${u%.git}
-  case $u in *://*) u=${u#*://}; u=${u#*@} ;; *@*:*) u=${u#*@}; u=${u/://} ;; esac
+  case $u in
+    *://*) u=${u#*://}; h=${u%%/*}; u=${h##*@}${u#"$h"} ;;
+    ?:*) ;;   # a Windows drive (C:/x), not an ssh host
+    *:*) h=${u%%:*}; case $h in */*) ;; *) u=${h##*@}/${u#*:} ;; esac ;;
+  esac
   u=$(printf '%s' "$u" | LC_ALL=C tr 'A-Z\\' 'a-z/')
   case $u in ''|*[!a-z0-9._/~:-]*|*..*) return 1 ;; esac
   u=${u#/}; u=${u//:/_}
-  MC_KEY=${u//\//__}
+  MC_KEY=${u//\//+}
   [ -n "${HOME:-}" ] || return 1
   MC_FILE="$HOME/.claude/cct/merge-consent/$MC_KEY"
 }
@@ -25,12 +34,14 @@ mc_key() {
 mc_on() { mc_key "$1" && [ -f "$MC_FILE" ]; }
 
 # mc_change_id <dir> <base> <commit>: prints an id of the change <base>...<commit>. It survives a rebase that leaves
-# the diff alone (blob ids and line numbers are left out) and differs after any other edit, whitespace included.
+# the diff alone (only blob ids are left out) and differs after any other edit, whitespace included. The line numbers
+# count, or the same lines added to another of two identical blocks would share the id: a rebase that moves a changed
+# block needs a new review.
 mc_change_id() {
   local mb d
   mb=$(git -C "$1" merge-base "$2" "$3" 2>/dev/null) && [ -n "$mb" ] || return 1
-  d=$(git -C "$1" diff --binary --no-color --no-ext-diff --no-textconv --no-renames "$mb" "$3" 2>/dev/null) && [ -n "$d" ] || return 1
-  printf '%s\n' "$d" | sed -e '/^index [0-9a-f]/d' -e 's/^@@ -[0-9,]* +[0-9,]* @@.*/@@/' | git -C "$1" hash-object --stdin
+  d=$(git -C "$1" diff --binary --no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$mb" "$3" 2>/dev/null) && [ -n "$d" ] || return 1
+  printf '%s\n' "$d" | sed '/^index [0-9a-f]/d' | git -C "$1" hash-object --stdin
 }
 
 # mc_base <dir>: prints the trunk's name (origin/HEAD without the remote).
@@ -39,52 +50,65 @@ mc_base() {
   s=$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) && [ -n "$s" ] && printf '%s\n' "${s#refs/remotes/origin/}"
 }
 
-# mc_ask_path <path> <extra>: 0 when a change of <path> always goes to the user. <extra> = the project's own prefixes,
-# separated by blanks (PROJECT_CONTEXT.md, `**Always ask paths**:`).
+# mc_ask_path <path> <extra>: 0 when a change of <path> always goes to the user. <extra> = the project's own entries
+# (mc_extra), each a file or a folder. src/hooks/ and the like are ordinary code.
 mc_ask_path() {
   local x
-  case $1 in
-    .claude/settings*.json|*/.claude/settings*.json|.mcp.json|*/.mcp.json) return 0 ;;
-    hooks/*|*/hooks/*|.github/workflows/*|PROJECT_CONTEXT.md|VERSION|*/VERSION) return 0 ;;
-    \"*) return 0 ;;   # a name git had to quote: not judged
-  esac
-  set -f
-  for x in $2; do case $1 in "$x"|"${x%/}"/*) set +f; return 0 ;; esac; done
-  set +f
+  local any='(^|/)(\.claude/settings[^/]*\.json|\.mcp\.json|VERSION)$|(^|/)\.claude/hooks(/|$)'
+  local top='^(hooks|plugins/[^/]+/hooks|\.claude-plugin|\.github)(/|$)|^PROJECT_CONTEXT\.md$'
+  [[ $1 =~ $any || $1 =~ $top || $1 = \"* ]] && return 0   # a leading quote: a name git had to quote, not judged
+  for x in $2; do case $1 in "${x%/}"|"${x%/}"/*) return 0 ;; esac; done
   return 1
 }
 
-# mc_judge <top> <pr number> <owner/repo or empty>: 0 = an agent may merge this pull request now. 1 = refused, and
-# MC_MSG says why and what to do. The only guard that asks the remote: consent makes a merge unattended, so a stale
-# local ref must not decide. Order: consent, trunk and head as the remote has them, tests, review, always-ask paths.
+# mc_extra <top> <commit>: prints the entries of `**Always ask paths**` in that commit's PROJECT_CONTEXT.md, one per
+# line; nothing for `none` or an absent field. Returns 1 when the field is there but empty, or an entry is no plain
+# relative path (it would match nothing, and the project would think the path is guarded).
+mc_extra() {
+  local v x
+  v=$(git -C "$1" show "$2:PROJECT_CONTEXT.md" 2>/dev/null | tr -d '\r`' | sed -n 's/^[-*[:space:]]*\*\*Always ask paths\*\*:/=/p')
+  [ -n "$v" ] || return 0
+  v=$(printf '%s\n' "$v" | sed -e 's/^=//' -e 's/<!--[^>]*-->/ /g' | tr ', \t' '\n\n\n' | grep .)
+  [ -n "$v" ] || return 1
+  [ "$v" != none ] || return 0
+  while IFS= read -r x; do
+    case "/${x%/}/" in *//*|*/./*|*/../*|*[!A-Za-z0-9._/-]*) return 1 ;; esac
+  done <<< "$v"
+  printf '%s\n' "$v"
+}
+
+# mc_judge <top> <pr number> <owner/repo>: 0 = an agent may merge this pull request now. 1 = refused, and MC_MSG says
+# why and what to do. The only guard that asks the remote: consent makes a merge unattended, so a stale local ref must
+# not decide. Order: consent, base and head as GitHub has them, the newest trunk, tests, review, always-ask paths.
 mc_judge() {
-  local top=$1 pr=$2 repo=$3 base refs new rhead head tree gate id files f extra t=""
+  local top=$1 pr=$2 repo base new prj rc rhead head tree gate id files f extra t=""
   if ! mc_key "$top"; then MC_MSG="this project has no usable origin address, so it cannot have merge consent: the user merges."; return 1; fi
   if [ ! -f "$MC_FILE" ]; then
     MC_MSG="the user has not given merge consent for this project on this machine. Ask the user to merge the pull request, or to type /cct:merges on once (only the user can)."; return 1
   fi
   case $pr in ''|*[!0-9]*) MC_MSG="no pull request number in the call: name the pull request."; return 1 ;; esac
-  if [ -n "$repo" ]; then
-    repo=$(printf '%s' "$repo" | LC_ALL=C tr 'A-Z' 'a-z')
-    case $MC_KEY in *"__${repo//\//__}") ;; *) MC_MSG="the pull request is in $repo, this checkout belongs to another repository: merge from the pull request's own checkout."; return 1 ;; esac
-  fi
+  repo=$(printf '%s' "$3" | LC_ALL=C tr 'A-Z' 'a-z')
+  [ "${MC_KEY#*+}" = "${repo//\//+}" ] || { MC_MSG="the pull request is in $repo, this checkout belongs to another repository: merge from the pull request's own checkout."; return 1; }
   base=$(mc_base "$top") || { MC_MSG="refs/remotes/origin/HEAD is not set: run \`git remote set-head origin -a\`."; return 1; }
   command -v timeout >/dev/null 2>&1 && t="timeout 10"
-  refs=$($t git -C "$top" ls-remote origin "refs/heads/$base" "refs/pull/$pr/head" 2>/dev/null)
-  new=$(printf '%s\n' "$refs" | awk -v r="refs/heads/$base" '$2 == r { print $1 }')
-  rhead=$(printf '%s\n' "$refs" | awk -v r="refs/pull/$pr/head" '$2 == r { print $1 }')
-  [ -n "$new" ] && [ -n "$rhead" ] || { MC_MSG="cannot read $base and pull request $pr from origin: try again, or the user merges."; return 1; }
+  prj=$($t gh pr view "$pr" -R "${MC_KEY//+//}" --json baseRefName,headRefOid </dev/null 2>/dev/null); rc=$?
+  case $rc in 126|127) MC_MSG="the merge check needs the gh command to read the pull request, and it cannot run: install it, or the user merges."; return 1 ;; esac
+  [ "$rc" = 0 ] && json_fields "$prj" baseRefName headRefOid && [ -n "${JF[0]}" ] && [ -n "${JF[1]}" ] ||
+    { MC_MSG="cannot read pull request $pr with gh (does it exist, is gh signed in to ${MC_KEY%%+*}?): try again, or the user merges."; return 1; }
+  rhead=${JF[1]}
+  [ "${JF[0]}" = "$base" ] || { MC_MSG="pull request $pr targets ${JF[0]}, not $base: only the user merges into another branch."; return 1; }
+  new=$($t git -C "$top" ls-remote origin "refs/heads/$base" 2>/dev/null | awk -v r="refs/heads/$base" '$2 == r { print $1 }')
+  [ -n "$new" ] || { MC_MSG="cannot read $base from origin: try again, or the user merges."; return 1; }
   head=$(git -C "$top" rev-parse --verify -q 'HEAD^{commit}') && tree=$(git -C "$top" rev-parse --verify -q 'HEAD^{tree}') || { MC_MSG="cannot read HEAD."; return 1; }
   [ "$rhead" = "$head" ] || { MC_MSG="pull request $pr is at ${rhead:0:12}, this checkout at ${head:0:12}: merge from the pull request's own checkout, with everything pushed."; return 1; }
   git -C "$top" merge-base --is-ancestor "$new" HEAD 2>/dev/null || { MC_MSG="the branch does not contain the newest $base (${new:0:12}): fetch, rebase, run the gate again and push."; return 1; }
   gate=$(gc_gate_dir "$top") && [ -n "$gate" ] || { MC_MSG="cannot find the gate folder."; return 1; }
   [ -f "$gate/last-pass.$head.json" ] || [ -f "$gate/last-pass.tree-$tree.json" ] || { MC_MSG="no passed gate for exactly this commit: run cct-gate on it, then merge."; return 1; }
   id=$(mc_change_id "$top" "$new" HEAD) && [ -n "$id" ] || { MC_MSG="cannot read the change of this branch against $base."; return 1; }
-  [ -f "$gate/review.$id" ] || { MC_MSG="no approving review for this change: have cct:code-reviewer review ${head:0:12} (its report must hold \`Reviewed: <full commit id>\` and no critical or warning finding), then merge."; return 1; }
-  files=$(git -C "$top" -c core.quotepath=off diff --no-renames --name-only "$new" HEAD 2>/dev/null) && [ -n "$files" ] || { MC_MSG="cannot read the changed files."; return 1; }
+  [ -f "$gate/review.$id" ] || { MC_MSG="no approving review for this change: have cct:code-reviewer review ${head:0:12} (its report must hold the line \`Approved: <full commit id>\`), then merge."; return 1; }
+  files=$(git -C "$top" -c core.quotepath=off diff --no-renames --ignore-submodules=none --name-only "$new" HEAD 2>/dev/null) && [ -n "$files" ] || { MC_MSG="cannot read the changed files."; return 1; }
   # the trunk's own list: a pull request cannot shorten it
-  extra=$(git -C "$top" show "$new:PROJECT_CONTEXT.md" 2>/dev/null | tr -d '\r`' | sed -n 's/^[-*[:space:]]*\*\*Always ask paths\*\*:[[:space:]]*//p' | sed 's/<!--.*//;s/,/ /g' | head -1)
-  [ "${extra%% *}" = none ] && extra=""
+  extra=$(mc_extra "$top" "$new") || { MC_MSG="\`**Always ask paths**\` in PROJECT_CONTEXT.md on $base is empty or holds an entry that is not a plain relative path (letters, digits, . _ / -): the user corrects it (\`none\` = no extra paths), or merges."; return 1; }
   while IFS= read -r f; do
     if mc_ask_path "$f" "$extra"; then MC_MSG="this pull request changes $f, which always goes to the user: ask the user to merge it."; return 1; fi
   done <<< "$files"
