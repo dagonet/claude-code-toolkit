@@ -64,7 +64,7 @@ Look-up reference, not a read-through — load on demand (`CLAUDE.md` -> *Sessio
 
 ### What is a workstream?
 
-An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> Developer merges PR`. Each operates autonomously — no shared reviewer/tester bottleneck.
+An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> merge`. Each is autonomous; no shared reviewer or tester.
 
 ## Mode Behavior Table
 
@@ -203,24 +203,21 @@ See `PROJECT_CONTEXT.md` for the worktree base path; see Mode Behavior Table for
 
 ## Merge Protocol
 
-After review and testing pass, the developer executes the merge — git/GitHub MCP tools are listed explicitly in its `tools:` frontmatter (`cct:coder`/language coders/`general-purpose`).
+With merge consent (the user types `/cct:merges on`), the developer merges after review and test. Without it, or on an always-ask path, the user merges.
 
-### Steps (Developer-executed)
+### Steps
 
 ```
 1. Pull latest main into the worktree (`git pull --rebase origin main`).
 2. Conflicts: resolve (prefer both changes), reformat, rebuild+retest (0 errors,
    0 new failures), commit the resolution, force-push. >10 files or >100 lines:
    message the PO to (a) guide, (b) defer, or (c) re-spawn architect.
-3. Verify CI via gh_workflow_list after push (open the PR first — a bare branch
-   push produces no run); fix before merging if it fails.
-4. Run the gate on the rebased head: `cct-gate` (or `cct-gate <absolute worktree path>`
-   from any directory, so no wrapper script is needed) writes
-   the gate artifact for the work tree's HEAD (the current directory, or the one given) — the ONLY accepted green.
-   The plugin's `gate-before-merge` hook blocks
-   merge tools without a fresh, matching artifact (< 60 min) unless
-   PROJECT_CONTEXT.md's **Gate** field is unset.
-5. Squash-merge via GitHub MCP; verify it succeeded.
+3. Open the PR, check CI with gh_workflow_list; fix failures.
+4. Gate the rebased head: `cct-gate` (or `cct-gate <absolute worktree path>`); its
+   artifact is the ONLY accepted green. `cct:code-reviewer` must have approved this
+   change (T1 too).
+5. Squash-merge with `merge_pull_request` (GitHub MCP) from the PR's checkout, all
+   pushed; verify. Never `gh` or auto-merge.
 6. Remove the worktree, delete the local and remote branch, notify the PO.
 ```
 
@@ -248,7 +245,7 @@ T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T
 
 ## Rules
 
-1. **No direct pushes to main** — everything through PRs, including T1 (one coder: branch -> fix -> gate -> PR -> self-merge). No exceptions.
+1. **No direct pushes to main** — everything through PRs, including T1 (one coder: branch -> fix -> gate -> PR -> Merge Protocol). No exceptions.
 2. **One task per developer, one worktree** — see Git Worktrees → Rules.
 3. **Max parallel workstreams** — see Git Worktrees → Rules.
 4. **Architect reviews BEFORE development** (T4).
@@ -274,7 +271,7 @@ T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T
   2. A **background** agent reports via the completion notification. Check once (or `ListAgents`); past budget with no completion, treat as failed.
   3. Verify actual state via `git log`/`git status`/`list_pull_requests` — never trust the agent's last claim.
   4. Count it as one strike toward the 3-cycle escalation, re-dispatch with a TIGHTER brief. **Never self-perform the failed agent's work.**
-  5. **Dead-coder merge handoff**: a pushed branch with an open PR gets a FRESH coder (PR URL, branch, worktree path) to rebase, re-gate, and merge — the PO never finishes merges by hand.
+  5. **Dead-coder merge handoff**: a pushed branch with an open PR gets a FRESH coder (PR URL, branch, worktree path) to rebase, re-gate, and merge or hand to the user — the PO never merges by hand.
   6. **Report agents**: their report IS the deliverable — none means a failed run, re-dispatch citing the mandate. The plugin's `enforce-agent-contract` hook catches coder/reviewer cases mechanically.
   7. If `cct-learning` is installed, its `retro-ledger` hook records repeated failures and replays them at session start — fix the cause, not the symptom.
 

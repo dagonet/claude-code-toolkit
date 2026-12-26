@@ -212,6 +212,26 @@ Three hooks, one rule: every pull request names a backlog item. See the three ro
 - **The follow-ups note** (`hooks/agent-result-notes.sh`) fires on a reviewer or tester report with a `Follow-ups:` block followed at once by a `- ` line; a blank line between the two breaks the block.
 - **Counters.** `scripts/self-review-count.py` counts `backlog_item_none` (commit and PR texts that carry an `Item: none` line; a lower bound, since `-F`/`--body-file` texts are not visible), `backlog_refusals` (`<mode>/<reason>`: the mode is read from the code path that prints the refusal, `file` or `issue`, and is `other` where a text can come from either mode or before the mode is known) and `followups` (reviewer or tester results with a non-empty block). Counts only; no refusal, commit or report text is stored.
 
+## Merge consent (v7.4.0)
+
+Type `/cct:merges status` in the project. It names the project and says whether consent is on. A refused agent merge says why:
+
+| Refusal says | It means | Do this |
+|---|---|---|
+| no merge consent | the switch is off on this machine | merge yourself, or type `/cct:merges on` |
+| no usable origin address | the project cannot be identified | set `origin` |
+| `origin/HEAD` is not set | the trunk is unknown | `git remote set-head origin -a` |
+| cannot read from origin, or the base | no network, or `gh` is missing or signed out | `gh auth status`, then retry |
+| not the trunk | the pull request targets another branch | retarget it, or merge yourself |
+| another repository, or another commit | wrong checkout, or unpushed work | merge from the pull request's checkout, all pushed |
+| does not contain the newest trunk | the trunk moved | rebase, gate, push |
+| no passed gate | this exact commit was not tested | `cct-gate` |
+| no approving review | the reviewer has not approved this change | run `cct:code-reviewer` on it |
+| always goes to the user | an always-ask path changed | merge yourself |
+| `gh` merge, `--admin` or auto-merge | agents may not use these | use `merge_pull_request` |
+
+The backlog item refusals are under [Backlog discipline](#backlog-discipline-v700).
+
 ## Codex (v7.3.0)
 
 The guards also run under OpenAI Codex. Two rows join the Hooks table in `docs/architecture.md`:
