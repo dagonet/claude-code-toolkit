@@ -6490,6 +6490,9 @@ fi
 
 #@part 4
 H=plugins/cct-guards/hooks/read-size-gate.sh
+# The state the range above leaves in A6FEATCO (a branch and a fresh artifact): MC_CWD rows rely on it.
+git -C "$A6FEATCO" branch feature/y >/dev/null 2>&1
+writeartifact "$A6FEATCO" "$(git -C "$A6FEATCO" rev-parse HEAD)"
 # ===========================================================================
 # v2.2.0 PR15 (B): the optional **Protected branches**: PROJECT_CONTEXT.md field
 # ===========================================================================

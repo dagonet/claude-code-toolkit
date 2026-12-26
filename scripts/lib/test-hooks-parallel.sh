@@ -56,18 +56,18 @@ hp_run() { # <suite script> <jobs> -- returns the suite's exit code
   cat "$d/foot" >> "$d/joined"
   cmp -s "$d/suite" "$d/joined" || { echo "test-hooks.sh: the parts do not add up to the suite" >&2; return 1; }
 
-  set -m # job control: a process group per part, for hp_kill
   n=1
   while [ "$n" -le "$count" ]; do
     while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do sleep 1; done
     mkdir "$d/tmp$n"
     cat "$d/pre" "$d/body$n" "$d/foot" > "$d/part$n.sh"
+    set -m # job control for this launch only: the part leads a process group (hp_kill)
     env -u RUN_GATE_ACTIVE TEST_HOOKS_PART="$n" TEST_HOOKS_TALLY="$d/tally$n" TMPDIR="$d/tmp$n" \
       "${BASH:-bash}" "$d/part$n.sh" < /dev/null > "$d/out$n" 2> "$d/err$n" &
     HP_PIDS="$HP_PIDS $!"
+    set +m
     n=$((n + 1))
   done
-  set +m
 
   n=1
   for pid in $HP_PIDS; do
