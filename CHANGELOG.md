@@ -1,5 +1,59 @@
 # Changelog
 
+## v7.5.0 — 2026-12-26
+
+Minor. The backlog follows your goal: type `/goal`, and the next task is the one that brings it closer. Backlog item: B-44. [Design](docs/plans/2026-12-26-backlog-goal-design.md) and [plan](docs/plans/2026-12-26-backlog-goal-plan.md).
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Template files changed, but no manifest, ownership or server rule did. The sync server needs no reinstall.
+
+### Added
+- **A third place for the backlog: `open-brain`,** beside GitHub issues and the project file. One set of rules: five states, priorities 1 to 5.
+- **The goal.** A typed `/goal <text>` tells the agent to record it, derive the items and sort them. [How it works](README.md#a-backlog-that-follows-your-goal).
+- **`hooks/backlog-finish.sh`:** after a merge by an agent, open-brain items are set to `done`. You merged on the website? Tell the agent, and it finishes the item.
+- **`hooks/lib/backlog.sh`:** one reader for all three places.
+- **`**Backlog project**`,** an optional field in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#task-source-and-backlog-project)).
+
+### Changed
+- **The session line** is the same for all three places: goal, items per state, next item, what is wrong. It replaces the untriaged counts ([fields](docs/verification.md#the-session-line)).
+- **The item check** knows open-brain: a trailer `Item: <id>`, for an existing, unfinished item.
+- **GitHub merges** are checked too: the merge must close an open issue, or the body say `Item: none`, and it must not close the goal ([refusals](docs/verification.md#refusals-of-the-item-check)).
+- `AGENT_TEAM.md`: new *Backlog* rules and mode table. `skills/sprint` follows them.
+- The follow-ups note asks for priority 4, unless an item brings the goal closer or is urgent.
+- The self-review counter counts the new refusals.
+
+### Fixed
+- **The GitHub MCP tools that write to a branch are guarded** (B-47): `push_files`, `create_or_update_file` and `delete_file`, from any server, are refused on a protected branch, like a push, and when they name no branch. This closes the v7.4.0 known gap for these tools; `gh api` stays unguarded.
+
+### Known gaps
+- The guard for the GitHub write tools does not see `update_pull_request_branch`, nor the trunk of another repository that is not called main or master.
+- A project that still registers `no-push-main` itself (templates before v5) keeps its old matcher: sync it.
+- The project file is right only after a merge. It suits small projects.
+- An issue's author can still change the title of a labelled issue. It may then appear as the next item.
+- A typed `/goal` in Codex is not measured, so the goal note does not run there. `backlog-finish` does not run there either.
+- The time limit on `gh` and `brain` (`timeout`) cannot stop a child process that ignores it.
+- open-brain needs its version with short numbers (`T-12`, dagonet/open-brain#139). With an older one an item is named by its full id.
+
+### Downstream migration
+**Nothing moves by itself. Your items stay where they are.**
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.5.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project.
+3. GitHub projects: the labels are `goal`, `in progress`, `waiting`, and `priority:1`, `priority:2`, `priority:3`, `priority:4`, `priority:5`.
+   Agents create a missing label when an item first needs it. Until you label them, open issues count as without priority.
+
+**To change a project's place,** in three steps:
+1. Set `**Task source**` in `PROJECT_CONTEXT.md` (and `**Backlog project**` for open-brain, if the name differs).
+2. Move the open items by hand.
+3. Delete them in the old place.
+
+### Measured
+On c5f4e50, on the Linux server; the commit after it changes only documents.
+- **`scripts/test-hooks-parser-matrix.sh`, 688 s:** node 8444, 0, 6; python3 7874, 0, 517; jq 7589, 0, 800 (passed, failed, skipped).
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **Reviews:** three parts, then the whole. Each part was sent back once; the last verdict is `Approved`.
+- **Not run:** Windows, and a live session with `/goal`. Both follow after the installation.
+- **Self-review:** one report for v7.4.0 to v7.7.0, with v7.7.0.
+
 ## v7.4.0 — 2026-12-26
 
 Minor. Agents can now merge a pull request without you, in projects where you allow it. Backlog items: B-43, B-41. [Design](docs/plans/2026-12-26-merge-consent-design.md) and [plan](docs/plans/2026-12-26-merge-consent-plan.md).

@@ -21,7 +21,7 @@
 #
 # Backlog discipline, v6.3: rule anr_followups -- a reviewer/tester report (cct:code-reviewer, code-reviewer,
 # cct:tester, tester) holding a `Follow-ups:` line followed by at least one `- ` line gets the note
-# "Add these follow-ups to the backlog as untriaged items." The item text is never quoted. Foreground spawns
+# "Add these follow-ups to the backlog: priority 4, unless one brings the goal closer or is urgent." The item text is never quoted. Foreground spawns
 # only: a background spawn fires at launch with no report. The rules are disjoint by type (step-up excludes
 # code-reviewer and tester), so the join is not reachable today.
 lib="$(dirname "$0")/lib/json.sh"
@@ -119,7 +119,7 @@ anr_followups() {
   txt=$(anr_text | tr -d '\r')
   [ -n "$txt" ] || return 0
   printf '%s\n' "$txt" | awk '/^Follow-ups:$/ { h = 1; next } h && /^- / { f = 1; exit } { h = 0 } END { exit !f }' || return 0
-  printf '%s' "Add these follow-ups to the backlog as untriaged items."
+  printf '%s' "Add these follow-ups to the backlog: priority 4, unless one brings the goal closer or is urgent."
 }
 
 ANR_JSON=$(cat)

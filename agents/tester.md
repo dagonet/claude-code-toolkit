@@ -81,7 +81,7 @@ Post findings directly via `mcp__MCP_DOCKER__add_issue_comment` (use the PR numb
 {any issues found, using severity format below}
 ```
 
-The report may end with one optional `Follow-ups:` block, for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. Omit it when there is nothing. The orchestrator adds each item to the backlog as untriaged.
+The report may end with one optional `Follow-ups:` block, for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. Omit it when there is nothing. The orchestrator adds each item to the backlog, with priority 4 unless it brings the goal closer or is urgent.
 
 For individual findings:
 ```
@@ -109,7 +109,7 @@ When all acceptance criteria pass and no critical/major findings remain:
 - Max 3 fix cycles per issue, then escalate to PO
 - Post findings directly to the PR via `mcp__MCP_DOCKER__add_issue_comment`. Also return findings in your final response for PO visibility.
 - Use the GitHub MCP tools listed in your `tools:` frontmatter for PR/issue interaction. For operations not in your tool list, return findings to the PO.
-- Always read `PROJECT_STATE.md` and the GitHub issue before starting verification
+- Always read `PROJECT_STATE.md` and the work item (GitHub issue or backlog item) before starting verification
 
 **Subagent reporting (HARD REQUIREMENT):** your final message IS the deliverable — end your run with the full report in it. There is no side channel: a run that ends without a report is treated as failed and re-dispatched.
 

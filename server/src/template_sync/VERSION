@@ -1,2 +1,2 @@
-7.4.0
-v7.4.0: merge consent per project: after you type /cct:merges on, agents merge pull requests alone when the gate, the review and the trunk check pass; gh merges by agents end
+7.5.0
+v7.5.0: the backlog follows your /goal: open-brain, GitHub issues or the project file, one set of rules, and one line at session start says what is next

@@ -110,7 +110,7 @@ Your final message MUST be one of:
 1. A findings list in the format above — every finding carries a **Severity** tag (critical | warning | suggestion) and a `file:line` locator; or
 2. The single word `clean` — meaning you completed the full review and found nothing to report.
 
-Either form may end with one optional block for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. The orchestrator adds each item to the backlog as untriaged.
+Either form may end with one optional block for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. The orchestrator adds each item to the backlog, with priority 4 unless it brings the goal closer or is urgent.
 
 State the verdict on at most one line, `Approved: <id>` or `Not approved: <id>`, where `<id>` is the full 40-character id of the commit you were asked to review and nothing follows it. A merge needs the approval on record.
 - `Approved:` only when you read its whole change against the trunk (`git diff origin/<trunk>...<commit>`) and have no critical or warning finding.

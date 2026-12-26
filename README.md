@@ -93,6 +93,42 @@ flowchart LR
 
 Agents merge only with the GitHub MCP tool `merge_pull_request`. Every `gh` merge and every auto-merge is refused, also with `.claude/git-guard-off`. The check needs the `gh` CLI signed in. Codex has no such command, so agents there never merge. If a merge is refused, see [`docs/verification.md`](docs/verification.md#merge-consent-v740).
 
+### A backlog that follows your goal
+
+Type `/goal` and what you want, in a project set up from the templates:
+
+```
+/goal Ship the pit stop planner before the season starts
+```
+
+The agent records the goal, adds the items it needs and sorts the open ones by priority.
+
+```mermaid
+flowchart LR
+  G["You type /goal"] --> S["Agent records it,<br/>sorts the items"]
+  S --> N["Next item:<br/>highest priority"]
+  N --> D["Work, merge,<br/>done with evidence"]
+  D --> Q{"Goal reached?"}
+  Q -->|"no"| N
+  Q -->|"yes"| R["Report, then stop"]
+```
+
+**Three places.** You choose one per project with `**Task source**` in `PROJECT_CONTEXT.md`:
+
+| Value | The backlog is | Good for |
+|---|---|---|
+| `plan-files` (default) | `PROJECT_STATE.md` | small projects; it is right only after a merge |
+| `github-issues` | the repository's issues | work others should see |
+| `open-brain` | your open-brain tasks | people who already run open-brain |
+
+**One line at every session start** says where you are:
+
+```
+goal: Ship the pit stop planner | 12 open, 2 in progress, 1 waiting | next: B-12 [p1] Pit stop rule | check: 3 without priority
+```
+
+[Each part explained](docs/verification.md#the-session-line). [The fields](docs/templates.md#task-source-and-backlog-project). The `/goal` note does not run in Codex yet.
+
 ### Project templates
 
 Six variants give a project its instructions, workflow, tool permissions and build gate: `general`, `dotnet`, `dotnet-maui`, `rust-tauri`, `java`, `python`.
@@ -112,7 +148,7 @@ Without `node`, six hooks do nothing: delegation, read-size capping and the Bash
 In Claude Code, once per machine (the same on Windows, macOS and Linux), then restart the session:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.4.0
+/plugin marketplace add dagonet/claude-code-toolkit#v7.5.0
 /plugin install cct@dagonet
 ```
 
@@ -123,7 +159,7 @@ Its `settings.json` needs merging, not copying: see [`user-level-reference/READM
 - **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (see [Optional: OpenAI Codex](#optional-openai-codex)).
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
-  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.4.0 && claude plugin install cct@dagonet`
+  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.5.0 && claude plugin install cct@dagonet`
   To add MCP server plugins (next section), install `uv` first and append `&& claude plugin install <name>@dagonet` for each. `uv` is present in cloud sessions, and PyPI and GitHub are reachable from them.
 - **Moving to a new release:** a pinned install does not advance by itself: `claude plugin marketplace update` and `claude plugin update cct@dagonet` leave it where it is.
   Note every `@dagonet` plugin in `claude plugin list`, run `claude plugin marketplace remove dagonet` (this uninstalls `cct` and every other `@dagonet` plugin), add the new `#tag` the same way, run `claude plugin install cct@dagonet`, then reinstall each noted plugin by name (details: [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md), *Later releases*)

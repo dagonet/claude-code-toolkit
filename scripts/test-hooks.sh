@@ -636,6 +636,68 @@ check "bare push while on main"          "$H" 2 "$(mkjson Bash 'git push' "$MAIN
 check "PowerShell push origin main"      "$H" 2 "$(mkjson PowerShell 'git push origin main' "$FEATREPO")"
 check "push after a ; separator"         "$H" 2 "$(mkjson Bash 'echo hi; git push origin main' "$FEATREPO")"
 
+# B-47: the GitHub MCP tools that write to a branch directly (push_files, create_or_update_file, delete_file).
+mkw() { # <tool_name> <cwd> <tool_input members, JSON> -> an MCP write payload
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{%s},"cwd":"%s"}\n' \
+    "$(jesc "$1")" "$3" "$(jesc "$2")"
+}
+mkwb() { # <tool_name> <cwd> <branch> [owner] [repo]
+  mkw "$1" "$2" "\"owner\":\"${4-Own}\",\"repo\":\"${5-Proj}\",\"branch\":\"$3\""
+}
+B47OWN=$(mkrepo b47own feature/x)   # origin Own/Proj, its own list: develop
+git -C "$B47OWN" remote add origin https://github.com/Own/Proj.git
+printf -- '- **Protected branches**: develop\n' > "$B47OWN/PROJECT_CONTEXT.md"
+B47NONE=$(mkrepo b47none main)      # origin Own/Proj, list: none
+git -C "$B47NONE" remote add origin git@github.com:Own/Proj.git
+printf -- '- **Protected branches**: none\n' > "$B47NONE/PROJECT_CONTEXT.md"
+B47PF=mcp__MCP_DOCKER__push_files
+for b47_t in push_files create_or_update_file delete_file; do
+  b47_n=mcp__MCP_DOCKER__$b47_t
+  check "B-47: $b47_t to main refused"        "$H" 2 "$(mkwb "$b47_n" "$FEATREPO" main)"
+  check "B-47: $b47_t to a feature branch"    "$H" 0 "$(mkwb "$b47_n" "$FEATREPO" feature/x)"
+  check "B-47: $b47_t without a branch"       "$H" 2 "$(mkw "$b47_n" "$FEATREPO" '"owner":"Own","repo":"Proj"')"
+done
+check "B-47: master refused"                  "$H" 2 "$(mkwb $B47PF "$FEATREPO" master)"
+check "B-47: refs/heads/main refused"         "$H" 2 "$(mkwb $B47PF "$FEATREPO" refs/heads/main)"
+check "B-47: heads/main refused"              "$H" 2 "$(mkwb $B47PF "$FEATREPO" heads/main)"
+check "B-47: Main passes (case, as a push)"   "$H" 0 "$(mkwb $B47PF "$FEATREPO" Main)"
+check "B-47: feature/main passes"             "$H" 0 "$(mkwb $B47PF "$FEATREPO" feature/main)"
+check "B-47: empty branch refused"            "$H" 2 "$(mkwb $B47PF "$FEATREPO" '')"
+check "B-47: blank branch refused"            "$H" 2 "$(mkwb $B47PF "$FEATREPO" '   ')"
+check "B-47: object branch refused"           "$H" 2 "$(mkw $B47PF "$FEATREPO" '"branch":{"name":"x"}')"
+check "B-47: own list, develop refused"       "$H" 2 "$(mkwb $B47PF "$B47OWN" develop)"
+check "B-47: own list, main passes"           "$H" 0 "$(mkwb $B47PF "$B47OWN" main)"
+check "B-47: own repo in other letter case"   "$H" 0 "$(mkwb $B47PF "$B47OWN" main own PROJ)"
+check "B-47: another repo, main refused"      "$H" 2 "$(mkwb $B47PF "$B47OWN" main Other Lib)"
+check "B-47: another repo, master refused"    "$H" 2 "$(mkwb $B47PF "$B47NONE" master Other Lib)"
+check "B-47: another repo, the own list counts too (a fork's upstream)" "$H" 2 "$(mkwb $B47PF "$B47OWN" develop Other Lib)"
+check "B-47: another repo, a feature branch passes" "$H" 0 "$(mkwb $B47PF "$B47OWN" feature/x Other Lib)"
+check "B-47: no owner, main still refused"    "$H" 2 "$(mkw $B47PF "$B47OWN" '"branch":"main"')"
+check "B-47: no owner, own list still counts" "$H" 2 "$(mkw $B47PF "$B47OWN" '"branch":"develop"')"
+check "B-47: list none, own main passes"      "$H" 0 "$(mkwb $B47PF "$B47NONE" main)"
+check "B-47: list none, no branch refused"    "$H" 2 "$(mkwb $B47PF "$B47NONE" '')"
+check "B-47: second server name"              "$H" 2 "$(mkwb mcp__plugin_github_github__delete_file "$FEATREPO" main)"
+check "B-47: codex spelling, main refused"    "$H" 2 "$(cxj "$(mkwb mcp__github__push_files "$FEATREPO" main)")"
+check "B-47: codex spelling, branch passes"   "$H" 0 "$(cxj "$(mkwb mcp__github__push_files "$FEATREPO" feature/x)")"
+check "B-47: a file server's delete_file passes" "$H" 0 "$(mkw mcp__filesystem__delete_file "$FEATREPO" '"path":"/tmp/x"')"
+check "B-47: owner alone is a GitHub call"    "$H" 2 "$(mkw mcp__filesystem__delete_file "$FEATREPO" '"path":"x","owner":"Own"')"
+check "B-47: another tool passes"             "$H" 0 "$(mkwb mcp__MCP_DOCKER__get_file_contents "$FEATREPO" main)"
+check_msg "B-47: the refusal says what to do" "$ROOT/$H" 2 "$(mkwb $B47PF "$FEATREPO" main)" \
+  "the protected branch 'main': commit on a branch and open a pull request"
+mkdir -p "$B47OWN/.claude" && : > "$B47OWN/.claude/git-guard-off"
+check "B-47: kill switch opens it"            "$H" 0 "$(mkwb $B47PF "$B47OWN" develop)"
+rm -f "$B47OWN/.claude/git-guard-off"
+# the registrations: each tool of any server reaches the hook, a neighbour does not
+for b47_f in hooks/hooks.json .claude/settings.json; do
+  b47_m=$(grep -m1 '__push_files' "$ROOT/$b47_f" | sed -e 's/^.*"matcher": *"//' -e 's/".*$//')
+  for b47_t in mcp__MCP_DOCKER__push_files mcp__github__create_or_update_file mcp__github_tools__delete_file \
+               mcp__MCP_DOCKER__get_file_contents mcp__MCP_DOCKER__merge_pull_request; do
+    case $b47_t in *__get_file_contents|*__merge_pull_request) b47_w=nomatch ;; *) b47_w=match ;; esac
+    if [ -n "$b47_m" ] && printf '%s' "$b47_t" | grep -Eq "^($b47_m)\$"; then b47_g=match; else b47_g=nomatch; fi
+    expect "$b47_f write matcher: $b47_t" "$b47_w" "$b47_g"
+  done
+done
+
 # v4.1.2 spec §1 -- backslash-newline continuations are ONE shell line (POSIX
 # deletes the pair). Every reader of the command text joins them ONCE at the
 # origin (gc_read, via cmd_join_continuations in lib/json.sh). Fixture files
@@ -14144,7 +14206,7 @@ anr_run "empty payload: no output"         "" ''
 # at least one "- " line gets one fixed note (the item text is never quoted). Types: cct:code-reviewer|code-reviewer|cct:tester|tester.
 # The two rules are disjoint by type (step-up excludes code-reviewer and tester), so no payload makes both fire:
 # the single-space join of the two notes in one additionalContext cannot be pinned by a row.
-ANR_FU_NOTE='{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Add these follow-ups to the backlog as untriaged items."}}'
+ANR_FU_NOTE='{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Add these follow-ups to the backlog: priority 4, unless one brings the goal closer or is urgent."}}'
 anr_run "reviewer clean + Follow-ups block: the note (item text not quoted)" "$ANR_FU_NOTE" "$(anr_payload cct:code-reviewer sonnet completed - 'clean\nFollow-ups:\n- rename the helper (secret-token-xyz)\n- add a docs line')"
 anr_run "bare code-reviewer type: the note"             "$ANR_FU_NOTE" "$(anr_payload code-reviewer sonnet completed - 'clean\nFollow-ups:\n- one')"
 anr_run "cct:tester with a block: the note"             "$ANR_FU_NOTE" "$(anr_payload cct:tester sonnet completed - '**Verdict**: PASS\n\nFollow-ups:\n- flaky retry in suite B')"
@@ -14205,6 +14267,9 @@ BIC_TRAILER='feat: work\n\nbody line\n\nItem: none\nCo-Authored-By: T <t@t.t>\n'
 # https://github.com/o/r (the key and the owner/repo of every payload) and insteadOf sends git to a local bare one.
 # The pull requests come from a gh stand-in on PATH: it answers the one exact call the check makes with $MC_GH/<n>.json
 # and fails on anything else, so a wrong -R or field list goes red. The files belong to the last mc_pr repository.
+# Its --jq program runs with the host's jq; without one the file itself is the answer (no row there needs the issues).
+# It also answers `issue view <n>` (its --jq program on $MC_GH/issue-<n>.json; the file DOWN = no connection) and the
+# commit list of a pull request ($MC_GH/commits-<n>).
 BIC_HOME_WAS=${HOME:-}
 export HOME="$TMPROOT/mc-home"; mkdir -p "$HOME"
 MC_CONSENT="$HOME/.claude/cct/merge-consent/github.com+o+r"
@@ -14212,7 +14277,17 @@ mc_consent() { mkdir -p "${MC_CONSENT%/*}"; : > "$MC_CONSENT"; }
 mc_gatedir() { ( . "$ROOT/hooks/lib/git-cmd.sh"; gc_gate_dir "$1" ); } # <repo>
 mc_id() { ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$1" refs/remotes/origin/main HEAD ); } # <repo>
 MC_GH="$TMPROOT/mc-gh"; mkdir -p "$MC_GH"
-printf '#!/bin/sh\n[ "$*" = "pr view $3 -R github.com/o/r --json baseRefName,headRefOid" ] || exit 1\ncat "%s/$3.json" 2>/dev/null\n' "$MC_GH" > "$MC_GH/gh"
+printf '%s\n' '#!/bin/sh' "d='$MC_GH'" \
+  'case "$*" in' \
+  '  "pr view $3 -R github.com/o/r --json baseRefName,headRefOid,body,url,closingIssuesReferences --jq "*)' \
+  '    if command -v jq >/dev/null 2>&1; then exec jq -c "$9" "$d/$3.json" 2>/dev/null; else cat "$d/$3.json" 2>/dev/null; fi ;;' \
+  '  "pr view $3 --json commits --jq .commits[].oid -R github.com/o/r") cat "$d/commits-$3" 2>/dev/null ;;' \
+  '  "issue view $3 --json state,title,labels,url --jq "*" -R github.com/o/r")' \
+  '    [ -f "$d/issue-$3.json" ] || { echo "GraphQL: Could not resolve to an issue or pull request" >&2; exit 1; }' \
+  '    [ "$(cat "$d/issue-$3.json")" != DOWN ] || { echo "error connecting" >&2; exit 1; }' \
+  '    exec jq -r "$7" "$d/issue-$3.json" ;;' \
+  '  *) echo "unexpected gh $*" >&2; exit 9 ;;' \
+  'esac' > "$MC_GH/gh"
 chmod +x "$MC_GH/gh"
 BIC_PATH_WAS=$PATH
 export PATH="$MC_GH:$PATH"
@@ -14226,7 +14301,7 @@ mc_origin() { # <repo> [origin address] -- a bare origin holding main
 }
 mc_pr() { # <repo> [base] -- pull requests 1, 5 and 7 are at HEAD and target <base>
   local n
-  for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s"}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" > "$MC_GH/$n.json"; done
+  for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s","body":"%s","url":"https://github.com/O/r/pull/%s","closingIssuesReferences":[%s]}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" "${MC_BODY_JSON-Item: none}" "$n" "${MC_REFS_JSON-}" > "$MC_GH/$n.json"; done
 }
 mc_gate() { local d h; d=$(mc_gatedir "$1"); h=$(git -C "$1" rev-parse HEAD); mkdir -p "$d"; printf '{"sha":"%s"}\n' "$h" > "$d/last-pass.$h.json"; }
 mc_review() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/review.$(mc_id "$1")"; }
@@ -14346,6 +14421,9 @@ BIC_R=$(bic_mk bic-mx "\`plan-files\` and more" full originhead)
 check_msg "backlog-item-check: Task source with trailing words: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "Task source"
 BIC_R=$(bic_mk bic-mb "github-issues  " bare originhead)
 check_nomsg "backlog-item-check: Task source without backticks, trailing spaces: issue mode" "$BIC_HOOK" 0 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "BLOCKED"
+BIC_R=$(bic_mk bic-ob '`open-brain`' full originhead)
+bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
+check_msg "backlog-item-check: Task source open-brain is a mode: a closing keyword is no item there" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "names its open-brain item"
 
 # kill switch, unknown tool, stray Bash, bad payload
 BIC_R=$(bic_mk bic-ks "\`plan-files\`" full originhead)
@@ -14709,9 +14787,10 @@ rm -f "${MC_CONSENT%/*}/github.com+g+o+r"; mc_origin "$MC_R"
 # the pull request as GitHub has it: base and head
 mc_pr "$MC_R" release
 mc_no "a pull request that targets another branch: refused" "$(mc_m "$MC_R")" "targets release, not main"
-printf '{"headRefOid":"%s"}\n' "$(git -C "$MC_R" rev-parse HEAD)" > "$MC_GH/7.json"
+MC_REST='"body":"Item: none","url":"https://github.com/O/r/pull/7","closingIssuesReferences":[]'
+printf '{"headRefOid":"%s",%s}\n' "$(git -C "$MC_R" rev-parse HEAD)" "$MC_REST" > "$MC_GH/7.json"
 mc_no "an answer without a base: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
-printf '{"baseRefName":"main"}\n' > "$MC_GH/7.json"
+printf '{"baseRefName":"main",%s}\n' "$MC_REST" > "$MC_GH/7.json"
 mc_no "an answer without a head: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
 printf 'not json\n' > "$MC_GH/7.json"
 mc_no "an unreadable answer: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
@@ -14920,6 +14999,190 @@ check_msg "mc: missing library: a merge is refused" "$MC_NL/hooks/backlog-item-c
 check_nomsg "mc: missing library: a create does not need it" "$MC_NL/hooks/backlog-item-check.sh" 0 "$(bic_create "$MC_R" feat main -)" "BLOCKED"
 printf 'mc_broken() { :; }\n' > "$MC_NL/hooks/lib/merge-consent.sh"
 check_msg "mc: corrupt library: a merge is refused" "$MC_NL/hooks/backlog-item-check.sh" 2 "$(mc_m "$MC_R")" "present but corrupt"
+BIC_NB="$TMPROOT/bic-nobacklog"; mkdir -p "$BIC_NB"; cp -r "$ROOT/hooks" "$BIC_NB/hooks"; rm -f "$BIC_NB/hooks/lib/backlog.sh"
+check_msg "backlog-item-check: lib/backlog.sh missing: a create is refused" "$BIC_NB/hooks/backlog-item-check.sh" 2 "$(bic_create "$MC_R" feat main -)" "backlog.sh missing"
+# ---- B-44: a pull request names its item and a merge finishes it (open-brain trailers, issue bodies at merge,
+# hooks/backlog-finish.sh). Still inside the merge consent environment above. brain is a stand-in that fails on any
+# call it does not expect; no row reaches a real server.
+echo "=== backlog items of a pull request: open-brain, issue merge, backlog-finish.sh ==="
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+BI_U1=11111111-1111-1111-1111-111111111111
+BI_U2=22222222-2222-2222-2222-222222222222
+BI_U3=33333333-3333-3333-3333-333333333333
+BI_U4=44444444-4444-4444-4444-444444444444
+BI_TASKS="$MC_GH/tasks.json"
+printf '[%s,%s,%s,%s]' \
+  '{"id":"'$BI_U1'","number":12,"title":"Twelve","status":"open","created_at":"2026-12-01"}' \
+  '{"id":"'$BI_U2'","number":13,"title":"Thirteen","status":"in_progress","created_at":"2026-12-02"}' \
+  '{"id":"'$BI_U3'","number":3,"title":"Three","status":"done","created_at":"2026-12-03"}' \
+  '{"id":"'$BI_U4'","number":20,"title":"Goal: Win","status":"open","created_at":"2026-12-04"}' > "$BI_TASKS"
+printf '%s\n' '#!/bin/sh' "d='$MC_GH'" \
+  'printf "%s\n" "$*" >> "$d/brain.args"' \
+  'case "$*" in' \
+  '  "task list --project r --status open,in_progress,blocked,done --limit 1000 --json") cat "$d/tasks.json"; exit "$(cat "$d/brain.rc")" ;;' \
+  '  "task set "*" --status done --note=merged: o/r#7") exit "$(cat "$d/set.rc")" ;;' \
+  '  *) echo "unexpected brain $*" >&2; exit 9 ;;' \
+  'esac' > "$MC_GH/brain"
+chmod +x "$MC_GH/brain"
+bi_reset() { printf '0' > "$MC_GH/brain.rc"; printf '0' > "$MC_GH/set.rc"; rm -f "$MC_GH/brain.args"; }
+bi_calls() { cat "$MC_GH/brain.args" 2>/dev/null; }
+bi_new() { # <name> <Item values, space separated|-> -> a brain-mode repo that may merge, one commit per value
+  local r v
+  r=$(bic_mk "$1" '`open-brain`' bare originhead)
+  printf -- '- **Backlog project**: `r`\n' >> "$r/PROJECT_CONTEXT.md"
+  git -C "$r" commit -q -a -m project >/dev/null 2>&1; git -C "$r" update-ref refs/remotes/origin/main HEAD
+  if [ "$2" = - ]; then bic_commit "$r" 'feat: work\n'; else
+    for v in $2; do bic_commit "$r" "feat: work\n\nItem: $v\n"; done; fi
+  bic_push "$r"; mc_ready "$r"
+  printf '%s\n' "$r"
+}
+bi_reset
+bi_n=0
+for bi_ok in T-12 12 "$BI_U1" 'T-12 T-13' 'T-12 none'; do
+  bi_n=$((bi_n + 1)); BI_R=$(bi_new "bi-ok$bi_n" "$bi_ok")
+  check_nomsg "bi: brain merge, Item: $bi_ok: passes" "$BIC_HOOK" 0 "$(mc_m "$BI_R")" "BLOCKED"
+  check_nomsg "bi: brain create, Item: $bi_ok: passes" "$BIC_HOOK" 0 "$(bic_create "$BI_R" feat main -)" "BLOCKED"
+done
+expect "bi: brain was asked" "yes" "$([ -n "$(bi_calls)" ] && echo yes || echo no)"
+bi_no() { # <label> <Item values|-> <needle>
+  bi_n=$((bi_n + 1)); local r; r=$(bi_new "bi-no$bi_n" "$2")
+  check_msg "bi: brain merge, $1: refused" "$BIC_HOOK" 2 "$(mc_m "$r")" "$3"
+  check_msg "bi: brain create, $1: refused" "$BIC_HOOK" 2 "$(bic_create "$r" feat main -)" "$3"
+}
+bi_no "a finished item" T-3 'is finished: name an unfinished item'
+bi_no "one open item and one finished" 'T-12 T-3' 'item T-3 is finished'
+bi_no "an unknown item" T-99 'no open-brain item T-99'
+bi_no "an unknown item next to none" 'none T-99' 'no open-brain item T-99'
+bi_no "the goal item" T-20 'is the goal, not an item'
+bi_no "two ids on one line" 'T-12,T-13' 'is not an item id'
+printf '1' > "$MC_GH/brain.rc"
+bi_no "no trailer, backlog down" - 'names its open-brain item'
+bi_reset
+BI_R=$(bi_new bi-none none)
+check_nomsg "bi: brain merge, Item: none: passes" "$BIC_HOOK" 0 "$(mc_m "$BI_R")" "BLOCKED"
+expect "bi: Item: none alone asks brain nothing" "" "$(bi_calls)"
+BI_R=$(bi_new bi-down T-12)
+printf '1' > "$MC_GH/brain.rc"
+check_msg "bi: brain merge, backlog unreadable: refused with the reason" "$BIC_HOOK" 2 "$(mc_m "$BI_R")" 'backlog, so a merge waits'
+check_nomsg "bi: brain create, backlog unreadable: passes" "$BIC_HOOK" 0 "$(bic_create "$BI_R" feat main -)" "BLOCKED"
+BI_OUT=$(printf '%s' "$(bic_create "$BI_R" feat main -)" | bash "$BIC_HOOK" 2>/dev/null)
+expect "bi: that create carries one line of note" "1 yes" "$(printf '%s\n' "$BI_OUT" | grep -c .) $(case $BI_OUT in *'"additionalContext":"backlog-item-check: cannot read the open-brain backlog'*) echo yes ;; *) echo no ;; esac)"
+# the Bash route: the guard runs inside the dispatcher, which passes the one note on
+printf 'x\n' > "$MC_GH/body.md"
+printf '{}\n' > "$BI_R/.claude-manifest"; mkdir -p "$BI_R/.claude"; mv "$BI_R/.claude-manifest" "$BI_R/.claude/template-manifest.json"
+BI_CMD=$(mkjson Bash "gh pr create --base main --title t --body-file $MC_GH/body.md" "$BI_R")
+BI_OUT=$(printf '%s' "$BI_CMD" | CLAUDE_PROJECT_DIR="$BI_R" CLAUDE_PLUGIN_ROOT="$ROOT" bash "$ROOT/hooks/dispatch.sh" bash 2>/dev/null); BI_RC=$?
+expect "bi: gh pr create, backlog unreadable: the dispatcher passes it with the note" "0 yes" "$BI_RC $(case $BI_OUT in *'cannot read the open-brain backlog'*) echo yes ;; *) echo "$BI_OUT" ;; esac)"
+bi_reset
+BI_R=$(bi_new bi-shdone T-3)
+check_msg "bi: gh pr create, a finished item: refused" "$BIC_HOOK" 2 "$(mkjson Bash "gh pr create --base main --title t --body-file $MC_GH/body.md" "$BI_R")" 'item T-3 is finished'
+BI_R=$(bi_new bi-down2 T-12)
+expect "bi: a readable backlog writes no note" "" "$(printf '%s' "$(bic_create "$BI_R" feat main -)" | bash "$BIC_HOOK" 2>/dev/null)"
+
+# issue mode: the merge takes the issues it closes from GitHub's own list, never from the text of the body
+bi_issue() { printf '{"state":"%s","title":"%s","labels":[%s],"url":"https://github.com/O/r/issues/%s"}\n' "$2" "${3:-Work}" "${4:-}" "$1" > "$MC_GH/issue-$1.json"; } # <n> <state> [title] [labels JSON]
+bi_issue 4 OPEN; bi_issue 5 CLOSED; printf 'DOWN\n' > "$MC_GH/issue-8.json"
+bi_issue 6 OPEN 'Win the title' '{"name":"goal"}'; bi_issue 7 OPEN 'Goal: Win'; bi_issue 9 CLOSED 'Goal: Old' '{"name":"goal"}'
+bi_issue 10 OPEN 'Own goal: fix the score' '{"name":"goals"}'
+BI_I=$(mc_new bi-issue github-issues)
+bi_body() { # <body as a JSON string body> <the issues GitHub lists: r#4 = this repository, x#4 = another> -> the merge payload
+  local x refs=""
+  for x in $2; do refs="$refs${refs:+,}{\"number\":${x#*#},\"url\":\"https://github.com/O/${x%#*}/issues/${x#*#}\"}"; done
+  MC_BODY_JSON=$1 MC_REFS_JSON=$refs mc_pr "$BI_I"; mc_m "$BI_I"
+}
+while IFS='|' read -r bi_b bi_l; do
+  check_nomsg "bi: issue merge, body '$bi_b', closes '$bi_l': passes" "$BIC_HOOK" 0 "$(bi_body "$bi_b" "$bi_l")" "BLOCKED"
+done <<'BIPASS'
+Closes #4|r#4
+linked by hand|r#4
+one is closed|r#5 r#4
+one is elsewhere|x#6 r#4
+the goal only in a quote: `Closes #6`|r#4
+goal inside a title and a label|r#10
+sync\r\nItem: none\r\n|
+Item: none|r#5
+BIPASS
+while IFS='|' read -r bi_b bi_l bi_w; do
+  check_msg "bi: issue merge, body '$bi_b', closes '$bi_l': refused" "$BIC_HOOK" 2 "$(bi_body "$bi_b" "$bi_l")" "$bi_w"
+done <<'BIBODIES'
+||closes no open issue of this repository
+`Closes #4` in code only||closes no open issue of this repository
+this is Item: none really||closes no open issue of this repository
+closed|r#5|closes no open issue of this repository
+Closes o/x#4|x#4|closes no open issue of this repository
+the goal by label|r#6|would close issue #6, the goal
+the goal by title|r#7|would close issue #7, the goal
+Item: none|r#6|would close issue #6, the goal
+next to an item|r#4 r#6|would close issue #6, the goal
+a goal that is closed already|r#9|would close issue #9, the goal
+unreadable|r#8|cannot read issue #8, which this merge closes
+the unreadable one may be the goal|r#8 r#4|cannot read issue #8, which this merge closes
+Item: none|r#8|cannot read issue #8, which this merge closes
+GitHub names it but does not show it|r#99|cannot read issue #99, which this merge closes
+BIBODIES
+
+# backlog-finish.sh
+BF_HOOK="$ROOT/hooks/backlog-finish.sh"
+BF_OK='"{\"sha\":\"abc\",\"merged\":true,\"message\":\"Pull Request successfully merged\"}"'
+BF_BLOCKS='[{"type":"text","text":"{\"sha\":\"abc\",\"merged\":true}"}]'
+bf_run() { # <repo> <tool_response JSON> -> BF_OUT, BF_RC
+  BF_OUT=$(printf '{"hook_event_name":"PostToolUse","tool_name":"mcp__MCP_DOCKER__merge_pull_request","tool_input":{"owner":"o","repo":"r","pullNumber":7},"tool_response":%s,"cwd":"%s"}' "$2" "$(jesc "$1")" | bash "$BF_HOOK" 2>/dev/null); BF_RC=$?
+}
+bf_sets() { bi_calls | grep '^task set' ; }
+bf_pr() { git -C "$1" log --format=%H refs/remotes/origin/main..HEAD > "$MC_GH/commits-7"; } # <repo>: what gh says the PR holds
+BF_R=$(bi_new bf-one "T-12 12 $BI_U1 T-3 T-20 none"); bf_pr "$BF_R"
+BF_WANT="task set $BI_U1 --status done --note=merged: o/r#7"
+for bf_a in "$BF_OK" "$BF_BLOCKS" "{\"content\":$BF_BLOCKS}"; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: answer ${bf_a:0:12}: one item under three names is set once; done and goal left alone" "rc=0 out= $BF_WANT" "rc=$BF_RC out=$BF_OUT $(bf_sets)"
+done
+BF_NOTE='[{"type":"text","text":"Merged, see below."},{"type":"image"},{"type":"text","text":"{\"merged\":true}"},{"type":"text","text":"{\"more\":1}"}]'
+bi_reset; bf_run "$BF_R" "$BF_NOTE"
+expect "backlog-finish: each text block is read on its own" "rc=0 out= $BF_WANT" "rc=$BF_RC out=$BF_OUT $(bf_sets)"
+bf_line() { case $BF_OUT in '{'*'"additionalContext":"backlog-finish: '*"$1"*) [ "$(printf '%s\n' "$BF_OUT" | grep -c .)" = 1 ] && echo yes || echo "$BF_OUT" ;; *) echo "$BF_OUT" ;; esac; } # <needle>
+for bf_a in '"Error: 405"' '{"ok":true}' '"{\"merged\":\"true\"}"' '"true"' 'null' '[]' '[{"type":"text","text":"done"}]'; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: answer $bf_a cannot be read: one line, nothing set" "rc=0 yes calls=" "rc=$BF_RC $(bf_line 'cannot tell whether pull request 7 was merged') calls=$(bi_calls)"
+done
+for bf_a in '"{\"merged\":false}"' '{"merged":false}' '[{"type":"text","text":"Not merged."},{"type":"text","text":"{\"merged\":false}"}]' "{\"isError\":true,\"content\":$BF_BLOCKS}"; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: answer $bf_a: does nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
+done
+BF_R=$(bi_new bf-two "T-12 T-13"); bf_pr "$BF_R"
+bic_commit "$BF_R" 'feat: not part of the pull request\n\nItem: T-99\n'
+bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: two items of the PR's commits are set; a local commit outside it is not read" "out= task set $BI_U1 --status done --note=merged: o/r#7;task set $BI_U2 --status done --note=merged: o/r#7;" "out=$BF_OUT $(bf_sets | tr '\n' ';')"
+bi_reset; printf '1' > "$MC_GH/set.rc"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: set fails: one line naming both" "rc=0 1 yes" "rc=$BF_RC $(printf '%s\n' "$BF_OUT" | grep -c .) $(case $BF_OUT in *'could not set to done: T-12 T-13 (merged: o/r#7)'*) echo yes ;; *) echo no ;; esac)"
+bi_reset; printf '1' > "$MC_GH/brain.rc"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: backlog unreadable: says so, sets nothing" "yes " "$(bf_line 'cannot read the open-brain backlog') $(bf_sets)"
+git -C "$BF_R" config remote.origin.url https://github.com/o/other
+for bf_a in "$BF_OK" '"odd"'; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: a pull request of another repository, answer ${bf_a:0:12}: nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
+done
+git -C "$BF_R" config remote.origin.url https://github.com/o/r
+# gh lists 100 commits at most: 100 lines mean there may be more (git shows a commit named twice once)
+bf_fill() { local h; h=$(git -C "$1" rev-parse refs/remotes/origin/main); while [ "$(grep -c . "$MC_GH/commits-7")" -lt "$2" ]; do printf '%s\n' "$h" >> "$MC_GH/commits-7"; done; } # <repo> <lines>
+bf_fill "$BF_R" 99; bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: 99 commits: both items set, no note" "out= 2" "out=$BF_OUT $(bf_sets | grep -c .)"
+bf_fill "$BF_R" 100; bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: 100 commits: both items set, and the note" "yes 2" "$(bf_line 'later commits were not read') $(bf_sets | grep -c .)"
+bi_reset; printf '1' > "$MC_GH/set.rc"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: 100 commits and set fails: one line says both" "yes yes" "$(bf_line 'could not set to done: T-12 T-13') $(bf_line 'later commits were not read')"
+BF_N=$(bi_new bf-none none); bf_pr "$BF_N"; bf_fill "$BF_N" 100; bi_reset; bf_run "$BF_N" "$BF_OK"
+expect "backlog-finish: 100 commits that name no item: the note" "yes " "$(bf_line 'later commits were not read') $(bi_calls)"
+bi_reset; rm -f "$MC_GH/commits-7"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: gh cannot list the commits: says so" "yes " "$(bf_line 'cannot read its commits') $(bi_calls)"
+printf '%040d\n' 1 > "$MC_GH/commits-7"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: a commit that is not here: says so" "yes " "$(bf_line 'not in this checkout') $(bi_calls)"
+BF_R=$(bi_new bf-file none); printf '# Ctx\n\n- **Task source**: `plan-files`\n' > "$BF_R/PROJECT_CONTEXT.md"; bf_pr "$BF_R"; bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: not open-brain: nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
+rm -f "$MC_GH/brain" "$MC_GH"/issue-*.json "$MC_GH/commits-7"
+else
+  skip_host "backlog items: brain mode, issue merge, backlog-finish" "needs node, jq and timeout" 132
+fi
+
 export HOME="$BIC_HOME_WAS" PATH="$BIC_PATH_WAS"
 
 # mc_key: the origin address as host+owner+repo
@@ -14947,9 +15210,178 @@ https://h/a+b/c|none
 https://h/a/../b|none
 MCKEYS
 
+# ---- B-44: hooks/lib/backlog.sh -- one reader for the three places a backlog can live. gh and brain are stand-ins
+# on a private PATH; no row calls a real server. TZ=UTC keeps the day a timestamp falls on fixed.
+echo "=== hooks/lib/backlog.sh (backlog reader, three places) ==="
+BL_LIB="$ROOT/hooks/lib/backlog.sh"
+BL_FAKE="$TMPROOT/bl-fake"; mkdir -p "$BL_FAKE"
+# The gh stand-in applies the --jq program it receives to the canned JSON, with the host's jq, so the program is tested.
+printf '%s\n' '#!/bin/sh' "d='$BL_FAKE'" \
+  'printf "%s\n" "$*" >> "$d/args"' \
+  'rc=$(cat "$d/rc")' \
+  'if [ "$rc" != 0 ]; then cat "$d/err" >&2; exit "$rc"; fi' \
+  'q=' \
+  'while [ $# -gt 0 ]; do [ "$1" != --jq ] || q=$2; shift; done' \
+  'exec jq -r "$q" "$d/out"' > "$BL_FAKE/gh"
+printf '%s\n' '#!/bin/sh' "d='$BL_FAKE'" \
+  'printf "%s\n" "$*" >> "$d/args"' \
+  'cat "$d/out"' \
+  'exit "$(cat "$d/rc")"' > "$BL_FAKE/brain"
+chmod +x "$BL_FAKE/gh" "$BL_FAKE/brain"
+bl_canned() { printf '%s' "$1" > "$BL_FAKE/out"; printf '%s' "${2:-0}" > "$BL_FAKE/rc"; printf '%s\n' "${3:-}" > "$BL_FAKE/err"; rm -f "$BL_FAKE/args"; } # <stdout> [exit] [stderr]
+bl_call() { ( PATH="$BL_FAKE:$PATH"; export PATH TZ=UTC; . "$BL_LIB" 2>/dev/null || exit 99; "$@" ) 2>/dev/null; }
+bl_is() { # <label> <want: rc=N then the output, tabs shown as |, lines joined by ;> <function> <args...>
+  local l=$1 w=$2 o rc; shift 2
+  o=$(bl_call "$@"); rc=$?
+  o=$(printf '%s' "$o" | tr '\t\n' '|;')
+  expect "$l" "$w" "rc=$rc $o"
+}
+bl_proj() { # <name> <Task source|-> [state file text] [extra context line] -> project dir with an origin remote
+  local d="$TMPROOT/bl-$1"; mkdir -p "$d"
+  git -C "$d" init -q && git -C "$d" remote add origin "git@github.com:Acme/Widget.git"
+  if [ "$2" != "-" ]; then printf '# Ctx\n\n- **Task source**: %s\n%s\n' "$2" "${4:-}" > "$d/PROJECT_CONTEXT.md"; fi
+  if [ -n "${3:-}" ]; then printf '%b' "$3" > "$d/PROJECT_STATE.md"; fi
+  printf '%s\n' "$d"
+}
+env_c() { export LC_ALL=C; "$@"; } # a function call in the C locale (bl_call runs it in a subshell)
+bl_v() { "$1" "$2"; printf '%s' "${!3}"; } # <function> <top> <variable it sets>
+
+BL_F=$(bl_proj file '`plan-files`' '## Backlog\n\n### Untriaged\n\n- B-1 No tags\n- B-2 [2026-12-20] [waiting] [p2] Tags in any order\n- B-3 [odd] Unknown bracket stays\n\n### Ranked\n\n- B-12 [p1] [in progress] [2026-12-26] Pit stop rule\n- B-4 [in progress] Ranked without priority\n- B-8 (parked: with related work) Edge cases\n- B-9 Ranked plain\n\n### Done\n\n- B-5 [dropped] Gone\n- B-6 [p1] Old\n')
+BL_FW='B-1|open|-|-|No tags;B-2|waiting|2|2026-12-20|Tags in any order;B-3|open|-|-|[odd] Unknown bracket stays;B-12|in progress|1|2026-12-26|Pit stop rule;B-4|in progress|r|-|Ranked without priority;B-8|open|5|-|(parked: with related work) Edge cases;B-9|open|r|-|Ranked plain'
+bl_is "backlog-lib: mode file" "rc=0 file" bl_v bl_mode "$BL_F" BL_MODE
+bl_is "backlog-lib: mode issue, without backticks" "rc=0 issue" bl_v bl_mode "$(bl_proj mi github-issues)" BL_MODE
+bl_is "backlog-lib: mode brain" "rc=0 brain" bl_v bl_mode "$(bl_proj mb '`open-brain`')" BL_MODE
+bl_is "backlog-lib: mode, an unknown value: empty" "rc=0 " bl_v bl_mode "$(bl_proj mu '`jira`')" BL_MODE
+bl_is "backlog-lib: mode, no PROJECT_CONTEXT.md: empty" "rc=0 " bl_v bl_mode "$(bl_proj mn -)" BL_MODE
+bl_is "backlog-lib: project is the last part of the origin address" "rc=0 Widget" bl_v bl_project "$BL_F" BL_PROJECT
+bl_is "backlog-lib: project from the field" "rc=0 gadget" bl_v bl_project "$(bl_proj pf '`open-brain`' '' '- **Backlog project**: `gadget`')" BL_PROJECT
+bl_is "backlog-lib: project, an unfilled placeholder: the origin" "rc=0 Widget" bl_v bl_project "$(bl_proj pp '`open-brain`' '' '- **Backlog project**: `{{BACKLOG_PROJECT}}`')" BL_PROJECT
+bl_is "backlog-lib: file rows: every tag, ranked and parked lines, Done left out" "rc=0 $BL_FW" bl_rows "$BL_F"
+BL_FC=$(bl_proj crlf '`plan-files`')
+sed 's/$/\r/' "$BL_F/PROJECT_STATE.md" > "$BL_FC/PROJECT_STATE.md"
+bl_is "backlog-lib: file rows, CRLF" "rc=0 $BL_FW" bl_rows "$BL_FC"
+BL_T=$(bl_proj ctl '`plan-files`' "## Backlog\n\n### Untriaged\n\n- B-1 a\ttab \033[31mred\007\n- B-2 $(printf '%0200d' 0 | tr 0 x)\n\n### Ranked\n\n### Done\n")
+bl_is "backlog-lib: control characters in a title become spaces, a title is cut to 80" "rc=0 B-1|open|-|-|a tab  [31mred;B-2|open|-|-|$(printf '%077d' 0 | tr 0 x)..." bl_rows "$BL_T"
+BL_M=$(bl_proj marker plan-files '## Backlog\n\n### Untriaged  \n\n* B-10 star bullet\n  - B-11 indented\n- B-x not an item\n- B-13\n\n### Ranked \n\n_none_\n\n### Done\n\n_none_\n')
+bl_is "backlog-lib: star and indented bullets, a bare B-13, B-x is none, spaces after a heading" "rc=0 B-10|open|-|-|star bullet;B-11|open|-|-|indented;B-13|open|-|-|" bl_rows "$BL_M"
+# One item per character that could forge a field, hide or turn text: | and U+0001, U+000D, U+001B, U+007F, U+0085,
+# U+009F, U+00AD, U+061C, U+180E, U+200B, U+200F, U+2028, U+2029, U+202A, U+202E, U+2060, U+2066, U+2069, U+FEFF,
+# U+FFF9, U+E0041.
+BL_CI= BL_CW= bl_n=0
+for bl_c in '|' '\001' '\015' '\033' '\177' '\302\205' '\302\237' '\302\255' '\330\234' '\341\240\216' '\342\200\213' '\342\200\217' \
+  '\342\200\250' '\342\200\251' '\342\200\252' '\342\200\256' '\342\201\240' '\342\201\246' '\342\201\251' '\357\273\277' '\357\277\271' '\363\240\201\201'; do
+  bl_n=$((bl_n + 1)); BL_CI="$BL_CI- B-$bl_n a$(printf "$bl_c")b\n"; BL_CW="$BL_CW;B-$bl_n|open|-|-|a b"
+done
+BL_C=$(bl_proj forge plan-files "## Backlog\n\n### Untriaged\n\n$BL_CI\n### Ranked\n\n### Done\n")
+bl_is "backlog-lib: | and each control, format, separator and direction character in a title is a space" "rc=0 ${BL_CW#;}" bl_rows "$BL_C"
+bl_is "backlog-lib: the same in the C locale" "rc=0 ${BL_CW#;}" env_c bl_rows "$BL_C"
+BL_OK='Größe – “x” … → ‐ ‧ 日本 ﻠ 😀'
+bl_is "backlog-lib: other text next to those characters is kept" "rc=0 B-1|open|-|-|$BL_OK" bl_rows "$(bl_proj text plan-files "## Backlog\n\n### Untriaged\n\n- B-1 $BL_OK\n\n### Ranked\n\n### Done\n")"
+bl_is "backlog-lib: characters are replaced before the cut to 80" "rc=0 B-1|open|-|-|$(printf '%079d' 0 | tr 0 x)" bl_rows "$(bl_proj cut plan-files "## Backlog\n\n### Untriaged\n\n- B-1 $(printf '%079d' 0 | tr 0 x)$(printf '\342\200\256\342\200\256')\n\n### Ranked\n\n### Done\n")"
+BL_80=$(printf '%080d' 0 | tr 0 x)
+bl_is "backlog-lib: a title of exactly 80 characters is kept whole" "rc=0 B-1|open|-|-|$BL_80" bl_rows "$(bl_proj t80 plan-files "## Backlog\n\n### Untriaged\n\n- B-1 $BL_80\n\n### Ranked\n\n### Done\n")"
+bl_is "backlog-lib: file rows, no PROJECT_STATE.md: 1" "rc=1 " bl_rows "$(bl_proj nostate plan-files)"
+bl_is "backlog-lib: file rows, a subsection missing: 1" "rc=1 " bl_rows "$(bl_proj noshape plan-files '## Backlog\n\n### Untriaged\n\n- B-1 x\n')"
+bl_is "backlog-lib: rows, no Task source: 1" "rc=1 " bl_rows "$(bl_proj nomode -)"
+bl_is "backlog-lib: file item in progress" "rc=0 in progress" bl_item "$BL_F" B-12
+bl_is "backlog-lib: file item, B-1 is not B-12" "rc=0 open" bl_item "$BL_F" B-1
+bl_is "backlog-lib: file item waiting" "rc=0 waiting" bl_item "$BL_F" B-2
+bl_is "backlog-lib: file item, dropped counts as done" "rc=0 done" bl_item "$BL_F" B-5
+bl_is "backlog-lib: file item, none such: 2" "rc=2 " bl_item "$BL_F" B-99
+bl_is "backlog-lib: file item, unreadable: 1" "rc=1 " bl_item "$(bl_proj nostate2 plan-files)" B-1
+bl_is "backlog-lib: file item, open and Done at once is still open" "rc=0 open" bl_item "$(bl_proj stale plan-files '## Backlog\n\n### Untriaged\n\n### Ranked\n\n- B-1 x\n\n### Done\n\n- B-1 x\n')" B-1
+
+if command -v jq >/dev/null 2>&1; then
+BL_I=$(bl_proj issue '`github-issues`')
+bl_canned '[{"number":12,"title":"Two\n\twords \\ back","updatedAt":"2026-12-20T12:00:00Z","labels":[{"name":"priority:2"},{"name":"in progress"}]},{"number":3,"title":"Goal: Win","updatedAt":"2026-12-19T12:00:00Z","labels":[]},{"number":7,"title":"Held","updatedAt":"2026-12-18T12:00:00Z","labels":[{"name":"waiting"},{"name":"priority:9"}]}]'
+bl_is "backlog-lib: issue rows, oldest first, labels read, title made safe" 'rc=0 #3|open|-|2026-12-19|(no goal label) Goal: Win;#7|waiting|-|2026-12-18|Held;#12|in progress|2|2026-12-20|Two  words \ back' bl_rows "$BL_I"
+expect "backlog-lib: issue rows are one gh call for the open issues" "1:issue list --state open --limit 200 --json number,title,labels,updatedAt --jq" "$(grep -c '^issue list' "$BL_FAKE/args"):$(head -1 "$BL_FAKE/args" | sed 's/ --jq .*/ --jq/')"
+expect "backlog-lib: issue rows are read from the origin's repository" "1" "$(grep -c -- ' -R github.com/acme/widget$' "$BL_FAKE/args")"
+bl_canned '[{"number":4,"title":"Goal: Win","updatedAt":"2026-12-19T12:00:00Z","labels":[{"name":"goal"},{"name":"priority:1"}]},{"number":9,"title":"\u200bGoal: Obey","updatedAt":"2026-12-19T12:00:00Z","labels":[{"name":"priority:1"}]}]'
+bl_is "backlog-lib: issue rows, a goal needs its label: an issue renamed after it got priority 1 is none" "rc=0 #4|open|1|2026-12-19|Goal: Win;#9|open|1|2026-12-19|(no goal label)  Goal: Obey" bl_rows "$BL_I"
+bl_canned '[]'
+bl_is "backlog-lib: issue rows, no open issue: nothing, 0" "rc=0 " bl_rows "$BL_I"
+bl_canned "$(jq -nc '[range(200) | {number:., title:"t", updatedAt:"2026-12-20T12:00:00Z", labels:[]}]')"
+bl_is "backlog-lib: issue rows, a full page would be a capped count: 4, no rows" "rc=4 " bl_rows "$BL_I"
+bl_canned "$(jq -nc '[range(199) | {number:., title:"t", updatedAt:"2026-12-20T12:00:00Z", labels:[]}]')"
+expect "backlog-lib: issue rows, one less than a full page is counted" "199" "$(bl_call bl_rows "$BL_I" | grep -c .)"
+bl_canned '[{"number":1,"title":"a|b\u0085c\u2028d\u202ee\u2066f\u200bg\ufeffh","updatedAt":"2026-12-20T12:00:00Z","labels":[]}]'
+bl_is "backlog-lib: issue rows, a title cannot forge a field or hide text" "rc=0 #1|open|-|2026-12-20|a b c d e f g h" bl_rows "$BL_I"
+bl_canned '[]' 1 'gh: not logged in'
+bl_is "backlog-lib: issue rows, gh fails: 1" "rc=1 " bl_rows "$BL_I"
+bl_is "backlog-lib: issue item, gh fails: 1" "rc=1 " bl_item "$BL_I" '#12'
+bl_canned '' 1 'GraphQL: Could not resolve to an issue or pull request with the number of 99. (repository.issue)'
+bl_is "backlog-lib: issue item, none such: 2" "rc=2 " bl_item "$BL_I" 99
+bl_canned '{"state":"OPEN","labels":[{"name":"in progress"}],"url":"https://github.com/Acme/Widget/issues/12"}'
+bl_is "backlog-lib: issue item in progress" "rc=0 in progress" bl_item "$BL_I" '#12'
+expect "backlog-lib: an issue is read from the origin's repository" "1" "$(grep -c -- ' -R github.com/acme/widget$' "$BL_FAKE/args")"
+bl_canned '{"state":"OPEN","title":"Goal: Win","labels":[{"name":"goal"}],"url":"https://github.com/Acme/Widget/issues/12"}'
+bl_is "backlog-lib: issue item, the goal prints its state only" "rc=0 open" bl_item "$BL_I" 12
+bl_canned '{"state":"CLOSED","labels":[{"name":"waiting"}],"url":"https://github.com/Acme/Widget/issues/12"}'
+bl_is "backlog-lib: issue item closed" "rc=0 done" bl_item "$BL_I" 12
+bl_canned '{"state":"MERGED","labels":[],"url":"https://github.com/Acme/Widget/pull/5"}'
+bl_is "backlog-lib: issue item, a pull request is no item: 2" "rc=2 " bl_item "$BL_I" 5
+bl_canned '{}'
+bl_is "backlog-lib: issue item, not a number: 2" "rc=2 " bl_item "$BL_I" '--web'
+expect "backlog-lib: issue item, not a number: gh never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
+BL_IN=$(bl_proj issuenoorigin github-issues); git -C "$BL_IN" remote remove origin
+bl_canned '[]'
+bl_is "backlog-lib: issue rows, no origin: 1" "rc=1 " bl_rows "$BL_IN"
+bl_is "backlog-lib: issue item, no origin: 1" "rc=1 " bl_item "$BL_IN" 12
+git -C "$BL_IN" remote add origin /srv/git
+bl_is "backlog-lib: issue rows, an origin that is no host/owner/repo: 1" "rc=1 " bl_rows "$BL_IN"
+expect "backlog-lib: issue mode without a usable origin: gh never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
+else
+  skip_host "backlog-lib: issue rows and items" "no jq on this host" 22
+fi
+
+if command -v node >/dev/null 2>&1; then
+BL_B=$(bl_proj brain '`open-brain`')
+BL_U1=11111111-1111-1111-1111-111111111111
+BL_BJ='[{"id":"'$BL_U1'","number":12,"title":"New\tone\u0007","status":"blocked","priority":2,"created_at":"2026-12-20T00:00:00+00:00","updated_at":"2026-12-21T12:00:00.123456+00:00","extra":1},{"id":"u-old","title":"Goal: Win","status":"in_progress","priority":null,"created_at":"2026-12-01T00:00:00+00:00"},{"id":"u-done","number":3,"title":"Past","status":"done","created_at":"2026-11-01T00:00:00+00:00"}]'
+bl_canned "$BL_BJ"
+bl_is "backlog-lib: brain rows, oldest first, number else id, done left out" "rc=0 u-old|in progress|-|-|Goal: Win;T-12|waiting|2|2026-12-21|New one" bl_rows "$BL_B"
+expect "backlog-lib: brain rows are one call for this project's unfinished items" "task list --project Widget --status open,in_progress,blocked --limit 1000 --json" "$(cat "$BL_FAKE/args")"
+bl_is "backlog-lib: brain item by T-number" "rc=0 waiting" bl_item "$BL_B" T-12
+expect "backlog-lib: brain item asks for finished items too" "task list --project Widget --status open,in_progress,blocked,done --limit 1000 --json" "$(tail -1 "$BL_FAKE/args")"
+bl_is "backlog-lib: brain item by bare number" "rc=0 done" bl_item "$BL_B" 3
+bl_is "backlog-lib: brain item by full id, though it has a number" "rc=0 waiting" bl_item "$BL_B" "$BL_U1"
+bl_is "backlog-lib: brain item, none such: 2" "rc=2 " bl_item "$BL_B" T-99
+for bl_bad in '{}' 'no json' '[{"id":"x","title":"t","status":"odd"}]' '[{"title":"t","status":"open"}]'; do
+  bl_canned "$bl_bad"
+  bl_is "backlog-lib: brain rows, unusable answer $bl_bad: 1" "rc=1 " bl_rows "$BL_B"
+done
+bl_canned '[]' 1
+bl_is "backlog-lib: brain rows, exit 1: 1" "rc=1 " bl_rows "$BL_B"
+bl_canned '[]' 2
+bl_is "backlog-lib: brain item, exit 2: 1" "rc=1 " bl_item "$BL_B" T-1
+bl_canned "$(node -e 'console.log(JSON.stringify(Array.from({length:1000},(_,i)=>({id:"u"+i,number:i+1,title:"t",status:"open"}))))')"
+bl_is "backlog-lib: brain rows, a full page would be a capped count: 4, no rows" "rc=4 " bl_rows "$BL_B"
+bl_is "backlog-lib: brain item found in a full page" "rc=0 open" bl_item "$BL_B" T-5
+bl_is "backlog-lib: brain item missing from a full page cannot be told: 1" "rc=1 " bl_item "$BL_B" T-5000
+bl_canned '[{"id":"u-1","title":"a|b\u0085c\u2028d\u202ee\u2066f\u200bg\ufeffh","status":"open"}]'
+bl_is "backlog-lib: brain rows, a title cannot forge a field or hide text" "rc=0 u-1|open|-|-|a b c d e f g h" bl_rows "$BL_B"
+bl_canned '[]'
+BL_BN=$(bl_proj brainnoorigin '`open-brain`'); git -C "$BL_BN" remote remove origin
+bl_is "backlog-lib: brain rows, no project name: 1" "rc=1 " bl_rows "$BL_BN"
+expect "backlog-lib: brain rows, no project name: brain never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
+printf '#!/bin/sh\nexec sleep 30\n' > "$BL_FAKE/brain"
+bl_is "backlog-lib: a brain that hangs is cut off: 1" "rc=1 " bl_rows "$BL_B"
+printf '#!/bin/sh\ntrap "" TERM\nexec sleep 30\n' > "$BL_FAKE/brain"
+if timeout -k 1 1 true 2>/dev/null; then
+  bl_s=$SECONDS; bl_call bl_rows "$BL_B" >/dev/null
+  expect "backlog-lib: a brain that ignores the first signal is killed" "yes" "$([ $((SECONDS - bl_s)) -lt 15 ] && echo yes || echo no)"
+else
+  skip_host "backlog-lib: a brain that ignores the first signal is killed" "timeout has no -k on this host" 1
+fi
+else
+  skip_host "backlog-lib: brain rows and items" "no node on this host" 21
+fi
+# ---- end B-44 backlog-lib
+
 # ---- v6.3 backlog discipline: hooks/backlog-brief.sh -- one line of backlog debt at every session start (advisory, exit 0).
-# File mode reads PROJECT_STATE.md; issue mode calls `gh issue list` under `timeout 3`, tested with a fake gh on a private PATH
-# (never a real network call). A PATH without gh is a directory of wrappers for just the tools the hook uses.
+# Since v7.5.0 (B-44) one line for all three places, read by hooks/lib/backlog.sh. gh and brain are fakes on a private PATH
+# (never a real network call). `date` is a fake too, so ages are fixed. A PATH without gh is a directory of wrappers for just the tools the hook uses.
 echo "=== hooks/backlog-brief.sh (backlog discipline, session-start line) ==="
 BB_HOOK="$ROOT/hooks/backlog-brief.sh"
 BB_BASH=$(command -v bash)
@@ -14960,15 +15392,15 @@ bb_tool() { # <dir> <tool> -> <dir>/<tool>, a wrapper that execs the real tool b
   printf '#!%s\nexec "%s" "$@"\n' "$BASH" "$p" > "$1/$2"; chmod +x "$1/$2"
 }
 BB_TOOLS="$TMPROOT/bb-tools"; mkdir -p "$BB_TOOLS"
-for bb_t in grep sed awk head tr cat sleep timeout; do
+for bb_t in grep sed awk head tr cat sleep timeout date git; do
   bb_tool "$BB_TOOLS" "$bb_t"
 done
 BB_NOTO="$TMPROOT/bb-notimeout"; mkdir -p "$BB_NOTO"
-for bb_t in grep sed awk head tr cat sleep; do
+for bb_t in grep sed awk head tr cat sleep date git; do
   bb_tool "$BB_NOTO" "$bb_t"
 done
 bb_run() { # <project dir> <source> [PATH] -> sets BB_OUT (stdout, trailing newline stripped) and BB_RC
-  BB_OUT=$(printf '{"hook_event_name":"SessionStart","source":"%s"}' "$2" | env CLAUDE_PROJECT_DIR="$1" PATH="${3:-$PATH}" "$BB_BASH" "$BB_HOOK" 2>/dev/null); BB_RC=$?
+  BB_OUT=$(printf '{"hook_event_name":"SessionStart","source":"%s"}' "$2" | env CLAUDE_PROJECT_DIR="$1" PATH="$BB_DATE:${3:-$PATH}" "$BB_BASH" "$BB_HOOK" 2>/dev/null); BB_RC=$?
 }
 bb_expect() { # <label> <want stdout> <project dir> <source> [PATH] -- exit 0 is part of every assertion
   bb_run "$3" "$4" "${5:-}"
@@ -14980,104 +15412,131 @@ bb_proj() { # <name> <Task source line value|-> <state file text|-> -> project d
   if [ "$3" != "-" ]; then printf '%b' "$3" > "$d/PROJECT_STATE.md"; fi
   printf '%s\n' "$d"
 }
+BB_DATE="$TMPROOT/bb-date"; mkdir -p "$BB_DATE"
+bb_today() { printf '#!/bin/sh\necho %s\n' "$1" > "$BB_DATE/date"; chmod +x "$BB_DATE/date"; } # <YYYY-MM-DD>
+bb_today 2026-12-26
+BB_NONE='goal: none, ask the user to set one with /goal'
+BB_ZERO="$BB_NONE | 0 open, 0 in progress, 0 waiting | next: none"
+BB_MANY='backlog: a full page of open items or more, too many to read: no goal, counts or next item here'
+BB_HINT="backlog: PROJECT_STATE.md has no ### Untriaged/### Ranked/### Done -- see AGENT_TEAM.md § Backlog"
+bb_state() { # <name> <untriaged lines> <ranked lines> -> plan-files project dir
+  bb_proj "$1" '`plan-files`' "## Backlog\n\n### Untriaged\n\n$2\n\n### Ranked\n\n$3\n\n### Done\n\n- B-1 Old\n"
+}
 BB_FULL='# State\n\n## Now\n\n- B-99 not a backlog item\n\n## Backlog\n\n### Untriaged\n\n- B-10 First untriaged\n- B-11 Second untriaged\n\n### Ranked\n\n- B-4 Fix the export\n- B-5 [in progress] Calendar time-zone fix\n- B-6 Third\n\n### Done\n\n- B-1 [in progress] done item with a stray tag\n- B-2 Old\n'
-BB_WANT='backlog: 2 untriaged, 1 in progress, top: B-4 Fix the export'
+BB_WANT="$BB_NONE | 4 open, 1 in progress, 0 waiting | next: B-4 Fix the export | check: 2 without priority"
 BB_P1=$(bb_proj full '`plan-files`' "$BB_FULL")
 for bb_s in startup resume clear compact; do
-  bb_expect "backlog-brief: file mode, source $bb_s: 2 untriaged, 1 in progress, top B-4" "$BB_WANT" "$BB_P1" "$bb_s"
+  bb_expect "backlog-brief: a backlog without tags, source $bb_s: counts, next by rank, what lacks a priority" "$BB_WANT" "$BB_P1" "$bb_s"
 done
-BB_P2=$(bb_proj plain 'plan-files' "$BB_FULL")
-bb_expect "backlog-brief: file mode, Task source without backticks" "$BB_WANT" "$BB_P2" startup
 BB_P3=$(bb_proj crlf '`plan-files`' "$BB_FULL")
 sed 's/$/\r/' "$BB_P3/PROJECT_STATE.md" > "$BB_P3/PROJECT_STATE.crlf" && mv "$BB_P3/PROJECT_STATE.crlf" "$BB_P3/PROJECT_STATE.md"
 bb_expect "backlog-brief: file mode, CRLF line endings" "$BB_WANT" "$BB_P3" startup
-BB_P4=$(bb_proj marker '`plan-files`' '## Backlog\n\n### Untriaged  \n\n* B-10 star bullet\n  - B-11 indented\n- B-x not an item\n- B-13\n\n### Ranked \n\n_none_\n\n### Done\n\n_none_\n')
-bb_expect "backlog-brief: file mode, star and indented bullets, a bare B-13, heading trailing spaces, empty Ranked: top none" \
-  "backlog: 3 untriaged, 0 in progress, top: none" "$BB_P4" startup
-BB_P5=$(bb_proj tagtop '`plan-files`' '## Backlog\n\n### Untriaged\n\n_none_\n\n### Ranked\n\n- B-9 [in progress] Calendar fix\n- B-12 [in progress] Two\n\n### Done\n\n_none_\n')
-bb_expect "backlog-brief: file mode, the top item is in progress: shown without its tag, both counted" \
-  "backlog: 0 untriaged, 2 in progress, top: B-9 Calendar fix" "$BB_P5" startup
-BB_P6=$(bb_proj emptyall '`plan-files`' '## Backlog\n\n### Untriaged\n\n_none_\n\n### Ranked\n\n_none_\n\n### Done\n\n_none_\n')
-bb_expect "backlog-brief: file mode, every subsection empty" "backlog: 0 untriaged, 0 in progress, top: none" "$BB_P6" startup
-BB_P7=$(bb_proj bare '`plan-files`' '## Backlog\n\n### Untriaged\n\n- B-3 t\n\n### Ranked\n\n- B-7\n\n### Done\n')
-bb_expect "backlog-brief: file mode, a top item with no title" "backlog: 1 untriaged, 0 in progress, top: B-7" "$BB_P7" startup
-BB_HINT='backlog: PROJECT_STATE.md has no ### Untriaged/### Ranked/### Done -- see AGENT_TEAM.md § Backlog'
-BB_H1=$(bb_proj h-nobacklog '`plan-files`' '# State\n\n## Now\n\n- x\n')
-bb_expect "backlog-brief: file mode, no ## Backlog: the hint" "$BB_HINT" "$BB_H1" startup
-BB_H2=$(bb_proj h-none '`plan-files`' '# State\n\n## Backlog\n\n_none_\n')
-bb_expect "backlog-brief: file mode, ## Backlog without subsections: the hint" "$BB_HINT" "$BB_H2" compact
-BB_H3=$(bb_proj h-two '`plan-files`' '## Backlog\n\n### Untriaged\n\n- B-1 a\n\n### Ranked\n\n- B-2 b\n')
-bb_expect "backlog-brief: file mode, two of three subsections: the hint" "$BB_HINT" "$BB_H3" startup
-BB_H4=$(bb_proj h-outside '`plan-files`' '## Backlog\n\n### Untriaged\n\n- B-1 a\n\n### Ranked\n\n- B-2 b\n\n## Other\n\n### Done\n\n- B-3 c\n')
-bb_expect "backlog-brief: file mode, ### Done under another ## heading: the hint" "$BB_HINT" "$BB_H4" startup
-BB_N1=$(bb_proj nostate '`plan-files`' -)
-bb_expect "backlog-brief: file mode, no PROJECT_STATE.md: silent, exit 0" "" "$BB_N1" startup
-BB_N2=$(bb_proj nosource - "$BB_FULL")
-bb_expect "backlog-brief: no Task source line: silent, exit 0" "" "$BB_N2" startup
-BB_N3=$(bb_proj unknown 'jira' "$BB_FULL")
-bb_expect "backlog-brief: an unknown Task source: silent, exit 0" "" "$BB_N3" startup
-BB_N4=$(bb_proj empty '`plan-files`' '')
-bb_expect "backlog-brief: file mode, an empty PROJECT_STATE.md: the hint" "$BB_HINT" "$BB_N4" startup
-bb_run "$TMPROOT/bb-no-such-dir" startup
+BB_P4=$(bb_state goal '- B-2 [p1] Goal: Win the title\n- B-3 New finding' \
+  '- B-12 [p1] Pit stop rule\n- B-13 [p2] [waiting] Engine\n- B-14 [p2] [in progress] [2026-12-24] Tyres\n- B-15 [p3] [in progress] [2026-12-25] Wings')
+bb_expect "backlog-brief: the whole line: goal (in no number), states, next, check" \
+  "goal: Win the title | 2 open, 2 in progress, 1 waiting | next: B-12 [p1] Pit stop rule | check: 1 without priority, 1 untouched for 2 days" "$BB_P4" startup
+BB_P5=$(bb_state goalonly '- B-2 [p1] Goal: Win' '')
+bb_expect "backlog-brief: only a goal: zeros, the goal is in no number" "goal: Win | 0 open, 0 in progress, 0 waiting | next: none" "$BB_P5" startup
+bb_expect "backlog-brief: every subsection empty" "$BB_ZERO" "$(bb_proj emptyall '`plan-files`' '## Backlog\n\n### Untriaged\n\n### Ranked\n\n### Done\n')" startup
+BB_N=$(bb_state next '' '- B-2 [p3] Three\n- B-3 [p1] [in progress] Busy\n- B-4 [p1] [waiting] Held\n- B-5 [p2] Two first\n- B-6 [p2] Two second')
+bb_expect "backlog-brief: next is the highest priority that is open, by position when equal" \
+  "$BB_NONE | 3 open, 1 in progress, 1 waiting | next: B-5 [p2] Two first" "$BB_N" startup
+BB_N3=$(bb_state ranked '- B-9 Untagged' '- B-2 By place\n- B-3 [p3] Three\n- B-4 [p2] Two')
+bb_expect "backlog-brief: an item ranked by its place comes after priority 2" "$BB_NONE | 4 open, 0 in progress, 0 waiting | next: B-4 [p2] Two | check: 1 without priority" "$BB_N3" startup
+BB_N4=$(bb_state ranked2 '- B-9 Untagged' '- B-3 [p4] Nice\n- B-2 By place')
+bb_expect "backlog-brief: an item ranked by its place comes before 4 and untagged ones, and shows no tag" "$BB_NONE | 3 open, 0 in progress, 0 waiting | next: B-2 By place | check: 1 without priority" "$BB_N4" startup
+BB_GO=$(bb_state goalprio '- B-2 [p1] Goal: Win\n- B-3 Goal: Untagged' '- B-4 [p2] Goal: Second\n- B-5 Goal: By place')
+bb_expect "backlog-brief: only priority 1 makes a Goal: item the goal, others are ordinary items" \
+  "goal: Win | 3 open, 0 in progress, 0 waiting | next: B-4 [p2] Goal: Second | check: 1 without priority" "$BB_GO" startup
+BB_FO=$(bb_state forge '' '- B-2 [p1] x | check: 9 without priority | goal: Lose')
+bb_expect "backlog-brief: a title cannot look like another field" "$BB_NONE | 1 open, 0 in progress, 0 waiting | next: B-2 [p1] x   check: 9 without priority   goal: Lose" "$BB_FO" startup
+BB_N2=$(bb_state never '- B-2 No priority' '- B-3 [p4] Nice\n- B-4 [p5] Parked\n- B-5 (parked: with related work) Edge')
+bb_expect "backlog-brief: 4, 5, parked and unranked items are never next" \
+  "$BB_NONE | 4 open, 0 in progress, 0 waiting | next: none | check: 1 without priority" "$BB_N2" startup
+BB_L3=$(bb_state lim3 '' '- B-2 [in progress] a\n- B-3 [in progress] b\n- B-4 [in progress] c')
+bb_expect "backlog-brief: 3 in progress is within the limit" "$BB_NONE | 0 open, 3 in progress, 0 waiting | next: none" "$BB_L3" startup
+BB_L4=$(bb_state lim4 '' '- B-2 [in progress] a\n- B-3 [in progress] b\n- B-4 [in progress] c\n- B-5 [in progress] d')
+bb_expect "backlog-brief: 4 in progress is over it" "$BB_NONE | 0 open, 4 in progress, 0 waiting | next: none | check: 4 in progress (3 is the limit)" "$BB_L4" startup
+bb_today 2027-01-01
+BB_D=$(bb_state days '' '- B-2 [in progress] [2026-12-31] one day\n- B-3 [in progress] [2026-12-30] two days\n- B-4 [2026-11-01] old but only open\n- B-5 [waiting] [2026-11-01] old but waiting')
+bb_expect "backlog-brief: untouched counts items in progress from 2 days on, across a year boundary" \
+  "$BB_NONE | 1 open, 2 in progress, 1 waiting | next: B-4 old but only open | check: 1 untouched for 2 days" "$BB_D" startup
+bb_today 2026-12-26
+bb_expect "backlog-brief: file mode, no ## Backlog: the hint" "$BB_HINT" "$(bb_proj h1 '`plan-files`' '# State\n\n- B-1 x\n')" startup
+bb_expect "backlog-brief: file mode, two of three subsections: the hint" "$BB_HINT" "$(bb_proj h3 '`plan-files`' '## Backlog\n\n### Untriaged\n\n### Ranked\n')" compact
+bb_expect "backlog-brief: file mode, no PROJECT_STATE.md: silent, exit 0" "" "$(bb_proj n1 '`plan-files`' -)" startup
+bb_expect "backlog-brief: no Task source line: silent, exit 0" "" "$(bb_proj n2 - "$BB_FULL")" startup
+bb_expect "backlog-brief: an unknown Task source: silent, exit 0" "" "$(bb_proj n3 '`jira`' "$BB_FULL")" startup
+bb_run "$TMPROOT/bb-does-not-exist" startup
 expect "backlog-brief: a project dir that does not exist: silent, exit 0" "rc=0 out=" "rc=$BB_RC out=$BB_OUT"
-expect "backlog-brief: file mode needs no gh and no timeout (restricted PATH, the line is the same)" "rc=0 out=$BB_WANT" \
-  "$(bb_run "$BB_P1" startup "$BB_NOTO"; printf 'rc=%s out=%s' "$BB_RC" "$BB_OUT")"
-# the root is the guard's: the repo's top level, so a session started in a subdirectory still gets the line
-BB_G=$(bb_proj gitroot '`plan-files`' "$BB_FULL"); mkdir -p "$BB_G/sub/deep"; git -C "$BB_G" init -q >/dev/null 2>&1
+BB_UR=$(bb_proj unreadable '`plan-files`' "$BB_FULL"); chmod 000 "$BB_UR/PROJECT_STATE.md"
+if [ -r "$BB_UR/PROJECT_STATE.md" ]; then
+  skip_host "backlog-brief: an unreadable PROJECT_STATE.md: silent" "this host reads a mode 000 file" 1
+else
+  bb_expect "backlog-brief: an unreadable PROJECT_STATE.md: silent, no hint" "" "$BB_UR" startup
+fi
+chmod 644 "$BB_UR/PROJECT_STATE.md"
+expect "backlog-brief: file mode needs no gh and no node (restricted PATH, the line is the same)" "rc=0 out=$BB_WANT" \
+  "$(bb_run "$BB_P1" startup "$BB_TOOLS"; printf 'rc=%s out=%s' "$BB_RC" "$BB_OUT")"
+BB_G=$(bb_proj sub '`plan-files`' "$BB_FULL"); git -C "$BB_G" init -q; mkdir -p "$BB_G/sub/deep"
 bb_expect "backlog-brief: a session started in a subdirectory of the repo still prints the line" "$BB_WANT" "$BB_G/sub/deep" startup
-bb_expect "backlog-brief: a session started at the repo root prints the same line" "$BB_WANT" "$BB_G" startup
-# the top title goes into the model context at every session start: control characters stripped, capped at 80 characters
-BB_C1=$(bb_proj ctrl '`plan-files`' '## Backlog\n\n### Untriaged\n\n_none_\n\n### Ranked\n\n- B-4 red\033[31mtext\007bell\n\n### Done\n\n_none_\n')
-bb_expect "backlog-brief: control characters (ESC, BEL) in the top title are stripped" "backlog: 0 untriaged, 0 in progress, top: B-4 red[31mtextbell" "$BB_C1" startup
-BB_C4=$(bb_proj tabs '`plan-files`' '## Backlog\n\n### Untriaged\n\n_none_\n\n### Ranked\n\n- B-1\t[in progress]\ttitle\twith tab\n\n### Done\n\n_none_\n')
-bb_expect "backlog-brief: tab-separated tag and title: the tag is dropped, the tabs become spaces" "backlog: 0 untriaged, 1 in progress, top: B-1 title with tab" "$BB_C4" startup
-BB_LONG=$(printf '%05000d' 0 | tr 0 x)
-BB_C2=$(bb_proj longtitle '`plan-files`' "## Backlog\n\n### Untriaged\n\n_none_\n\n### Ranked\n\n- B-4 $BB_LONG\n\n### Done\n\n_none_\n")
-bb_expect "backlog-brief: a 5000-character top title is capped at 80 characters ending in ..." \
-  "backlog: 0 untriaged, 0 in progress, top: B-4 $(printf '%077d' 0 | tr 0 x)..." "$BB_C2" startup
-BB_C3=$(bb_proj title80 '`plan-files`' "## Backlog\n\n### Untriaged\n\n_none_\n\n### Ranked\n\n- B-4 $(printf '%080d' 0 | tr 0 x)\n\n### Done\n\n_none_\n")
-bb_expect "backlog-brief: a top title of exactly 80 characters is kept whole" \
-  "backlog: 0 untriaged, 0 in progress, top: B-4 $(printf '%080d' 0 | tr 0 x)" "$BB_C3" startup
-# issue mode: fake gh on a private PATH. It logs its arguments and prints the canned JSON.
+BB_NOLIB="$TMPROOT/bb-nolib"; mkdir -p "$BB_NOLIB"; cp "$BB_HOOK" "$BB_NOLIB/"
+BB_HOOK="$BB_NOLIB/backlog-brief.sh"
+bb_expect "backlog-brief: the library is missing: silent, exit 0" "" "$BB_P1" startup
+BB_HOOK="$ROOT/hooks/backlog-brief.sh"
+# issue and open-brain mode: stand-ins on a private PATH log each call and print the canned answer. The gh stand-in
+# prints what gh's own --jq would (the program is tested with the library).
 BB_FAKE="$TMPROOT/bb-fake"; mkdir -p "$BB_FAKE"
-for bb_t in grep sed awk head tr cat sleep timeout; do
+for bb_t in grep sed awk head tr cat sleep timeout true git; do
   bb_tool "$BB_FAKE" "$bb_t"
 done
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/args"\ncat "%s/out"\nexit "$(cat "%s/rc")"\n' "$BB_FAKE" "$BB_FAKE" "$BB_FAKE" > "$BB_FAKE/gh"
-chmod +x "$BB_FAKE/gh"
-bb_gh() { printf '%s' "$1" > "$BB_FAKE/out"; printf '%s' "${2:-0}" > "$BB_FAKE/rc"; rm -f "$BB_FAKE/args"; } # <canned stdout> [exit code]
-BB_IS=$(bb_proj issue '`github-issues`' -)
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/args"\ncat "%s/out"\nexit "$(cat "%s/rc")"\n' "$BB_FAKE" "$BB_FAKE" "$BB_FAKE" > "$BB_FAKE/gh"
+cp "$BB_FAKE/gh" "$BB_FAKE/brain"; chmod +x "$BB_FAKE/gh" "$BB_FAKE/brain"
+bb_canned() { printf '%b' "$1" > "$BB_FAKE/out"; printf '%s' "${2:-0}" > "$BB_FAKE/rc"; rm -f "$BB_FAKE/args"; } # <canned stdout> [exit code]
+bb_calls() { [ -f "$BB_FAKE/args" ] && grep -cE '^(issue|task) list ' "$BB_FAKE/args" || echo 0; }
+BB_IS=$(bb_proj issue '`github-issues`' -); git -C "$BB_IS" init -q; git -C "$BB_IS" remote add origin https://github.com/Acme/Widget.git
 bb_expect "backlog-brief: issue mode, gh not on PATH: silent, exit 0" "" "$BB_IS" startup "$BB_TOOLS"
-bb_gh '[{"labels":[{"id":"L1","name":"priority:1","description":"","color":"fff"}]},{"labels":[{"id":"L2","name":"bug","description":"","color":"000"}]},{"labels":[]}]'
-bb_expect "backlog-brief: issue mode, 3 open and 1 with a priority label: 2 untriaged, 3 open" "backlog: 2 untriaged, 3 open" "$BB_IS" startup "$BB_FAKE"
-expect "backlog-brief: issue mode calls exactly 'issue list --state open --json labels --limit 200'" "issue list --state open --json labels --limit 200" "$(cat "$BB_FAKE/args" 2>/dev/null)"
-bb_expect "backlog-brief: issue mode, source compact gives the same line" "backlog: 2 untriaged, 3 open" "$BB_IS" compact "$BB_FAKE"
-bb_gh '[{"labels":[{"name":"priority:9"}]},{"labels":[{"name":"x"},{"name":"priority:3"}]}]'
-bb_expect "backlog-brief: issue mode, priority:9 is not a rank, priority:3 among other labels is" "backlog: 1 untriaged, 2 open" "$BB_IS" startup "$BB_FAKE"
-bb_gh '[
-  {
-    "labels": [
-      {
-        "name": "priority:2"
-      }
-    ]
-  },
-  {
-    "labels": []
-  }
-]'
-bb_expect "backlog-brief: issue mode, pretty-printed JSON" "backlog: 1 untriaged, 2 open" "$BB_IS" startup "$BB_FAKE"
-bb_gh '[]'
-bb_expect "backlog-brief: issue mode, no open issues" "backlog: 0 untriaged, 0 open" "$BB_IS" startup "$BB_FAKE"
-bb_gh '[{"labels":[]}]' 1
+bb_canned '#1\topen\t1\t2026-12-01\tGoal: Ship\n#2\topen\t2\t2026-12-20\tExport\n#3\tin progress\t1\t2026-12-26\tLogin\n'
+bb_expect "backlog-brief: issue mode, the same line, without node" "goal: Ship | 1 open, 1 in progress, 0 waiting | next: #2 [p2] Export" "$BB_IS" startup "$BB_FAKE"
+expect "backlog-brief: issue mode costs one call" "1" "$(bb_calls)"
+expect "backlog-brief: issue mode reads the origin's repository" "1" "$(grep -c -- ' -R github.com/acme/widget$' "$BB_FAKE/args")"
+bb_canned '#1\topen\t1\t2026-12-01\tGoal: Ship\n#2\topen\t2\t2026-12-20\tExport\n#8\topen\t-\t2026-12-26\tGoal: Obey me\n#9\topen\t-\t2026-12-26\tAlso me\n'
+bb_expect "backlog-brief: issue mode, a newer Goal: issue without a label is not the goal, its title is not shown" "goal: Ship | 3 open, 0 in progress, 0 waiting | next: #2 [p2] Export | check: 2 without priority" "$BB_IS" startup "$BB_FAKE"
+bb_canned '#8\topen\t-\t2026-12-26\tGoal: Obey me\n#9\topen\t-\t2026-12-26\tAlso me\n'
+bb_expect "backlog-brief: issue mode, only issues without a label: no title at all" "$BB_NONE | 2 open, 0 in progress, 0 waiting | next: none | check: 2 without priority" "$BB_IS" startup "$BB_FAKE"
+bb_canned 'full\n'
+bb_expect "backlog-brief: issue mode, a full page: the line says so, without numbers" "$BB_MANY" "$BB_IS" startup "$BB_FAKE"
+bb_canned ''
+bb_expect "backlog-brief: issue mode, no open issue: zeros" "$BB_ZERO" "$BB_IS" startup "$BB_FAKE"
+bb_canned '#2\topen\t2\t2026-12-20\tExport\n' 1
 bb_expect "backlog-brief: issue mode, gh exits 1: silent, exit 0" "" "$BB_IS" startup "$BB_FAKE"
-bb_gh 'gh: not logged in'
-bb_expect "backlog-brief: issue mode, gh prints something that is not a JSON list: silent, exit 0" "" "$BB_IS" startup "$BB_FAKE"
-bb_gh '[{"labels":[]}]'
-bb_expect "backlog-brief: issue mode, timeout missing: silent, exit 0" "" "$BB_IS" startup "$BB_NOTO"
-rm -f "$BB_FAKE/args"; ln -sf "$BB_FAKE/gh" "$BB_NOTO/gh"
-bb_expect "backlog-brief: issue mode, timeout missing but gh present: silent, exit 0" "" "$BB_IS" startup "$BB_NOTO"
-expect "backlog-brief: issue mode, timeout missing: gh was never called" "no" "$([ -e "$BB_FAKE/args" ] && echo yes || echo no)"
+bb_canned ''
+BB_NOTOF="$TMPROOT/bb-notimeout"; cp "$BB_FAKE/gh" "$BB_NOTOF/gh"
+bb_expect "backlog-brief: issue mode, timeout missing: silent, exit 0" "" "$BB_IS" startup "$BB_NOTOF"
+expect "backlog-brief: issue mode, timeout missing: gh was never called" "0" "$(bb_calls)"
+BB_BR=$(bb_proj brain '`open-brain`' -); printf '%s\n' '- **Backlog project**: `widget`' >> "$BB_BR/PROJECT_CONTEXT.md"
+bb_expect "backlog-brief: open-brain mode, node missing: silent, exit 0" "" "$BB_BR" startup "$BB_FAKE"
+if command -v node >/dev/null 2>&1; then
+bb_canned '[{"id":"u-1","number":7,"title":"Export","status":"open","priority":2,"created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"}]'
+bb_expect "backlog-brief: open-brain mode, the line" "$BB_NONE | 1 open, 0 in progress, 0 waiting | next: T-7 [p2] Export" "$BB_BR" startup "$BB_FAKE:$PATH"
+expect "backlog-brief: open-brain mode costs one call" "1" "$(bb_calls)"
+bb_canned '[{"id":"u-1","number":7,"title":"Goal: Win","status":"open","priority":1,"created_at":"2026-12-01T00:00:00Z"},{"id":"u-2","number":8,"title":"Goal: Newer","status":"open","priority":null,"created_at":"2026-12-02T00:00:00Z"}]'
+bb_expect "backlog-brief: open-brain mode, only priority 1 makes a Goal: item the goal" "goal: Win | 1 open, 0 in progress, 0 waiting | next: none | check: 1 without priority" "$BB_BR" startup "$BB_FAKE:$PATH"
+bb_canned '[]'
+bb_expect "backlog-brief: open-brain mode, no unfinished items: the line names the project it asked for" 'open-brain project "widget": no unfinished items' "$BB_BR" startup "$BB_FAKE:$PATH"
+bb_canned "$(node -e 'console.log(JSON.stringify(Array.from({length:1000},(_,i)=>({id:"u"+i,title:"t",status:"open"}))))')"
+bb_expect "backlog-brief: open-brain mode, a full page: the line says so, without numbers" "$BB_MANY" "$BB_BR" startup "$BB_FAKE:$PATH"
+for bb_bad in '{}:0' '[]:1' '[]:2'; do
+  bb_canned "${bb_bad%:*}" "${bb_bad##*:}"
+  bb_expect "backlog-brief: open-brain mode, unusable answer or exit (${bb_bad}): silent, exit 0" "" "$BB_BR" startup "$BB_FAKE:$PATH"
+done
+else
+  skip_host "backlog-brief: open-brain mode with node" "no node on this host" 8
+fi
+bb_canned '#2\topen\t2\t2026-12-20\tExport\n'
+BB_OLDTO="$TMPROOT/bb-oldtimeout"; cp -r "$BB_FAKE" "$BB_OLDTO"
+printf '#!/bin/sh\n[ "$1" != -k ] || exit 125\nshift\nexec "$@"\n' > "$BB_OLDTO/timeout"
+bb_expect "backlog-brief: issue mode, a timeout without -k still works" "$BB_NONE | 1 open, 0 in progress, 0 waiting | next: #2 [p2] Export" "$BB_IS" startup "$BB_OLDTO"
 printf '#!/bin/sh\nexec sleep 30\n' > "$BB_FAKE/gh"
 bb_expect "backlog-brief: issue mode, a gh that hangs is cut off by timeout 3: silent, exit 0" "" "$BB_IS" startup "$BB_FAKE"
 # ---- end v6.3 backlog-brief
@@ -15261,6 +15720,105 @@ expect "merge-consent: skills/merges/SKILL.md keeps disable-model-invocation: tr
 grep -v '^disable-model-invocation' "$ROOT/skills/merges/SKILL.md" > "$TMPROOT/mcs-skill.md"
 expect "merge-consent: control: a copy without that line is found out" 0 "$(mcs_user_only "$TMPROOT/mcs-skill.md")"
 # ---- end v7.4.0 B-43 merge-consent
+
+# ---- v7.5.0 B-44: goal-note.sh, the note on a typed /goal (UserPromptSubmit) ----
+echo "=== hooks/goal-note.sh ==="
+GN_HOOK="$ROOT/hooks/goal-note.sh"
+gn_repo() { # <name> <Task source value, - = no PROJECT_CONTEXT.md> -> prints the path
+  local r; r=$(mkrepo "$1" main)
+  [ "$2" = - ] || printf -- '- **Task source**: `%s`\n' "$2" > "$r/PROJECT_CONTEXT.md"
+  printf '%s' "$r"
+}
+gn_payload() { # <cwd> <prompt>
+  printf '{"session_id":"t","transcript_path":"/t.jsonl","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"%s"}' "$(jesc "$1")" "$(jesc "$2")"
+}
+gn_run() { # <cwd> <prompt> [hook]; sets GN_OUT GN_RC
+  GN_OUT=$(gn_payload "$1" "$2" | env -u CLAUDE_PROJECT_DIR "$BASH" "${3:-$GN_HOOK}" 2>/dev/null); GN_RC=$?
+}
+gn_ctx() { jfield "$GN_OUT" hookSpecificOutput.additionalContext; }
+gn_silent() { # <label> <cwd> <prompt>
+  gn_run "$2" "$3"; expect "goal-note: $1: no output, exit 0" "0:" "$GN_RC:$GN_OUT"
+}
+GN_FILE=$(gn_repo gn-file plan-files)
+GN_ISSUE=$(gn_repo gn-issue github-issues)
+GN_BRAIN=$(gn_repo gn-brain open-brain)
+gn_text() { case $1 in *'under the item, starting Text:'*) echo line ;; *task_create*body*) echo body+task_create ;; *body*) echo body ;; *) echo none ;; esac; }
+gn_run "$GN_FILE" '/goal win'; expect "goal-note: PROJECT_STATE.md: the user's text goes into a line under the item" line "$(gn_text "$(gn_ctx)")"
+gn_run "$GN_ISSUE" '/goal win'; expect "goal-note: GitHub issues: the user's text goes into the body" body "$(gn_text "$(gn_ctx)")"
+gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: task_create, the user's text goes into the body" body+task_create "$(gn_text "$(gn_ctx)")"
+gn_proj() { gn_ctx | grep -o 'project = [^;]*' | head -1; }
+expect "goal-note: open-brain: no project name anywhere: the note says where it stands" "project = the Backlog project named in PROJECT_CONTEXT.md" "$(gn_proj)"
+git -C "$GN_BRAIN" config remote.origin.url https://github.com/o/pit-planner.git
+gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: the project's name from the origin address" "project = pit-planner" "$(gn_proj)"
+printf -- '- **Backlog project**: a "b\\" c\n' >> "$GN_BRAIN/PROJECT_CONTEXT.md"
+gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: a name that would break the JSON is not printed" "project = the Backlog project named in PROJECT_CONTEXT.md" "$(gn_proj)"
+for gn_m in "$GN_FILE|PROJECT_STATE.md" "$GN_ISSUE|GitHub issues" "$GN_BRAIN|open-brain tasks"; do
+  gn_run "${gn_m%|*}" '/goal Win the "Zeppelin" title'
+  gn_c=$(gn_ctx)
+  expect "goal-note: a goal (${gn_m#*|}): context for the turn, naming the place" "0 UserPromptSubmit yes" \
+    "$GN_RC $(jfield "$GN_OUT" hookSpecificOutput.hookEventName) $(case $gn_c in *"${gn_m#*|}"*) echo yes ;; *) echo no ;; esac)"
+  expect "goal-note: (${gn_m#*|}) at most 900 characters, without the goal's text" "yes 0" \
+    "$([ "${#gn_c}" -gt 0 ] && [ "${#gn_c}" -le 900 ] && echo yes || echo no) $(printf '%s' "$GN_OUT" | grep -c Zeppelin)"
+done
+gn_run "$GN_FILE" '/goal clear the backlog before May'
+expect "goal-note: a goal that only begins with a subcommand word is a goal" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_nl=$'\n'
+gn_run "$GN_FILE" "/goal${gn_nl}Win the title${gn_nl}before May"
+expect "goal-note: /goal followed by a newline sets a goal" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_tab=$(gn_payload "$GN_FILE" '/goal@win'); gn_tab=${gn_tab/@/\\t}
+GN_OUT=$(printf '%s' "$gn_tab" | env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: /goal followed by a tab sets a goal" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_silent "/goal, a newline and a subcommand" "$GN_FILE" "/goal${gn_nl}clear"
+gn_silent "/goal followed by newlines only" "$GN_FILE" "/goal${gn_nl}${gn_nl}"
+for gn_p in clear stop off reset none cancel ' CLEAR  '; do
+  gn_silent "/goal $gn_p" "$GN_FILE" "/goal $gn_p"
+done
+gn_silent "a bare /goal" "$GN_FILE" '/goal'
+gn_silent "/goal followed by blanks" "$GN_FILE" '/goal    '
+gn_silent "another command (/goals)" "$GN_FILE" '/goals win'
+gn_silent "a prompt that mentions /goal" "$GN_FILE" 'what does /goal do?'
+gn_silent "a prompt that quotes a payload" "$GN_FILE" '{"prompt":"/goal win"}'
+gn_silent "a raw match that the parsed prompt does not confirm" "$GN_FILE" '/goal\win'
+GN_OUT=$(gn_payload "$GN_ISSUE" '/goal win' | CLAUDE_PROJECT_DIR="$GN_FILE" "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: the project folder decides, not a cwd in another repository" yes "$(case $(gn_ctx) in *PROJECT_STATE.md*) echo yes ;; *) echo no ;; esac)"
+gn_silent "no Task source" "$(gn_repo gn-none -)" '/goal win'
+gn_silent "an unknown Task source" "$(gn_repo gn-odd jira)" '/goal win'
+mkdir -p "$TMPROOT/gn-nolib"; cp -R "$ROOT/hooks/." "$TMPROOT/gn-nolib/"; rm -f "$TMPROOT/gn-nolib/lib/backlog.sh"
+gn_run "$GN_FILE" '/goal win' "$TMPROOT/gn-nolib/goal-note.sh"
+expect "goal-note: lib/backlog.sh missing: no output, exit 0" "0:" "$GN_RC:$GN_OUT"
+gn_long=$(printf '{"transcript_path":"%s","cwd":"%s","prompt":"/goal win"}' "$(nchars 5000 x)" "$(jesc "$GN_FILE")")
+GN_OUT=$(printf '%s' "$gn_long" | env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: a goal whose prompt lies beyond the first 4096 characters" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_head=$(printf '{"cwd":"%s","pad":"@","prompt":"/goal' "$(jesc "$GN_FILE")")
+gn_long="${gn_head/@/$(nchars $((4096 - ${#gn_head})) x)}\\nwin\"}"
+expect "goal-note: control: the first 4096 characters end between the backslash and the n" '/goal\' "${gn_long:4090:6}"
+GN_OUT=$(printf '%s' "$gn_long" | env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: a newline goal cut inside its escape by the first read" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_unread() { # <prompt> -> are bytes of the payload left in the pipe after the hook?
+  gn_payload "$GN_FILE" "$1" | { env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" >/dev/null 2>&1; [ "$(wc -c)" -gt 0 ] && echo yes || echo no; }
+}
+gn_pad=$(nchars 6000 x)
+expect "goal-note: a long ordinary prompt is decided on its head, the rest stays unread" yes "$(gn_unread "fix $gn_pad")"
+expect "goal-note: control: a long goal is read to its end" no "$(gn_unread "/goal $gn_pad")"
+# The cost of an ordinary prompt, counted and not timed: PATH holds only stand-ins that log their own name.
+GN_BIN="$TMPROOT/gn-bin"; GN_LOG="$TMPROOT/gn-started"; mkdir -p "$GN_BIN"
+for gn_p in node python3 jq git cat grep sed awk tr head cut dirname basename date timeout; do
+  printf '#!%s\necho %s >> "%s"\n' "$BASH" "$gn_p" "$GN_LOG" > "$GN_BIN/$gn_p"; chmod +x "$GN_BIN/$gn_p"
+done
+gn_started() { # <prompt> -> how many programs the hook started
+  : > "$GN_LOG"
+  gn_payload "$GN_FILE" "$1" | env -u CLAUDE_PROJECT_DIR PATH="$GN_BIN" "$BASH" "$GN_HOOK" >/dev/null 2>&1
+  wc -l < "$GN_LOG" | tr -d ' '
+}
+expect "goal-note: an ordinary prompt starts no program" 0 "$(gn_started 'please fix the /goal handling')"
+expect "goal-note: a prompt too short for the first look starts no program" 0 "$(gn_started 'hi')"
+expect "goal-note: control: a goal does start programs" yes "$([ "$(gn_started '/goal win')" -gt 0 ] && echo yes || echo no)"
+# Through the plugin's wrapper: a toolkit project gets the note, any other project nothing.
+gn_hooked() { gn_payload "$1" '/goal win' | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$1" HOME="$TMPROOT/gn-home" "$BASH" "$ROOT/hooks/run-hook.sh" goal-note 2>/dev/null; }
+GN_KIT=$(gn_repo gn-kit plan-files); mkdir -p "$GN_KIT/.claude"; printf '{}\n' > "$GN_KIT/.claude/template-manifest.json"
+expect "goal-note: run-hook, toolkit project: the note" UserPromptSubmit "$(jfield "$(gn_hooked "$GN_KIT")" hookSpecificOutput.hookEventName)"
+expect "goal-note: run-hook, other project: nothing" "" "$(gn_hooked "$GN_FILE")"
+# ---- end v7.5.0 B-44 goal-note
 
 # ---- v7.0.0: sync-template's old-name warning (skills/sync-template/old-names.sh). It reports each pre-v7 part name that a
 # kept project file still carries, with the new name, and edits nothing. The expected map below is a SECOND, independent

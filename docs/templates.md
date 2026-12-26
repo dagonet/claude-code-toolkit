@@ -64,6 +64,26 @@ Optional line in `PROJECT_CONTEXT.md`. It adds paths that an agent never merges 
 - It is read from the trunk, so a pull request cannot shorten the list it is checked against.
 - A sync never overwrites `PROJECT_CONTEXT.md`. Existing projects add the line by hand.
 
+### Task source and backlog project
+
+Two fields in `PROJECT_CONTEXT.md` say where the backlog lives.
+
+```
+- **Task source**: `plan-files`
+- **Backlog project**: pit-planner
+```
+
+| `**Task source**` | Place | An item is named |
+|---|---|---|
+| `plan-files` | `## Backlog` in `PROJECT_STATE.md` | `B-12` |
+| `github-issues` | the repository's issues | `#12` |
+| `open-brain` | open-brain tasks | `T-12` |
+
+- Any other value, or none: agents cannot open or merge a pull request.
+- `**Backlog project**` is optional and only `open-brain` reads it. Unset, it is the last part of the origin address.
+- The rules for all three places are in `AGENT_TEAM.md`, *Backlog*.
+- A sync never overwrites `PROJECT_CONTEXT.md`.
+
 ## Variant Details
 
 ### General

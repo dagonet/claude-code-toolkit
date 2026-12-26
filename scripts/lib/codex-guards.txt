@@ -23,7 +23,9 @@ codex-context applies
 cct-session applies
 verify-hooks applies
 backlog-brief applies
+backlog-finish n/a: not enforced in Codex yet: reads the PostToolUse tool_response of the merge tool, whose Codex shape is unmeasured
 merge-consent n/a: not enforced in Codex yet: Codex has no UserPromptExpansion event, so there is no /cct:merges and agents there never merge
+goal-note n/a: not enforced in Codex yet: whether a typed /goal reaches Codex's UserPromptSubmit as this text is unmeasured
 now-brief n/a: not enforced in Codex yet: Codex's SessionStart source after a compaction is unmeasured (M4 saw only startup)
 retro-brief applies
 retro-ledger n/a: not enforced in Codex yet: reads the sub-agent transcript in Claude's format; Codex writes its own rollout-*.jsonl (M3)

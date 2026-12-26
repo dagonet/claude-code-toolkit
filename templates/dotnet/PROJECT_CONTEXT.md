@@ -6,7 +6,7 @@
 - **Tech stack**: {{TECH_STACK}}
 - **Repository**: {{REPO_URL}}
 - **Solution file**: `{{SOLUTION_FILE}}`
-- **Branch strategy**: feature branches per task, PR into the trunk — the branch named under Protected branches below (see AGENT_TEAM.md Mode Behavior Table for naming convention). Prose for humans — **no hook reads this line**, and it is deliberately placeholder-free: nothing fills a placeholder here on a sync, so one would report unresolved on every apply, forever, on a value that is supposed to be there.
+- **Branch strategy**: feature branches per task, PR into the trunk — the branch named under Protected branches below (see AGENT_TEAM.md Mode Behavior Table for naming convention). **No hook reads this line.**
 <!-- THE line the protection hooks read; space- or comma-separated names.
      EDIT THIS if your trunk is not main/master — nothing fills it in for you,
      and a trunk that is not named here is NOT protected.
@@ -49,6 +49,8 @@
 ## Workflow Configuration
 
 - **Task source**: `plan-files`
+<!-- Task source: `plan-files`, `github-issues` or `open-brain` -->
+<!-- - **Backlog project**: name -- optional; unset = the last part of the origin address -->
 - **Max parallel workstreams**: 5
 - **Commit convention**: `feat:`, `fix:`, `chore:`, `test:`, `docs:` prefixes
 - **Issue labels** (github-issues mode only): `feature`, `bug`, `tech-debt`

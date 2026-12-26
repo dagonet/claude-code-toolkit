@@ -1,82 +1,70 @@
 #!/usr/bin/env bash
-# backlog-brief.sh -- SessionStart (every source: startup, resume, clear, compact): one line of backlog debt
-# (v6.3, backlog discipline; design 2026-11-22 section 10a D). SessionStart stdout reaches the model.
-# ADVISORY, class project, polarity open: every path exits 0, no onFailure, no JSON parser, no network in file mode.
+# backlog-brief.sh -- SessionStart (every source: startup, resume, clear, compact): one line about the backlog
+# (v6.3; v7.5.0, B-44: one line for all three places). SessionStart stdout reaches the model.
+# ADVISORY, class project, polarity open: every path exits 0, no onFailure, at most one network call.
 # now-brief.sh is separate and untouched (it re-shows ## Now after a compaction only).
 #
-# MODE is `Task source` in the repo root's PROJECT_CONTEXT.md, read exactly as backlog-item-check.sh reads it (bic_mode
-# below is a byte-for-byte copy; consistency check 86 pins the two together). The root is the repo's top level (as the guard finds it), else CLAUDE_PROJECT_DIR, else `.`.
-#   file mode   (`plan-files`):    PROJECT_STATE.md, under `## Backlog`:
-#       `backlog: <u> untriaged, <p> in progress, top: B-<n> <title>`  (`top: none` when Ranked holds no item)
-#       <u> = B-<n> lines under ### Untriaged; <p> = B-<n> lines tagged `[in progress]` under ### Ranked; the top
-#       item is the first B-<n> line under ### Ranked, shown without its tag, control characters removed, capped at 80 characters
-#       (ending in `...`) because stdout reaches the model. A line is `- B-<n> [in progress] <title>`.
-#       Any of the three subsections missing: the hint line instead.
-#   issue mode  (`github-issues`): `backlog: <u> untriaged, <o> open` from `gh issue list --state open --json labels
-#       --limit 200` under `timeout 3` (<u> = open issues with no priority:1/2/3 label; the list is capped at 200, so
-#       a larger backlog counts its first 200). Silent when timeout or gh is missing, or the call fails.
-# No PROJECT_STATE.md (file mode), no Task source or an unknown value: silent.
+#   goal: <title> | <n> open, <n> in progress, <n> waiting | next: <id> [p<n>] <title> | check: <what is wrong>
+#
+# The items come from hooks/lib/backlog.sh. An item titled `Goal: ...` with priority 1 is the goal and counts in no
+# number; without priority 1 it is an ordinary item (anybody can open an issue, few can label it). Next is the open
+# item with the highest priority of 1 to 3, the first of equals (oldest; in a file, by position); one ranked only by
+# its place in the file ranks as 3 and shows no tag. So a title without a priority is never shown. `check:` only when
+# something is wrong: no priority, more than 3 in progress, or an item in progress not changed for 2 days.
+# Silent when the place cannot be read; a PROJECT_STATE.md without the three subsections gets the hint line, a full
+# page of items (its counts would be wrong) and an open-brain project without items get a line of their own.
+# The root is the repo's top level, else CLAUDE_PROJECT_DIR, else `.`.
 
 [ -t 0 ] || cat >/dev/null 2>&1
 
-# GC_BOM / GC_KEY_PRE: the same text as hooks/lib/git-cmd.sh (the definition census, check 21c-2, pins the copies).
-GC_BOM=$(printf '\357\273\277')
-GC_KEY_PRE="^(${GC_BOM})?[-*[:space:]]*"
+case ${BASH_SOURCE[0]} in */*) bb_dir=${BASH_SOURCE[0]%/*} ;; *) bb_dir=. ;; esac
+[ -f "$bb_dir/lib/backlog.sh" ] || exit 0
+. "$bb_dir/lib/backlog.sh"
 
-# bic_mode: prints file, issue or nothing (missing file, missing field or an unknown value). Reads the repo root's
-# PROJECT_CONTEXT.md (BIC_TOP, set by the caller); backticks and surrounding spaces are trimmed.
-bic_mode() {
-  local line v
-  line=$(grep -E "${GC_KEY_PRE}\*\*Task source\*\*:" "$BIC_TOP/PROJECT_CONTEXT.md" 2>/dev/null | head -1)
-  v=$(printf '%s\n' "$line" | sed -E "s/${GC_KEY_PRE}\\*\\*Task source\\*\\*:[[:space:]\`]*//;s/[[:space:]\`]+\$//")
-  case "$v" in
-    plan-files) printf 'file' ;;
-    github-issues) printf 'issue' ;;
-  esac
-  return 0
-}
+top=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --show-toplevel 2>/dev/null) || top=${CLAUDE_PROJECT_DIR:-.}
+bl_mode "$top"
+[ -n "$BL_MODE" ] || exit 0
+rows=$(bl_rows "$top"); rc=$?
+if [ "$rc" = 4 ]; then
+  echo "backlog: a full page of open items or more, too many to read: no goal, counts or next item here"
+  exit 0
+fi
+if [ "$rc" != 0 ]; then
+  [ "$BL_MODE" = file ] && [ -r "$top/PROJECT_STATE.md" ] &&
+    echo "backlog: PROJECT_STATE.md has no ### Untriaged/### Ranked/### Done -- see AGENT_TEAM.md § Backlog"
+  exit 0
+fi
 
-BIC_TOP=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --show-toplevel 2>/dev/null) || BIC_TOP=${CLAUDE_PROJECT_DIR:-.}
-mode=$(bic_mode)
+if [ "$BL_MODE" = brain ] && [ -z "$rows" ]; then   # a wrong name or letter case looks the same as an empty project
+  bl_project "$top"
+  printf 'open-brain project "%s": no unfinished items\n' "$(printf '%s' "$BL_PROJECT" | bl_safe)"
+  exit 0
+fi
 
-case "$mode" in
-  file)
-    f="$BIC_TOP/PROJECT_STATE.md"
-    [ -f "$f" ] || exit 0
-    tr -d '\r' < "$f" | awk '
-      /^## / { inb = ($0 ~ /^## Backlog[[:space:]]*$/); sec = ""; next }
-      inb && /^### / { s = $0; sub(/^### /, "", s); sub(/[[:space:]]+$/, "", s); sec = s; seen[s] = 1; next }
-      inb && /^[[:space:]]*[-*][[:space:]]+B-[0-9]+([^0-9]|$)/ {
-        if (sec == "Untriaged") u++
-        else if (sec == "Ranked") {
-          if ($0 ~ /^[[:space:]]*[-*][[:space:]]+B-[0-9]+[[:space:]]+\[in progress\]/) p++
-          if (top == "") {
-            l = $0; sub(/^[[:space:]]*[-*][[:space:]]+B-/, "", l)
-            n = l; sub(/[^0-9].*$/, "", n)
-            t = substr(l, length(n) + 1)
-            gsub(/\t/, " ", t); gsub(/[\001-\037\177]/, "", t)
-            sub(/^[[:space:]]+\[in progress\]/, "", t); sub(/^[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t)
-            if (length(t) > 80) t = substr(t, 1, 77) "..."
-            top = "B-" n (t == "" ? "" : " " t)
-          }
-        }
-      }
-      END {
-        if (!(seen["Untriaged"] && seen["Ranked"] && seen["Done"])) {
-          print "backlog: PROJECT_STATE.md has no ### Untriaged/### Ranked/### Done -- see AGENT_TEAM.md § Backlog"
-          exit
-        }
-        printf "backlog: %d untriaged, %d in progress, top: %s\n", u, p, (top == "" ? "none" : top)
-      }'
-    ;;
-  issue)
-    command -v timeout >/dev/null 2>&1 && command -v gh >/dev/null 2>&1 || exit 0
-    json=$(cd "$BIC_TOP" 2>/dev/null && GH_PROMPT_DISABLED=1 timeout 3 gh issue list --state open --json labels --limit 200 </dev/null 2>/dev/null) || exit 0
-    case "$json" in '['*) ;; *) exit 0 ;; esac
-    printf '%s' "$json" | tr -d '\n' | sed 's/"labels"[[:space:]]*:/\
-&/g' | awk '
-      /^"labels"/ { o++; if ($0 ~ /"name"[[:space:]]*:[[:space:]]*"priority:[123]"/) r++ }
-      END { printf "backlog: %d untriaged, %d open\n", o - r, o }'
-    ;;
-esac
+printf '%s\n' "$rows" | awk -F'\t' -v today="$(date +%Y-%m-%d)" '
+  # A day number for YYYY-MM-DD (only differences are used), so no date arithmetic outside awk.
+  function day(s,   y, m, d) {
+    y = substr(s, 1, 4) + 0; m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0
+    if (m < 3) { y--; m += 12 }
+    return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * m - 457) / 5) + d
+  }
+  $1 == "" { next }
+  $3 == "1" && $5 ~ /^Goal:/ { goal = $5; sub(/^Goal:[[:space:]]*/, "", goal); have = 1; next }
+  { n[$2]++ }
+  $3 == "-" { bare++ }
+  $2 == "in progress" && $4 != "-" && day(today) - day($4) >= 2 { stale++ }
+  $2 == "open" && $3 ~ /^[123r]$/ {
+    rank = ($3 == "r" ? 3 : $3 + 0)
+    if (best == "" || rank < best) { best = rank; nx = $1 ($3 == "r" ? "" : " [p" $3 "]") " " $5 }
+  }
+  END {
+    wrong = ""
+    if (bare) wrong = wrong ", " bare " without priority"
+    if (stale) wrong = wrong ", " stale " untouched for 2 days"
+    if (n["in progress"] > 3) wrong = wrong ", " n["in progress"] " in progress (3 is the limit)"
+    printf "goal: %s | %d open, %d in progress, %d waiting | next: %s%s\n",
+      (have ? goal : "none, ask the user to set one with /goal"),
+      n["open"], n["in progress"], n["waiting"], (nx == "" ? "none" : nx),
+      (wrong == "" ? "" : " | check: " substr(wrong, 3))
+  }'
 exit 0
