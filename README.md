@@ -35,7 +35,8 @@ In every repo, once the plugin is installed, they:
 
 In a project set up from the templates, they also:
 
-- hold a merge until the project's Gate command (run it with `cct-gate`) has passed on that commit; with no Gate command set, merges are not held;
+- hold a merge until the project's Gate command (run it with `cct-gate`) has passed on that commit;
+- refuse every agent merge until you allow it ([Let agents merge](#let-agents-merge));
 - stop a commit while the tests are red;
 - keep the lead session delegating: it plans and reviews, the agents edit code and run builds;
 - if `cct-guards` is installed: cap oversized file reads and stop runaway agents.
@@ -53,11 +54,44 @@ Select it with `"outputStyle": "cct:pm-report"` in `~/.claude/settings.json`. `/
 | `/cct:sprint` | Runs a backlog as parallel agent workstreams, with a rebase and the gate before each merge |
 | `/cct:challenge` | Questions a plan in two passes (is it needed, is it right) before you run it |
 | `/cct:sync-template` | Pulls template updates into your project and keeps your own edits |
+| `/cct:merges` | Lets agents merge in this project, or stops them ([below](#let-agents-merge)) |
 | `/cct-helpers:contribute-upstream` | If `cct-helpers` is installed: sends an improvement from your project back to the toolkit templates |
 | `/cct-learning:retro-review` | If `cct-learning` is installed: reviews agent failures, config drift and which projects are behind |
 | `/cct-jev:jev` | If `cct-jev` is installed: switches the optional model routing on or off (below) |
 
 If `cct-helpers` is installed, two more start by themselves when they fit: `cct-helpers:mcp-usage` (steps for large inputs and MCP servers) and `cct-helpers:karpathy-guidelines` (habits that avoid common coding mistakes).
+
+### Let agents merge
+
+In a project set up from the templates, agents do not merge until you say so. You type this in the project, once per project and machine:
+
+| You type | What happens | Where |
+|---|---|---|
+| `/cct:merges on` | agents may merge | a terminal session you are sitting at |
+| `/cct:merges off` | you merge again | everywhere |
+| `/cct:merges status` | shows the state | everywhere |
+
+```mermaid
+flowchart LR
+  U["You type /cct:merges on"] --> M{"Agent wants to merge"}
+  M --> K{"Consent and all checks?"}
+  K -->|"yes"| L["Merged"]
+  K -->|"no"| X["Refused: you merge"]
+```
+
+**Checked before each agent merge:**
+
+- the gate passed on exactly this commit;
+- the branch contains the newest trunk, and the pull request targets the trunk;
+- `cct:code-reviewer` wrote `Approved: <commit>` for this change;
+- the backlog item check passes.
+
+**What stays yours:**
+
+- Pull requests that change Claude settings, `.mcp.json`, hooks, `.claude-plugin`, `.github`, `PROJECT_CONTEXT.md`, `VERSION` or a path in `**Always ask paths**`.
+- Releases, irreversible deletion, spending money, going live. These are rules, not hooks.
+
+Agents merge only with the GitHub MCP tool `merge_pull_request`. Every `gh` merge and every auto-merge is refused. The check needs the `gh` CLI signed in. Codex has no such command, so agents there never merge. If a merge is refused, see [`docs/verification.md`](docs/verification.md#merge-consent-v740).
 
 ### Project templates
 
@@ -78,7 +112,7 @@ Without `node`, six hooks do nothing: delegation, read-size capping and the Bash
 In Claude Code, once per machine (the same on Windows, macOS and Linux), then restart the session:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.3.0
+/plugin marketplace add dagonet/claude-code-toolkit#v7.4.0
 /plugin install cct@dagonet
 ```
 
@@ -89,7 +123,7 @@ Its `settings.json` needs merging, not copying: see [`user-level-reference/READM
 - **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (see [Optional: OpenAI Codex](#optional-openai-codex)).
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
-  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.3.0 && claude plugin install cct@dagonet`
+  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.4.0 && claude plugin install cct@dagonet`
   To add MCP server plugins (next section), install `uv` first and append `&& claude plugin install <name>@dagonet` for each. `uv` is present in cloud sessions, and PyPI and GitHub are reachable from them.
 - **Moving to a new release:** a pinned install does not advance by itself: `claude plugin marketplace update` and `claude plugin update cct@dagonet` leave it where it is.
   Note every `@dagonet` plugin in `claude plugin list`, run `claude plugin marketplace remove dagonet` (this uninstalls `cct` and every other `@dagonet` plugin), add the new `#tag` the same way, run `claude plugin install cct@dagonet`, then reinstall each noted plugin by name (details: [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md), *Later releases*)

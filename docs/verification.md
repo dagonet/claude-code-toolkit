@@ -207,10 +207,30 @@ exit — is expressible with the variable that was already there.
 Three hooks, one rule: every pull request names a backlog item. See the three rows at the end of the Hooks table in `docs/architecture.md`.
 
 - **`hooks/backlog-item-check.sh`** refuses a PR that names no item, with a message starting `BLOCKED: backlog-item-check:` that names the fix. It reads `**Task source**` in the repo root's `PROJECT_CONTEXT.md` and fails closed on a missing or unknown value. To probe it, feed it a payload on stdin as `scripts/test-hooks.sh` does; never create a real PR to see whether it fires. The exempt shapes are a diff that touches only `PROJECT_STATE.md` (grooming), a commit in `<base>..HEAD` with the trailer `Item: none` in file mode, or a line exactly `Item: none` in the PR body in issue mode (the first PR after the update, sync PRs), and a `B-<n>` moved into `### Done`.
-- **Known limit: merge from the PR's own checkout.** An MCP merge call carries only the PR number and the hook uses no network, so the merge line checks the branch of the checkout it runs in, not the PR's branch. A merge started from another branch's checkout is judged against that branch, and may be refused (or passed) for the wrong diff. In issue mode a merge always passes, because the PR body is not available locally.
+- **Merge from the pull request's own checkout.** The merge check refuses any other commit. In issue mode the item check passes a merge, because the body is not available locally.
 - **`hooks/backlog-brief.sh`** prints one line at every session start: `backlog: <u> untriaged, <p> in progress, top: B-<n> <title>` in file mode, `backlog: <u> untriaged, <o> open` in issue mode. It is advisory, and it is silent (not broken) in a repo without `.claude/template-manifest.json` (the hook is project-class), with no `PROJECT_STATE.md` backlog or no `Task source`, and in issue mode when `gh` is missing, fails or times out.
 - **The follow-ups note** (`hooks/agent-result-notes.sh`) fires on a reviewer or tester report with a `Follow-ups:` block followed at once by a `- ` line; a blank line between the two breaks the block.
 - **Counters.** `scripts/self-review-count.py` counts `backlog_item_none` (commit and PR texts that carry an `Item: none` line; a lower bound, since `-F`/`--body-file` texts are not visible), `backlog_refusals` (`<mode>/<reason>`: the mode is read from the code path that prints the refusal, `file` or `issue`, and is `other` where a text can come from either mode or before the mode is known) and `followups` (reviewer or tester results with a non-empty block). Counts only; no refusal, commit or report text is stored.
+
+## Merge consent (v7.4.0)
+
+Type `/cct:merges status` in the project. It names the project and says whether consent is on. A refused agent merge says why:
+
+| Refusal says | It means | Do this |
+|---|---|---|
+| no merge consent | the switch is off on this machine | merge yourself, or type `/cct:merges on` |
+| no usable origin address | the project cannot be identified | set `origin` |
+| `origin/HEAD` is not set | the trunk is unknown | `git remote set-head origin -a` |
+| cannot read from origin, or the base | no network, or `gh` is missing or signed out | `gh auth status`, then retry |
+| not the trunk | the pull request targets another branch | retarget it, or merge yourself |
+| another repository, or another commit | wrong checkout, or unpushed work | merge from the pull request's checkout, all pushed |
+| does not contain the newest trunk | the trunk moved | rebase, gate, push |
+| no passed gate | this exact commit was not tested | `cct-gate` |
+| no approving review | the reviewer has not approved this change | run `cct:code-reviewer` on it |
+| always goes to the user | an always-ask path changed | merge yourself |
+| `gh` merge, `--admin` or auto-merge | agents may not use these | use `merge_pull_request` |
+
+The backlog item refusals are under [Backlog discipline](#backlog-discipline-v700).
 
 ## Codex (v7.3.0)
 
