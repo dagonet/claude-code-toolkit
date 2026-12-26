@@ -13926,6 +13926,7 @@ mc_gatedir() { ( . "$ROOT/hooks/lib/git-cmd.sh"; gc_gate_dir "$1" ); } # <repo>
 mc_id() { ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$1" refs/remotes/origin/main HEAD ); } # <repo>
 mc_origin() { # <repo> -- a bare origin holding main
   local o="$1.origin.git"
+  if command -v cygpath >/dev/null 2>&1; then o=$(cygpath -m "$o"); fi   # git reads the url key itself: no MSYS path there
   [ -d "$o" ] || git init -q --bare "$o"
   git -C "$1" config remote.origin.url https://github.com/o/r
   git -C "$1" config "url.$o.insteadOf" https://github.com/o/r
