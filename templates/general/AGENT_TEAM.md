@@ -62,7 +62,7 @@ Load on demand, not as a read-through (`CLAUDE.md` -> *Session Bootstrap*). `PRO
 
 ## Workstream Model
 
-An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> merge`. Each is autonomous; no shared reviewer or tester.
+An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> merge`. No shared reviewer or tester.
 
 ## Mode Behavior Table
 
@@ -99,8 +99,8 @@ One backlog per project, in the place **Task source** names:
 - `plan-files`: `PROJECT_STATE.md` `## Backlog` has `### Untriaged`, `### Ranked` and `### Done` (last 20).
 - A line: `- B-<n> [p2] [in progress] [YYYY-MM-DD] <title>`. Tags are optional; the date is the last change; numbers are never reused.
 - A `### Ranked` line without `[p…]` counts as prioritised: its place is its rank.
-- `github-issues`: the PO creates a missing label when an item first needs it. Ask the user before you give a stranger's issue a priority.
-- `open-brain`: the PO creates items; `brain task set <full id>` changes one. Until short numbers ship, an item's name is its full id.
+- `github-issues`: the PO creates a missing label when an item first needs it.
+- `open-brain`: the PO creates items with the MCP tool `task_create`; `brain task set <full id>` changes one. Until short numbers ship, an item's name is its full id.
 
 **Priority:**
 
@@ -110,13 +110,21 @@ One backlog per project, in the place **Task source** names:
 - **4:** nice to have
 - **5:** parked
 
-Priority 1 to 3 items say in one line how they help the goal. Start no 4 or 5 on your own.
+Use:
+
+- Next is the open item with the highest priority; equal ones by age, in the file by position. 4 and 5 only when the user asks.
+- An item with priority 1 to 3 says in one line how it helps the goal.
+- A new finding or tech debt becomes a new item at once: priority 4, unless it brings the goal closer or is urgent.
+- In a public project, an outsider's item gets a priority only from the user.
 
 **Goal:**
 
-- The user sets it with `/goal`. Store it as one item `Goal: <their words>`, without a priority; a new goal closes the old one.
-- Then derive its items and sort the open ones again.
-- No goal: ask. Goal reached: report, suggest what is next, stop.
+- The user sets it with `/goal`. Store it as one item with priority 1. It is skipped when sorting and never the next item; no number counts it.
+- Title: `Goal: <short title>`, worded by you, one line, at most 80 characters.
+- The user's full text goes, unchanged, into the item's body; in `plan-files` into the `Goal` line of `## Now`, line breaks as spaces.
+- New goal: its session closes the old goal item, adds the items the goal needs, sorts the open ones, then writes the lines on how they help.
+- Goal reached: the session that gets there closes the goal item with the evidence, reports, suggests what is next, stops.
+- No goal: ask.
 
 **Staying right:**
 
@@ -124,7 +132,7 @@ Priority 1 to 3 items say in one line how they help the goal. Start no 4 or 5 on
 - Fix what the session-start backlog line reports.
 - An item exists before its work starts; its state changes in the same turn as the work.
 - Done needs evidence: a merge, a test result or a live result.
-- Close only your session's items; for another session's item, send it the evidence.
+- Close only your session's items, the goal item excepted; for another session's item, send it the evidence.
 - The user reports a merge made on the website: check it, then finish the item yourself.
 - The place cannot be reached: work continues, merges by agents wait.
 
@@ -197,10 +205,10 @@ Item: {B-<n> | #N | open-brain id | none}
 ## Definition of done
 {tests to pass} + `cct-gate` green (it gates the current directory, or the work tree given as its one argument: `cct-gate <absolute worktree path>`), then PR.
 
-Context: the GitHub issue (reference only). Workflow: implement -> commit -> gate -> push -> create PR (`--body-file`, with `Closes #N`) -> report the PR URL.
+Context: the GitHub issue. Workflow: implement -> commit -> gate -> push -> create PR (`--body-file`, with `Closes #N`) -> report the PR URL.
 ```
 
-**plan-files and open-brain (T2-T3):** same shape, but the Task line is `Task: {title}. Worktree: {path}, branch: {branch}.` Add `Architect guidance: {summary or "none"}` and `Context: {plan_file_path}` (reference only). Before commit, `plan-files` moves the item into `### Done`; `open-brain` puts the `Item:` trailer on the commit.
+**plan-files and open-brain (T2-T3):** same shape, but the Task line is `Task: {title}. Worktree: {path}, branch: {branch}.` Add `Architect guidance: {summary or "none"}` and `Context: {plan_file_path}`. Finish the item as `## Backlog` says.
 
 ---
 
@@ -217,11 +225,11 @@ git worktree add {worktree_base}/{project}-issue-{number} -b feature/issue-{numb
 git worktree add {worktree_base}/{project}-{branch-name} -b {branch-name} main             # other modes
 ```
 
-See `PROJECT_CONTEXT.md` for the worktree base path; see Mode Behavior Table for naming.
+See `PROJECT_CONTEXT.md` for the worktree base path.
 
 ### Rules
 
-- Each worktree is created from `main` at assignment time; each developer works **only** in its assigned worktree.
+- Each developer works **only** in its assigned worktree.
 - Max parallel workstreams as specified in `PROJECT_CONTEXT.md`. Architect **must** flag scope conflicts before parallel work begins.
 - `isolation: worktree` cuts from **`origin/main`**, not local `main` or the session branch — a worktree coder lags until an unlanded session PR lands. PO check: `git rev-list --count <base>..<session-branch>` = 0, and `git cat-file -e <base>:<path>` succeeds for every file the brief names. Untracked files are never in the worktree — hand the coder an absolute path.
 - A coder with `isolation: worktree` works where the harness puts it (`<repo>/.claude/worktrees/agent-<id>`), not in a folder the brief names. That worktree holds the coder's branch until it is removed: remove the worktree before checking that branch out elsewhere. The harness removes an unchanged one itself.
@@ -256,7 +264,7 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
 
 ### Merge Ordering
 
-**First-ready, first-merge** — each subsequent merge rebases onto the updated main first.
+**First-ready, first-merge**.
 
 ---
 
@@ -266,11 +274,9 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
 
 Current models need the whole task in the prompt, not a staged planning ritual. Every spawn states: **Goal** (1-2 sentences), **Constraints**, **Acceptance criteria**, **Files in scope** (in and explicitly out), **Definition of done** (tests + `cct-gate`).
 
-An agent that has to go looking for any of the five is under-briefed — a prompt defect, not an agent failure.
-
 **Agent budget:** one agent has about 120 tool calls. Split a large docs restructure into tasks of at most ~80 tool calls each, one file group per task.
 
-**Plan files are optional** — write one in `docs/plans/` when work spans sessions or several workstreams need a shared reference; nothing blocks a spawn on one, and no hook parses a literal in it.
+**Plan files are optional** — write one in `docs/plans/` when work spans sessions or several workstreams need a shared reference.
 
 T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T4 the architect runs it as part of its design review.
 
@@ -278,22 +284,20 @@ T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T
 
 ## Rules
 
-1. **No direct pushes to main** — everything through PRs, including T1 (one coder: branch -> fix -> gate -> PR -> Merge Protocol). No exceptions.
+1. **No direct pushes to main** — everything through PRs, including T1.
 2. **One task per developer, one worktree**, within the workstream limit (Git Worktrees → Rules).
 3. **Architect reviews BEFORE development** (T4).
 4. **Developers own the merge (if consented) and its order** — wait for the PO's go-ahead. Template syncs are PO-run.
-5. **Post-rebase verification required** — rebuild + retest before merge.
-6. **Max 3 fix cycles per task** — then Escalation Protocol applies.
-7. **Workstream agents are ephemeral** — shut down after their phase.
-8. **Permission propagation** — requested once at sprint start; agents spawned with `mode: bypassPermissions`.
-9. **Mode consistency** — see Mode Behavior Table; T1/T2 hotfixes may bypass mode formalities but still run the gate.
+5. **Max 3 fix cycles per task** — then Escalation Protocol applies.
+6. **Workstream agents are ephemeral** — shut down after their phase.
+7. **Permission propagation** — requested once at sprint start; agents spawned with `mode: bypassPermissions`.
+8. **Mode consistency** — see Mode Behavior Table; T1/T2 hotfixes may bypass mode formalities but still run the gate.
 
 ---
 
 ## Escalation Protocol
 
 - **Developer stuck** (>3 fix cycles): PO selects (a) scope reduction — simplify and restart, (b) architect re-design — re-spawn with failure context, or (c) human escalation — task, what was tried, failure, recommended next steps.
-- **Merge conflicts too complex**: developer reports; PO decides per Merge Protocol.
 - **Tester can't verify**: reports why; PO routes to a developer.
 - **Scope conflict mid-sprint**: PO pauses workstreams, re-spawns architect.
 - **Any agent stuck after escalation**: PO notifies the human.

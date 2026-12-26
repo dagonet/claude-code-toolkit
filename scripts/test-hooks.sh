@@ -15400,6 +15400,10 @@ gn_silent() { # <label> <cwd> <prompt>
 GN_FILE=$(gn_repo gn-file plan-files)
 GN_ISSUE=$(gn_repo gn-issue github-issues)
 GN_BRAIN=$(gn_repo gn-brain open-brain)
+gn_text() { case $1 in *'## Now'*) echo now ;; *task_create*body*) echo body+task_create ;; *body*) echo body ;; *) echo none ;; esac; }
+gn_run "$GN_FILE" '/goal win'; expect "goal-note: PROJECT_STATE.md: the user's text goes into ## Now" now "$(gn_text "$(gn_ctx)")"
+gn_run "$GN_ISSUE" '/goal win'; expect "goal-note: GitHub issues: the user's text goes into the body" body "$(gn_text "$(gn_ctx)")"
+gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: task_create, the user's text goes into the body" body+task_create "$(gn_text "$(gn_ctx)")"
 for gn_m in "$GN_FILE|PROJECT_STATE.md" "$GN_ISSUE|GitHub issues" "$GN_BRAIN|open-brain tasks"; do
   gn_run "${gn_m%|*}" '/goal Win the "Zeppelin" title'
   gn_c=$(gn_ctx)
@@ -15410,6 +15414,14 @@ for gn_m in "$GN_FILE|PROJECT_STATE.md" "$GN_ISSUE|GitHub issues" "$GN_BRAIN|ope
 done
 gn_run "$GN_FILE" '/goal clear the backlog before May'
 expect "goal-note: a goal that only begins with a subcommand word is a goal" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_nl=$'\n'
+gn_run "$GN_FILE" "/goal${gn_nl}Win the title${gn_nl}before May"
+expect "goal-note: /goal followed by a newline sets a goal" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_tab=$(gn_payload "$GN_FILE" '/goal@win'); gn_tab=${gn_tab/@/\\t}
+GN_OUT=$(printf '%s' "$gn_tab" | env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: /goal followed by a tab sets a goal" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_silent "/goal, a newline and a subcommand" "$GN_FILE" "/goal${gn_nl}clear"
+gn_silent "/goal followed by newlines only" "$GN_FILE" "/goal${gn_nl}${gn_nl}"
 for gn_p in clear stop off reset none cancel ' CLEAR  '; do
   gn_silent "/goal $gn_p" "$GN_FILE" "/goal $gn_p"
 done
@@ -15418,6 +15430,9 @@ gn_silent "/goal followed by blanks" "$GN_FILE" '/goal    '
 gn_silent "another command (/goals)" "$GN_FILE" '/goals win'
 gn_silent "a prompt that mentions /goal" "$GN_FILE" 'what does /goal do?'
 gn_silent "a prompt that quotes a payload" "$GN_FILE" '{"prompt":"/goal win"}'
+gn_silent "a raw match that the parsed prompt does not confirm" "$GN_FILE" '/goal\win'
+GN_OUT=$(gn_payload "$GN_ISSUE" '/goal win' | CLAUDE_PROJECT_DIR="$GN_FILE" "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: the project folder decides, not a cwd in another repository" yes "$(case $(gn_ctx) in *PROJECT_STATE.md*) echo yes ;; *) echo no ;; esac)"
 gn_silent "no Task source" "$(gn_repo gn-none -)" '/goal win'
 gn_silent "an unknown Task source" "$(gn_repo gn-odd jira)" '/goal win'
 mkdir -p "$TMPROOT/gn-nolib"; cp -R "$ROOT/hooks/." "$TMPROOT/gn-nolib/"; rm -f "$TMPROOT/gn-nolib/lib/backlog.sh"
@@ -15426,6 +15441,17 @@ expect "goal-note: lib/backlog.sh missing: no output, exit 0" "0:" "$GN_RC:$GN_O
 gn_long=$(printf '{"transcript_path":"%s","cwd":"%s","prompt":"/goal win"}' "$(nchars 5000 x)" "$(jesc "$GN_FILE")")
 GN_OUT=$(printf '%s' "$gn_long" | env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" 2>/dev/null)
 expect "goal-note: a goal whose prompt lies beyond the first 4096 characters" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_head=$(printf '{"cwd":"%s","pad":"@","prompt":"/goal' "$(jesc "$GN_FILE")")
+gn_long="${gn_head/@/$(nchars $((4096 - ${#gn_head})) x)}\\nwin\"}"
+expect "goal-note: control: the first 4096 characters end between the backslash and the n" '/goal\' "${gn_long:4090:6}"
+GN_OUT=$(printf '%s' "$gn_long" | env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: a newline goal cut inside its escape by the first read" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+gn_unread() { # <prompt> -> are bytes of the payload left in the pipe after the hook?
+  gn_payload "$GN_FILE" "$1" | { env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" >/dev/null 2>&1; [ "$(wc -c)" -gt 0 ] && echo yes || echo no; }
+}
+gn_pad=$(nchars 6000 x)
+expect "goal-note: a long ordinary prompt is decided on its head, the rest stays unread" yes "$(gn_unread "fix $gn_pad")"
+expect "goal-note: control: a long goal is read to its end" no "$(gn_unread "/goal $gn_pad")"
 # The cost of an ordinary prompt, counted and not timed: PATH holds only stand-ins that log their own name.
 GN_BIN="$TMPROOT/gn-bin"; GN_LOG="$TMPROOT/gn-started"; mkdir -p "$GN_BIN"
 for gn_p in node python3 jq git cat grep sed awk tr head cut dirname basename date timeout; do
@@ -15437,6 +15463,7 @@ gn_started() { # <prompt> -> how many programs the hook started
   wc -l < "$GN_LOG" | tr -d ' '
 }
 expect "goal-note: an ordinary prompt starts no program" 0 "$(gn_started 'please fix the /goal handling')"
+expect "goal-note: a prompt too short for the first look starts no program" 0 "$(gn_started 'hi')"
 expect "goal-note: control: a goal does start programs" yes "$([ "$(gn_started '/goal win')" -gt 0 ] && echo yes || echo no)"
 # Through the plugin's wrapper: a toolkit project gets the note, any other project nothing.
 gn_hooked() { gn_payload "$1" '/goal win' | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$1" HOME="$TMPROOT/gn-home" "$BASH" "$ROOT/hooks/run-hook.sh" goal-note 2>/dev/null; }

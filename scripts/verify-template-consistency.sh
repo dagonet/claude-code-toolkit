@@ -5697,7 +5697,7 @@ for c85_f in $(for v in $VARIANTS; do echo "templates/$v/PROJECT_STATE.md"; done
     ko "check 85 (a): $c85_f has Backlog subsections '$(c85_shape "$c85_f")', expected '$c85_want'"; c85_fail=1
   fi
 done
-for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts' 'Goal: <their words>' 'Done needs evidence' 'merge made on the website'; do
+for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts' 'Goal: <short title>' 'Done needs evidence' 'merge made on the website'; do
   if ! grep -q -- "$c85_s" templates/general/AGENT_TEAM.md; then
     ko "check 85 (b): templates/general/AGENT_TEAM.md lacks '$c85_s'"; c85_fail=1
   fi

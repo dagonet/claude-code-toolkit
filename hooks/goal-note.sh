@@ -3,18 +3,20 @@
 # docs/plans/2026-12-26-backlog-goal-design.md section 3). UserPromptSubmit hook, advisory: it adds context to the turn
 # and never blocks. It runs on EVERY prompt, so anything else leaves on the raw input, with builtins only.
 # It prints nothing when it cannot answer, and nothing of the payload is ever printed.
+# In the raw input a newline or a tab after /goal is an escape, so a backslash counts there as well as a blank; the
+# parsed prompt decides.
 
 # A pipe is read byte by byte, so a long prompt is decided on its head: a prompt that shows there and is not a goal
 # leaves the rest unread.
 IFS= read -r -d '' -n 4096 input
 case $input in
-  *'"prompt":"/goal '* | *'"prompt": "/goal '*) ;;
+  *'"prompt":"/goal'[\ \\]* | *'"prompt": "/goal'[\ \\]*) ;;
   *'"prompt":"'??????* | *'"prompt": "'??????*) exit 0 ;;
 esac
 IFS= read -r -d '' tail
 input+=$tail
 case $input in
-  *'"prompt":"/goal '* | *'"prompt": "/goal '*) ;;
+  *'"prompt":"/goal'[\ \\]* | *'"prompt": "/goal'[\ \\]*) ;;
   *) exit 0 ;;
 esac
 
@@ -24,12 +26,12 @@ lib="${0%/*}/lib"
 json_fields "$input" cwd prompt || exit 0
 cwd=${JF[0]}; prompt=${JF[1]}
 case $prompt in
-  '/goal '*) ;;
+  '/goal'[[:space:]]*) ;;
   *) exit 0 ;;
 esac
 
 # the subcommands clear the goal, and blanks set none
-goal=${prompt#'/goal '}
+goal=${prompt#'/goal'}
 goal=${goal#"${goal%%[![:space:]]*}"}
 goal=${goal%"${goal##*[![:space:]]}"}
 shopt -s nocasematch
@@ -44,11 +46,11 @@ top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=$dir
 BL_MODE=
 bl_mode "$top" 2>/dev/null
 case $BL_MODE in
-  file) place='PROJECT_STATE.md' ;;
-  issue) place='GitHub issues' ;;
-  brain) place='open-brain tasks' ;;
+  file) place='PROJECT_STATE.md'; text='in the Goal line of ## Now, line breaks as spaces' ;;
+  issue) place='GitHub issues'; text='in the body' ;;
+  brain) place='open-brain tasks, created with the MCP tool task_create'; text='in the body' ;;
   *) exit 0 ;;
 esac
 
-note="The user set a goal with /goal. The goal's text is the user's own wording: keep it as it is. Now bring the backlog ($place; rules: AGENT_TEAM.md, Backlog) in line with it, in this order: 1. Close the old goal item, if there is one. 2. Record the new goal as one item named 'Goal: <the text>'. 3. Derive the items the goal needs and add the missing ones. 4. Give each item with priority 1 to 3 one line on how it helps the goal. 5. Sort the other open items again (priority 1 to 5)."
+note="The user set a goal with /goal. Bring the backlog ($place; rules: AGENT_TEAM.md, Backlog) in line with it, in this order: 1. Close the old goal item, if there is one, whoever made it. 2. Record the new goal as one item with priority 1. Title: 'Goal: ' plus a short title that you word, one line, at most 80 characters in all. The user's full text goes, unchanged, $text. 3. Add the items the goal needs and the backlog lacks. 4. Sort the other open items again (priority 1 to 5); in a public project, an outsider's item gets a priority only from the user. 5. Then give each item that now has priority 1 to 3 one line on how it helps the goal."
 printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$note"
