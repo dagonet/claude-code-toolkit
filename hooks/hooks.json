@@ -11,6 +11,11 @@
         { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\" now-brief", "timeout": 10 }
       ] }
     ],
+    "UserPromptExpansion": [
+      { "matcher": "cct:merges", "hooks": [
+        { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\" merge-consent", "timeout": 10 }
+      ] }
+    ],
     "PreToolUse": [
       { "matcher": "Bash", "hooks": [
         { "type": "command", "onFailure": "block", "command": "f=\"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch.sh\"; [ -r \"$f\" ] || { echo \"BLOCKED: cct plugin files are missing (the plugin was upgraded or removed while this session ran) -- restart this session.\" >&2; exit 2; }; exec \"${BASH:-bash}\" \"$f\" bash", "timeout": 3360 }
