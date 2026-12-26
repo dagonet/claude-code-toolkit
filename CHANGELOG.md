@@ -26,7 +26,7 @@ Minor. The backlog follows your goal: type `/goal`, and the next task is the one
 - An issue's author can still change the title of a labelled issue. It may then appear as the next item.
 - A typed `/goal` in Codex is not measured, so the goal note does not run there. `backlog-finish` does not run there either.
 - The time limit on `gh` and `brain` (`timeout`) cannot stop a child process that ignores it.
-- open-brain has no short number yet: name an item by its full id.
+- open-brain needs its version with short numbers (`T-12`, dagonet/open-brain#139). With an older one an item is named by its full id.
 
 ### Downstream migration
 **Nothing moves by itself. Your items stay where they are.**

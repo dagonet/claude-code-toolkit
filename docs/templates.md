@@ -77,7 +77,7 @@ Two fields in `PROJECT_CONTEXT.md` say where the backlog lives.
 |---|---|---|
 | `plan-files` | `## Backlog` in `PROJECT_STATE.md` | `B-12` |
 | `github-issues` | the repository's issues | `#12` |
-| `open-brain` | open-brain tasks | the full id (`T-12` once open-brain has short numbers) |
+| `open-brain` | open-brain tasks | `T-12` |
 
 - Any other value, or none: agents cannot open or merge a pull request.
 - `**Backlog project**` is optional and only `open-brain` reads it. Unset, it is the last part of the origin address.
