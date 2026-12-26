@@ -10,7 +10,7 @@ hc_class() {
   case "$1" in
     no-push-main|deny-secret-reads)                              cls=machine; pol=closed ;;
     deny-hang-shapes|model-floor|verify-hooks|codex-context|merge-consent) cls=machine; pol=open ;;
-    agent-result-notes|backlog-brief)                            cls=project; pol=open ;;
+    agent-result-notes|backlog-brief|backlog-finish)             cls=project; pol=open ;;
     pre-commit-test|gate-before-merge|deny-claude-md-writes|backlog-item-check) cls=project; pol=closed ;;
     enforce-delegation)                                          cls=project; pol=warn ;;
     enforce-agent-contract|now-brief)                            cls=project; pol=open ;;

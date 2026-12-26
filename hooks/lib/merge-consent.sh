@@ -87,7 +87,7 @@ mc_has_gate() {
 }
 
 # mc_judge <top> <pr number> <owner/repo> <expected head>: 0 = an agent may merge this pull request now. 1 = refused, and MC_MSG says
-# why and what to do. The only guard that asks the remote: consent makes a merge unattended, so a stale local ref must
+# why and what to do. MC_BODY is the pull request's body as GitHub has it. The only guard that asks the remote: consent makes a merge unattended, so a stale local ref must
 # not decide. Order: consent, base and head as GitHub has them, the newest trunk, a gate command, tests, review,
 # always-ask paths. MC_TRUNK is the trunk's newest commit as the remote has it.
 mc_judge() {
@@ -101,11 +101,12 @@ mc_judge() {
   [ "${MC_KEY#*+}" = "${repo//\//+}" ] || { MC_MSG="the pull request is in $repo, this checkout belongs to another repository: merge from the pull request's own checkout."; return 1; }
   base=$(mc_base "$top") || { MC_MSG="refs/remotes/origin/HEAD is not set: run \`git remote set-head origin -a\`."; return 1; }
   command -v timeout >/dev/null 2>&1 && t="timeout 10"
-  prj=$($t gh pr view "$pr" -R "${MC_KEY//+//}" --json baseRefName,headRefOid </dev/null 2>/dev/null); rc=$?
+  prj=$($t gh pr view "$pr" -R "${MC_KEY//+//}" --json baseRefName,headRefOid,body </dev/null 2>/dev/null); rc=$?
   case $rc in 126|127) MC_MSG="the merge check needs the gh command to read the pull request, and it cannot run: install it, or the user merges."; return 1 ;; esac
-  [ "$rc" = 0 ] && json_fields "$prj" baseRefName headRefOid && [ -n "${JF[0]}" ] && [ -n "${JF[1]}" ] ||
+  [ "$rc" = 0 ] && json_fields "$prj" baseRefName headRefOid body && [ -n "${JF[0]}" ] && [ -n "${JF[1]}" ] ||
     { MC_MSG="cannot read pull request $pr with gh (does it exist, is gh signed in to ${MC_KEY%%+*}?): try again, or the user merges."; return 1; }
   rhead=${JF[1]}
+  MC_BODY=${JF[2]}
   [ "${JF[0]}" = "$base" ] || { MC_MSG="pull request $pr targets ${JF[0]}, not $base: only the user merges into another branch."; return 1; }
   new=$($t git -C "$top" ls-remote origin "refs/heads/$base" 2>/dev/null | awk -v r="refs/heads/$base" '$2 == r { print $1 }')
   [ -n "$new" ] || { MC_MSG="cannot read $base from origin: try again, or the user merges."; return 1; }
