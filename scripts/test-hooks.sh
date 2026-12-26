@@ -5276,7 +5276,9 @@ done
 rvrow "no record: no Reviewed line"         code-reviewer "clean" 0 no
 rvrow "no record: two different ids"        code-reviewer "clean
 $RVLINE
-Reviewed: $(git -C "$RVREPO" rev-parse main)" 0 no
+Reviewed: $(git -C "$RVREPO" commit-tree "$RVSHA^{tree}" -p "$RVSHA" -m x)" 0 no
+rvrow "no record: short id"                 code-reviewer "clean
+Reviewed: ${RVSHA:0:12}" 0 no
 rvrow "no record: unknown id"               code-reviewer "clean
 Reviewed: 0000000000000000000000000000000000000001" 0 no
 rvrow "no record: contract not met"         code-reviewer "Fine.
@@ -5453,7 +5455,7 @@ elig "R17: pipeline: yes is an invalid value, ineligible" \
   "$TMPROOT/el14" yesval "$ELIG_NODELIV" 0 "" "PIPELINE:"
 
 else
-skip "enforce-agent-contract verdict + loop guard" "no node on this host" 46
+skip "enforce-agent-contract verdict + loop guard" "no node on this host" 47
 skip "enforce-agent-contract derived eligibility" "no node on this host" 14
 fi
 

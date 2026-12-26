@@ -220,12 +220,12 @@ case "$AGENT_TYPE" in
   code-reviewer)
     trimmed=$(printf '%s' "$LAST_TEXT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     # v6.3: the first non-blank line is `clean`; after it only one optional `Follow-ups:` block of `- ` items
-    # (at least one) and, v7.4.0, `Reviewed: <40 hex>` lines, before or after the block.
+    # (at least one) and, v7.4.0, `Reviewed:` lines, before or after the block. Only a 40 hex id gives a record.
     fu_clean=$(printf '%s\n' "$LAST_TEXT" | tr -d '\r' | awk '
       { l = $0; gsub(/^[ \t]+|[ \t]+$/, "", l) }
       l == "" { next }
       n == 0 { if (l != "clean") bad = 1; n = 1; next }
-      length(l) == 50 && l ~ /^Reviewed: [0-9a-f]+$/ { next }
+      l ~ /^Reviewed:/ { next }
       l == "Follow-ups:" && !fu { fu = 1; next }
       { if (!fu || substr(l, 1, 2) != "- ") bad = 1; items++ }
       END { print (!bad && n == 1 && (!fu || items > 0)) ? "yes" : "no" }')
