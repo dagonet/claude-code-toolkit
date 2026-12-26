@@ -5524,7 +5524,7 @@ elig "R17: pipeline: yes is an invalid value, ineligible" \
   "$TMPROOT/el14" yesval "$ELIG_NODELIV" 0 "" "PIPELINE:"
 
 else
-skip "enforce-agent-contract verdict + loop guard" "no node on this host" 47
+skip "enforce-agent-contract verdict + loop guard" "no node on this host" 85
 skip "enforce-agent-contract derived eligibility" "no node on this host" 14
 fi
 
