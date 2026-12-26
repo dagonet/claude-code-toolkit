@@ -9,12 +9,12 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 ### Added
 - **`/cct:merges on`, `off`, `status`.** You type it, once per project and machine. `on` works only in a terminal session you are sitting at. [How it works](README.md#let-agents-merge).
 - **The merge check.** An agent merge needs consent, a gate pass on exactly this commit, the newest trunk, the trunk as target, a review approval and the backlog item.
-- **The review record.** `cct:code-reviewer` states `Approved: <commit>` or `Not approved: <commit>`. An approval survives a rebase that leaves the diff alone.
+- **The review record.** `cct:code-reviewer` states `Approved: <commit>` or `Not approved: <commit>`. A rebase keeps the approval as long as it neither changes nor moves the changed lines.
 - **`**Always ask paths**`**, an optional line in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#always-ask-paths)). This repository sets `user-level-reference/ templates/`.
 - **Deny rule** `Edit(~/.claude/cct/**)` in the six template settings and the user-level reference.
 
 ### Changed
-- Agents merge only with the GitHub MCP tool `merge_pull_request`. Every `gh` merge, every auto-merge and `--admin` are refused.
+- Agents merge only with the GitHub MCP tool `merge_pull_request`. The call names the commit (`expectedHeadSha`), so a push in the last second cannot slip in. Every `gh` merge, every auto-merge and `--admin` are refused.
 - `AGENT_TEAM.md`: the merge protocol says who merges. A merge by an agent needs a review, also for T1.
 - The report check reads hand-backs: a report sent with `SubagentHandback` is judged like a text report. Coders and reviewers may be prompted differently than before.
 - The self-review counter counts the new refusals.

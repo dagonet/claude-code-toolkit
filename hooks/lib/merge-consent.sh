@@ -6,8 +6,8 @@
 # consent; only hooks/merge-consent.sh writes it, on a command the user typed. A guard rail, not a wall.
 # Every function that cannot determine its answer returns 1 (no consent, no record, refused).
 #
-# KNOWN LIMITS. A push, or a change of the pull request's base, between this check and the merge lands unseen. Only
-# tools named merge_pull_request (any GitHub MCP server) and the gh command reach the check: a merge through a tool of
+# KNOWN LIMITS. A change of the pull request's base between this check and the merge lands unseen (a push does not:
+# the call must name the judged commit as expectedHeadSha, and GitHub refuses when the head has moved). Only tools named merge_pull_request (any GitHub MCP server) and the gh command reach the check: a merge through a tool of
 # another kind (gh api, curl, a script in another language, the web page) does not.
 
 # mc_key <dir>: sets MC_KEY (origin address as host+owner+repo, lower case, no scheme, user or .git) and MC_FILE. No
@@ -77,7 +77,7 @@ mc_extra() {
   printf '%s\n' "$v"
 }
 
-# mc_judge <top> <pr number> <owner/repo>: 0 = an agent may merge this pull request now. 1 = refused, and MC_MSG says
+# mc_judge <top> <pr number> <owner/repo> <expected head>: 0 = an agent may merge this pull request now. 1 = refused, and MC_MSG says
 # why and what to do. The only guard that asks the remote: consent makes a merge unattended, so a stale local ref must
 # not decide. Order: consent, base and head as GitHub has them, the newest trunk, tests, review, always-ask paths.
 mc_judge() {
@@ -112,5 +112,6 @@ mc_judge() {
   while IFS= read -r f; do
     if mc_ask_path "$f" "$extra"; then MC_MSG="this pull request changes $f, which always goes to the user: ask the user to merge it."; return 1; fi
   done <<< "$files"
+  [ "$4" = "$head" ] || { MC_MSG="everything else is fine; name the commit you merge, so that a later push cannot slip in: call merge_pull_request again with expectedHeadSha $head."; return 1; }
   return 0
 }

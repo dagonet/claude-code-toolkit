@@ -229,6 +229,7 @@ Type `/cct:merges status` in the project. It names the project and says whether 
 | no approving review | the reviewer has not approved this change | run `cct:code-reviewer` on it |
 | always goes to the user | an always-ask path changed | merge yourself |
 | `gh` merge, `--admin` or auto-merge | agents may not use these | use `merge_pull_request` |
+| name the commit you merge | the call lacks `expectedHeadSha` | repeat it with the commit the text names |
 
 The backlog item refusals are under [Backlog discipline](#backlog-discipline-v700).
 

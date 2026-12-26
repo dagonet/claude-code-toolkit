@@ -244,13 +244,13 @@ bic_auto() {
   bic_refuse "an auto-merge lands whatever is pushed later, unseen: once the pull request is ready, merge it with the GitHub MCP tool merge_pull_request, or ask the user."
 }
 
-# bic_consent: mc_judge for one merge (BIC_TOP, BIC_PR and BIC_REPO are set). The library is loaded for a merge only.
+# bic_consent: mc_judge for one merge (BIC_TOP, BIC_PR, BIC_REPO and BIC_SHA are set). The library is loaded for a merge only.
 bic_consent() {
   local mclib="$cctg_dir/lib/merge-consent.sh"
   [ -f "$mclib" ] || bic_refuse "$mclib missing -- run /cct:sync-template step 6b (hooks/lib/merge-consent.sh)"
   . "$mclib"
   command -v mc_judge >/dev/null 2>&1 || bic_refuse "$mclib is present but corrupt (mc_judge undefined) -- refusing"
-  mc_judge "$BIC_TOP" "$BIC_PR" "$BIC_REPO" || bic_refuse "$MC_MSG"
+  mc_judge "$BIC_TOP" "$BIC_PR" "$BIC_REPO" "$BIC_SHA" || bic_refuse "$MC_MSG"
 }
 
 # bic_judge <create|merge> <base> <head> <body>: the verdict for one PR operation (BIC_MODE and BIC_TOP are set).
@@ -416,10 +416,10 @@ if [ "$bic_op" = shell ]; then
 fi
 
 if [ "$bic_op" = merge ]; then
-  json_fields "$GC_JSON" tool_input.pullNumber tool_input.owner tool_input.repo
+  json_fields "$GC_JSON" tool_input.pullNumber tool_input.owner tool_input.repo tool_input.expectedHeadSha
   [ "$?" = 0 ] || bic_refuse "the tool input did not parse: cannot read the pull request's number and repository."
   [ -n "${JF[1]}" ] && [ -n "${JF[2]}" ] || bic_refuse "the call names no repository: give owner and repo."
-  BIC_PR=${JF[0]}; BIC_REPO="${JF[1]}/${JF[2]}"
+  BIC_PR=${JF[0]}; BIC_REPO="${JF[1]}/${JF[2]}"; BIC_SHA=${JF[3]}
   bic_judge merge "" "" ""
   exit 0
 fi

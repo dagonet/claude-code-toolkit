@@ -36,7 +36,7 @@ The pull request must target the main branch and stand at exactly this commit; t
 
 Agents merge through the GitHub MCP tool `merge_pull_request`, of whichever GitHub server; every such tool is checked. Every `gh pr merge` is refused: auto mode refused it twice in the last weeks and the tool never, and one way is simpler to guard than two.
 
-Known limits: a push between the check and the merge lands unseen, and so does a merge through a tool of another kind (`gh api`, a script, the web page).
+Known limits: a change of the pull request's target between the check and the merge lands unseen (a push does not: the call names the judged commit, and GitHub refuses another one), and so does a merge through a tool of another kind (`gh api`, a script, the web page).
 
 ## 3. The review record
 - The code reviewer states its verdict on one line: `Approved: <commit>` after it read the whole change and has no critical finding and no warning, `Not approved: <commit>` when it has one, even after a partial review. A partial review without such a finding states neither.

@@ -216,8 +216,8 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
 4. Gate the rebased head: `cct-gate` (or `cct-gate <absolute worktree path>`); its
    artifact (< 60 min) is the ONLY accepted green. `cct:code-reviewer` must have approved this
    change (T1 too).
-5. Squash-merge with `merge_pull_request` (GitHub MCP) from the PR's checkout, all
-   pushed; verify. Never `gh` or auto-merge.
+5. Squash-merge with `merge_pull_request` (GitHub MCP; `expectedHeadSha` = the gated commit)
+   from the PR's checkout, all pushed; verify. Never `gh` or auto-merge.
 6. Remove the worktree, delete the local and remote branch, notify the PO.
 ```
 

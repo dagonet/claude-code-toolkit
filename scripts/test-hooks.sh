@@ -185,9 +185,9 @@ mkjson() { # <tool_name> <command> <cwd>
     "$(jesc "$1")" "$(jesc "$2")" "$(jesc "$3")"
 }
 
-mkjson_mcp() { # <tool_name> <cwd> -- MCP payload carries no tool_input.command
-  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"owner":"o","repo":"r","pullNumber":1},"cwd":"%s"}\n' \
-    "$(jesc "$1")" "$(jesc "$2")"
+mkjson_mcp() { # <tool_name> <cwd> -- MCP payload carries no tool_input.command; it names the cwd's HEAD to merge
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"owner":"o","repo":"r","pullNumber":1,"expectedHeadSha":"%s"},"cwd":"%s"}\n' \
+    "$(jesc "$1")" "$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null)" "$(jesc "$2")"
 }
 
 cxj() { # <payload> -> the same payload with the Codex session members (turn_id, rollout transcript_path) in front
@@ -14594,6 +14594,9 @@ mc_no "no origin address: refused" "$(mc_m "$MC_R")" "no usable origin address"
 mc_origin "$MC_R"
 
 # number and repository
+mc_no "no expectedHeadSha: refused, names the commit" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "expectedHeadSha $(git -C "$MC_R" rev-parse HEAD)"
+mc_no "another expectedHeadSha: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7,"expectedHeadSha":"0000000000000000000000000000000000000000"}')" "expectedHeadSha"
+mc_no "a shortened expectedHeadSha: refused" "$(mc_in "$MC_R" "{\"owner\":\"o\",\"repo\":\"r\",\"pullNumber\":7,\"expectedHeadSha\":\"$(git -C "$MC_R" rev-parse --short HEAD)\"}")" "expectedHeadSha"
 mc_no "MCP without pullNumber: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r"}')" "no pull request number"
 mc_no "MCP without owner: refused" "$(mc_in "$MC_R" '{"repo":"r","pullNumber":7}')" "names no repository"
 mc_no "MCP, another repository: refused" "$(mc_in "$MC_R" '{"owner":"x","repo":"r","pullNumber":7}')" "belongs to another repository"
@@ -14612,7 +14615,7 @@ mc_no "an answer without a head: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":
 printf 'not json\n' > "$MC_GH/7.json"
 mc_no "an unreadable answer: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
 mc_pr "$MC_R"
-mc_yes "control: pull request 7 again" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')"
+mc_yes "control: pull request 7 again" "$(mc_in "$MC_R" "{\"owner\":\"o\",\"repo\":\"r\",\"pullNumber\":7,\"expectedHeadSha\":\"$(git -C "$MC_R" rev-parse HEAD)\"}")"
 mc_no "GitHub has no such pull request: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":9}')" "cannot read pull request 9"
 # a stand-in that ends 127 is what a missing gh looks like to the check; the real one may sit in any folder on PATH
 mv "$MC_GH/gh" "$MC_GH/gh.ok"; printf '#!/bin/sh\nexit 127\n' > "$MC_GH/gh"; chmod +x "$MC_GH/gh"
@@ -14761,7 +14764,7 @@ mc_no "a pull request with no change: refused" "$(mc_m "$MC_R")" "cannot read th
 MC_R=$(mc_new mc-direct)
 mc_direct() { # <stub definitions> -> "<rc> <MC_MSG>"
   ( . "$ROOT/hooks/lib/git-cmd.sh"; . "$ROOT/hooks/lib/merge-consent.sh"; eval "$1"
-    MC_MSG=""; mc_judge "$MC_R" 7 o/r; printf '%s %s\n' "$?" "$MC_MSG" )
+    MC_MSG=""; mc_judge "$MC_R" 7 o/r "$(command git -C "$MC_R" rev-parse HEAD)"; printf '%s %s\n' "$?" "$MC_MSG" )
 }
 expect "mc: mc_judge called directly passes the whole state" "0 " "$(mc_direct ':')"
 expect "mc: no gate folder: refused" "1 cannot find the gate folder." "$(mc_direct 'gc_gate_dir() { return 1; }')"
