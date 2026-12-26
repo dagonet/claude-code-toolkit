@@ -4791,6 +4791,8 @@ PreToolUse;Bash;backlog-item-check
 PreToolUse;PowerShell;backlog-item-check
 PreToolUse;mcp__MCP_DOCKER__create_pull_request;backlog-item-check
 PreToolUse;mcp__MCP_DOCKER__merge_pull_request;backlog-item-check
+PreToolUse;mcp__.*__merge_pull_request;gate-before-merge
+PreToolUse;mcp__.*__merge_pull_request;backlog-item-check
 PreToolUse;mcp__github-tools__github_pr_auto_merge;backlog-item-check
 PreToolUse;mcp__plugin_github-tools_github-tools__github_pr_auto_merge;backlog-item-check
 SessionStart;;backlog-brief

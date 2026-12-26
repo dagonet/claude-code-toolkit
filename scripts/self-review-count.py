@@ -78,7 +78,7 @@ NOTE_KINDS = ('helped', 'recurring_failure', 'rule_unused')
 BACKLOG_HOOK = 'backlog-item-check'
 BACKLOG_MODES = ('file', 'issue', OTHER)
 BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
-                   'title', 'command-shape', 'payload', 'missing-lib', 'no-consent', 'auto-merge', 'admin', 'origin-unread',
+                   'title', 'command-shape', 'payload', 'missing-lib', 'no-consent', 'auto-merge', 'origin-unread',
                    'stale-branch', 'no-gate', 'no-review', 'ask-path', OTHER)
 BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); the first one found wins
     # merge consent: the hook's own texts and mc_judge's (hooks/lib/merge-consent.sh). First, since
@@ -86,12 +86,14 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('has no usable origin address', OTHER, 'no-consent'),
     ('has not given merge consent', OTHER, 'no-consent'),
     ('an auto-merge lands', OTHER, 'auto-merge'),
-    ('admin bypasses the repository', OTHER, 'admin'),
-    ('this gh pr merge cannot be judged', OTHER, 'command-shape'),
+    ('is never merged with the gh command', OTHER, 'command-shape'),
     ('no pull request number', OTHER, 'command-shape'),
     ('the call names no repository', OTHER, 'payload'),
     ('belongs to another repository', OTHER, 'wrong-checkout'),
     ('refs/remotes/origin/HEAD is not set: run', OTHER, 'no-base'),
+    ('needs the gh command to read', OTHER, 'origin-unread'),
+    ('cannot read pull request', OTHER, 'origin-unread'),
+    ('only the user merges into another branch', OTHER, 'ask-path'),
     ('from origin: try again', OTHER, 'origin-unread'),
     ('cannot read HEAD.', OTHER, 'wrong-checkout'),
     ('with everything pushed', OTHER, 'not-pushed'),
@@ -102,6 +104,7 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('no approving review', OTHER, 'no-review'),
     ('cannot read the changed files', OTHER, 'wrong-checkout'),
     ('always goes to the user', OTHER, 'ask-path'),
+    ('an entry that is not a plain relative path', OTHER, 'ask-path'),
     ('this PR moves no backlog item', 'file', 'no-item'),
     ('the PR body names no item', 'issue', 'no-item'),
     ('with the subsections ### Untriaged', 'file', 'no-subsections'),
@@ -1503,7 +1506,7 @@ def self_test():
             ('the title holds a flag-shaped word (a word that starts with -): reword the title (write "to" instead of "->").',
              'other/title'),
             ('--base has no value: pass --base <branch>.', 'other/command-shape'),
-            ('this command mentions gh pr together with create/new/merge; run gh pr create/merge alone', 'other/command-shape'),
+            ('this command mentions gh pr together with create/new/merge; run gh pr create alone', 'other/command-shape'),
             ('a value flag (--base, --head) is given more than once, so this check cannot tell which value counts', 'other/command-shape'),
             ('the hook payload did not parse, or no JSON parser (node, python3 or jq) is on PATH', 'other/payload'),
             ("the tool input did not parse: cannot read the PR's head, base and body.", 'other/payload'),
@@ -1513,6 +1516,8 @@ def self_test():
             ('this project has no usable origin address, so it cannot have merge consent', 'other/no-consent'),
             ('the user has not given merge consent for this project on this machine', 'other/no-consent'),
             ('an auto-merge lands whatever is pushed later, unseen', 'other/auto-merge'),
+            ('a pull request is never merged with the gh command: use the GitHub MCP tool', 'other/command-shape'),
+            ('pull request 7 targets release, not main: only the user merges into another branch.', 'other/ask-path'),
             ('no approving review for this change', 'other/no-review'),
             ('this pull request changes hooks/x.sh, which always goes to the user', 'other/ask-path'),
             ('hooks/lib/git-cmd.sh is present but corrupt (gc_current_branch undefined) -- refusing', 'other/missing-lib'),

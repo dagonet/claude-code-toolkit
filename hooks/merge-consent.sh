@@ -2,8 +2,9 @@
 # merge-consent.sh -- the switch behind `/cct:merges on|off|status` (v7.4.0, B-43; design:
 # docs/plans/2026-12-26-merge-consent-design.md section 1). UserPromptExpansion hook, matcher cct:merges.
 # It answers the typed command itself (decision block: shown to the user, no model call) and is the only writer of
-# the consent file (hooks/lib/merge-consent.sh). Only a command typed in an attended terminal session switches;
-# anything else, or anything that cannot be determined, is refused and changes nothing.
+# the consent file (hooks/lib/merge-consent.sh). Consent is given only by a command typed in an attended terminal
+# session; `off` and `status` work in any session, since they give nothing. A sub-agent, a command that is not the
+# plugin's, or anything that cannot be determined is refused and changes nothing.
 #
 # No answer may carry raw input (argument, path, origin address): every text put into the JSON is fixed, or a name
 # holding no quote, backslash or control character.
@@ -26,9 +27,6 @@ cwd=${JF[0]}; name=${JF[1]}; args=${JF[2]}; source=${JF[3]}; agent=${JF[4]}
 
 [ "$source" = plugin ] || refuse "this is not the plugin's command /cct:merges."
 [ -z "$agent" ] || refuse "a sub-agent cannot switch merge consent; only you can."
-# Both are needed: a background session (claude --bg) reports cli too, and claude -p inherits the attended marker.
-[ "${CLAUDE_CODE_ENTRYPOINT:-}:${CLAUDE_CODE_SESSION_ATTENDED:-}" = cli:1 ] \
-  || refuse "only you can switch merge consent: type /cct:merges yourself in a terminal session."
 
 arg=${args#"${args%%[![:space:]]*}"}
 arg=${arg%"${arg##*[![:space:]]}"}
@@ -36,6 +34,9 @@ case $arg in
   on|off|status|'') ;;
   *) refuse "/cct:merges takes on, off or status." ;;
 esac
+# Both are needed: a background session (claude --bg) reports cli too, and claude -p inherits the attended marker.
+[ "$arg" != on ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}:${CLAUDE_CODE_SESSION_ATTENDED:-}" = cli:1 ] \
+  || refuse "only you can switch merge consent on: type /cct:merges on yourself in a terminal session."
 
 [ -n "${HOME:-}" ] || refuse "HOME is not set, so there is no place for merge consent."
 
@@ -46,7 +47,7 @@ if ! mc_key "$dir"; then
   folder=${dir%/}; folder=${folder##*/}
   refuse "the project in folder ${folder//[!A-Za-z0-9._-]/_} has no usable origin address, so it cannot have merge consent."
 fi
-project=${MC_KEY//__//}
+project=${MC_KEY//+//}
 
 # store_consent: writes MC_FILE whole or not at all. Content: UTC time, then the origin address without credentials.
 store_consent() {

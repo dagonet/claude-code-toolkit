@@ -19,8 +19,9 @@ flowchart LR
 ## 1. The switch
 - `/cct:merges on`, `off` or `status`, typed by the user in a terminal session in the project. Off by default.
 - A hook on `UserPromptExpansion` stores the consent and answers itself, with no model call. Measured on 2026-12-26: the event carries the typed command and its argument, and a block shows the hook's text to the user.
-- An agent could start a headless or background Claude and pass the command there. The hook therefore accepts one state only: `CLAUDE_CODE_ENTRYPOINT` is `cli` and `CLAUDE_CODE_SESSION_ATTENDED` is `1`. Neither is enough alone: a background session reports `cli` too, and a headless one inherits the marker. The marker is undocumented; without it the hook refuses.
-- The desktop app and VS Code cannot switch consent. The user types the command once in a terminal session.
+- An agent could start a headless or background Claude and pass the command there. The hook therefore accepts `on` in one state only: `CLAUDE_CODE_ENTRYPOINT` is `cli` and `CLAUDE_CODE_SESSION_ATTENDED` is `1`. Neither is enough alone: a background session reports `cli` too, and a headless one inherits the marker. The marker is undocumented; without it the hook refuses.
+- `off` and `status` work in every session, since they give nothing. A sub-agent is refused for all three.
+- The desktop app and VS Code cannot switch consent on. The user types the command once in a terminal session.
 - Stored in the user's home, keyed by the repository address: once per project **and machine**. A shared copy would have to live in the project, where agents can edit it.
 - The guards refuse agent writes to that file, and shell commands that name its folder, name the command or start the hook. This is a guard rail, not a wall: a determined bypass is not the threat model.
 
@@ -31,19 +32,25 @@ The existing merge check gets four more conditions. All must hold:
 - a review record for this change (section 3)
 - the pull request names its backlog item (exists today)
 
-Agents merge through the GitHub MCP tool. Auto mode refused `gh pr merge` twice in the last weeks and that tool never.
+The pull request must target the main branch and stand at exactly this commit; the check asks GitHub for both through the `gh` command, and refuses when it cannot.
+
+Agents merge through the GitHub MCP tool `merge_pull_request`, of whichever GitHub server; every such tool is checked. Every `gh pr merge` is refused: auto mode refused it twice in the last weeks and the tool never, and one way is simpler to guard than two.
+
+Known limits: a push between the check and the merge lands unseen, and so does a merge through a tool of another kind (`gh api`, a script, the web page).
 
 ## 3. The review record
 - The code reviewer states its verdict on one line: `Approved: <commit>` after it read the whole change and has no critical finding and no warning, `Not approved: <commit>` when it has one, even after a partial review. A partial review without such a finding states neither.
 - A hook stores the record next to the test result on `Approved`, and removes it on `Not approved` or when an approval also lists a critical finding or a warning. It never guesses the verdict from the prose: no line, several or an unreadable one changes nothing.
-- The record belongs to the change, not the commit number: it survives a rebase that changes nothing in the diff, and is void after any new change.
+- The record belongs to the change, not the commit number: it survives a rebase that changes nothing in the diff, and is void after any new change. Line numbers are part of the diff, so a rebase that moves a changed block needs a new review.
 
 ## 4. What always stays with the user
-- Pull requests that touch an always-ask path: Claude settings, hooks, workflow files, `PROJECT_CONTEXT.md`, and the version file (a release). A project can add paths.
+- Pull requests that touch an always-ask path: Claude settings, `.mcp.json`, hooks (`hooks/`, `.claude/hooks/`, `plugins/*/hooks/`), `.claude-plugin/`, `.github/`, `PROJECT_CONTEXT.md`, and the version file (a release). Ordinary code such as `src/hooks/` does not ask.
+- A project can add files and folders with `**Always ask paths**` in `PROJECT_CONTEXT.md`. An empty field, or an entry that is not a plain relative path, refuses every merge until it is corrected.
+- Pull requests that target another branch than the main one.
 - By rule, not by hook: publishing a release, irreversible deletion, spending money, going live.
 
 ## 5. Consequences
-- Projects whose agents merge today are refused until the user types the command there once.
+- Projects whose agents merge today are refused until the user types the command there once. The machine needs `gh`, signed in.
 - In this toolkit most fixes touch hooks, so many pull requests stay with the user. Docs, tests, skills and scripts do not.
 - Codex sessions have no such command: agents there never merge. Known gap.
 
