@@ -59,6 +59,18 @@ cctd_prepare() {
     echo "BLOCKED: command too large for the safety checks ($cctd_n bytes, limit $CCTD_MAX_PAYLOAD): put it in a script file and run bash <path>" >&2
     return 2
   fi
+  # v7.4.0 B-43: only the user switches merge consent. A guard rail, not a wall: these patterns and no more analysis.
+  # Here, before any class or step-aside decision, so it acts in every project. Naming the hook's file (git add, cat)
+  # stays allowed; a shell or run-hook.sh ahead of it in the same segment does not. The command is refused only with
+  # `on` as its next word, or next to tmux's send-keys: `off` and `status` give nothing, and a search or a commit text
+  # may name it.
+  # The regex is anchored on purpose: unanchored it scans from every start (47 s on a 250 KB command).
+  cctd_re='^(.*[^[:alnum:]_.-])?(sh|bash|run-hook\.sh)[^[:alnum:]_./;&|'$'\n''-][^;&|'$'\n'']*merge-consent'
+  cctd_on='cct:merges["'\''\[:space:]]+on([^[:alnum:]_-]|$)'
+  if [[ ( $cctd_cmd = *cct:merges* && ( $cctd_cmd =~ $cctd_on || $cctd_cmd = *send-keys* ) ) || $cctd_cmd = *cct[/\\]merge-consent* || ( $cctd_cmd = *merge-consent* && $cctd_cmd =~ $cctd_re ) ]]; then
+    echo "BLOCKED: only the user switches merge consent, by typing /cct:merges in a terminal session" >&2
+    return 2
+  fi
   # grep, tr and wc only (no awk: an awk-less PATH must not lock out every command). If the count cannot be
   # determined, refuse only a command that holds a git or gh word; everything else cannot cost the git guards time.
   # A missing grep would make wc print 0 and the cap fail open: with no grep the count is undetermined.

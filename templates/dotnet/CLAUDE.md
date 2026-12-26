@@ -35,7 +35,7 @@ Table is a **maximum**; question turns get at most one agent; never re-spawn `cc
 
 **Every spawn carries the task brief** — `AGENT_TEAM.md` → *Task Brief Upfront*.
 
-**Pipeline:** Developer -> Reviewer -> Tester -> Developer merges PR (`AGENT_TEAM.md` → Merge Protocol). **Escalation** after 3 fix cycles: (a) reduce scope, (b) re-spawn architect, or (c) escalate — `AGENT_TEAM.md` → *Escalation Protocol*.
+**Pipeline:** Developer -> Reviewer -> Tester -> merge (`AGENT_TEAM.md` → Merge Protocol). **Escalation** after 3 fix cycles: (a) reduce scope, (b) re-spawn architect, or (c) escalate — `AGENT_TEAM.md` → *Escalation Protocol*.
 
 ---
 
@@ -105,7 +105,7 @@ Project-specific: trace read **and** write paths — a common miss is fixing one
 
 Commit and push promptly when asked. Before calling done: `git diff --cached`, `git diff --stat`, and diagnose push rejections; never retry blindly.
 
-**Merge ownership:** developers own the merge; PO sequences merges.
+**Merges:** per the Merge Protocol; PO sequences them.
 
 ---
 

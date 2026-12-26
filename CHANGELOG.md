@@ -1,5 +1,60 @@
 # Changelog
 
+## v7.4.0 — 2026-12-26
+
+Minor. Agents can now merge a pull request without you, in projects where you allow it. Backlog items: B-43, B-41. [Design](docs/plans/2026-12-26-merge-consent-design.md) and [plan](docs/plans/2026-12-26-merge-consent-plan.md).
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Template files changed, but no manifest, ownership or server rule did. The sync server needs no reinstall.
+
+### Added
+- **`/cct:merges on`, `off`, `status`.** You type it, once per project and machine. `on` works only in a terminal session you are sitting at. [How it works](README.md#let-agents-merge).
+- **The merge check.** An agent merge needs consent, a gate pass on exactly this commit, the newest trunk, the trunk as target, a review approval and the backlog item.
+- **The review record.** `cct:code-reviewer` states `Approved: <commit>` or `Not approved: <commit>`. A rebase keeps the approval as long as the changed lines, their position and the lines next to them stay the same. Edits to `PROJECT_STATE.md` do not count when other files change too.
+- **`**Always ask paths**`**, an optional line in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#always-ask-paths)). This repository sets `user-level-reference/ templates/ agents/ plugins/`.
+- **Deny rule** `Edit(~/.claude/cct/**)` in the six template settings and the user-level reference.
+
+### Changed
+- Agents merge only with the GitHub MCP tool `merge_pull_request`. The call names the commit (`expectedHeadSha`), so a push in the last second cannot slip in. Every `gh` merge, every auto-merge and `--admin` are refused.
+- `.claude/git-guard-off` no longer opens a pull request merge. It still opens commits, local merges, pushes and new pull requests.
+- `AGENT_TEAM.md` and `CLAUDE.md`: the merge protocol says who merges. A merge by an agent needs a review, also for T1.
+- The report check reads hand-backs: a report sent with `SubagentHandback` is judged like a text report. Coders and reviewers may be prompted differently than before.
+- The self-review counter counts the new refusals.
+- `scripts/test-hooks.sh` runs in ten parts side by side with `TEST_HOOKS_JOBS=10`, and by default under the gate. Here: about 5 minutes instead of 29. Windows stays serial.
+
+### Fixed
+- **B-41:** the rule that protects the root `CLAUDE.md` compared path text only. A write through a symlinked folder or file passed. It now asks the filesystem. `AGENTS.md` stays editable under Codex when `CLAUDE.md` links to it.
+
+### Known gaps
+- Codex has no `/cct:merges`: agents there never merge.
+- The desktop app and VS Code cannot switch consent on.
+- The switch relies on an undocumented variable, `CLAUDE_CODE_SESSION_ATTENDED`. If Claude Code drops it, `on` is refused everywhere.
+- This is a guard rail, not a wall. A determined bypass is not covered.
+- No guard sees `gh api`, or the GitHub MCP tools `push_files` and `create_or_update_file`, which can write to the trunk directly (B-47).
+- The merge check runs only in projects set up from the templates.
+- Releases, irreversible deletion, spending and going live stay with you by rule, not by hook.
+- In this repository most fixes touch hooks, so many pull requests stay with you.
+- B-41 still does not see a hard link under another name, a link to a `CLAUDE.md` that does not exist yet, some relative links, or `..` after a linked folder under Codex.
+
+### Downstream migration
+**Agents that merge today stop until you type `/cct:merges on` once. `gh` merges by agents end for good.**
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.4.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project: `AGENT_TEAM.md`, `CLAUDE.md` and `.claude/settings.json` changed. You merge that sync pull request yourself.
+3. Add `Edit(~/.claude/cct/**)` to `permissions.deny` in `~/.claude/settings.json`, as in the reference.
+4. Sign in to `gh` (`gh auth status`). If `origin/HEAD` is missing, run `git remote set-head origin -a`.
+5. Check that `PROJECT_CONTEXT.md` has a `**Gate**` command, on the trunk too. Without one agents cannot merge, and you merge until there is one.
+6. In a terminal session in the project, type `/cct:merges on`.
+7. Optional: add `**Always ask paths**` to the project's `PROJECT_CONTEXT.md`. A sync does not add it.
+
+### Measured
+On a7cb5a4, on the Linux server; the commit after it changes only documents.
+- **`scripts/test-hooks-parser-matrix.sh`, 629 s:** node 8100 passed, 0 failed, 6 skipped; python3 7691, 0, 356; jq 7406, 0, 639.
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **`hooks/run-gate.sh`:** green in 338 s, with the suite in parts.
+- **Reviews:** each part, then the whole feature. The first versions of all three parts were sent back; the last verdict is `Approved`.
+- **Not run:** Windows. A live merge by an agent follows after the installation.
+- **Self-review:** one report for v7.4.0 to v7.7.0, with v7.7.0 (the user's decision of 2026-12-26).
+
 ## v7.3.0 — 2026-12-23
 
 Minor. The toolkit's guard rails now also run in OpenAI Codex, on Linux and on a Windows PC. One setup script prepares the Codex home, a launcher runs the plugins' own hooks under Codex from one machine-level `hooks.json`, and the drift probe checks it. Nothing changes for a Claude Code session. No backlog item: this is a feature release. Design, plan and the Codex measurements (M1-M17): `docs/plans/2026-12-19-codex-sessions-design.md`, `docs/plans/2026-12-19-codex-sessions-plan.md` and `docs/plans/2026-12-19-codex-measurements.md`.

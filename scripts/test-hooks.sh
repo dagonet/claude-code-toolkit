@@ -18,6 +18,15 @@
 
 set -u
 
+# TEST_HOOKS_JOBS above 1 runs the `#@part` ranges side by side and ends here
+# (scripts/lib/test-hooks-parallel.sh). Before the unsets below: under
+# run-gate.sh, RUN_GATE_ACTIVE picks the parallel default.
+if [ -z "${TEST_HOOKS_PART:-}" ]; then
+  . "$(dirname "$0")/lib/test-hooks-parallel.sh"
+  HP_JOBS=$(hp_jobs)
+  if [ "$HP_JOBS" -gt 1 ]; then hp_run "$0" "$HP_JOBS"; exit $?; fi
+fi
+
 # Environment leak, found the first time this repo ran its own **Gate** (v2.2.5).
 # run-gate.sh exports RUN_GATE_ACTIVE=1 before running the gate command, so
 # every fixture below that nests run-gate.sh in a throwaway repo inherits it
@@ -185,9 +194,9 @@ mkjson() { # <tool_name> <command> <cwd>
     "$(jesc "$1")" "$(jesc "$2")" "$(jesc "$3")"
 }
 
-mkjson_mcp() { # <tool_name> <cwd> -- MCP payload carries no tool_input.command
-  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"owner":"o","repo":"r","pullNumber":1},"cwd":"%s"}\n' \
-    "$(jesc "$1")" "$(jesc "$2")"
+mkjson_mcp() { # <tool_name> <cwd> -- MCP payload carries no tool_input.command; it names the cwd's HEAD to merge
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"owner":"o","repo":"r","pullNumber":1,"expectedHeadSha":"%s"},"cwd":"%s"}\n' \
+    "$(jesc "$1")" "$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null)" "$(jesc "$2")"
 }
 
 cxj() { # <payload> -> the same payload with the Codex session members (turn_id, rollout transcript_path) in front
@@ -436,6 +445,130 @@ floor_model() { # <rc> <stdout file> <stderr file> -> the model hooks/model-floo
   else echo "rc=$1"; fi
 }
 
+# ---------------------------------------------------------------------------
+# PREAMBLE, part two: fixtures and helpers that more than one `#@part` uses.
+# No assertion here. A part sees only the preamble and its own range.
+# ---------------------------------------------------------------------------
+unset CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE
+MAINREPO=$(mkrepo pushmain main)
+FEATREPO=$(mkrepo pushfeat feature/x)
+# A repo whose path contains a space: the segment splitter strips quotes, so
+# `git -C "…/a b" push` must still be recognised (fail closed), not slip through.
+SPACEREPO=$(mkrepo 'push main repo' main)
+SPACEFEAT=$(mkrepo 'push feat repo' feature/x)
+OKREPO=$(mkrepo commitok main)
+BADREPO=$(mkrepo commitbad main)
+printf '# ctx\n\n- **Test**: `true`\n' > "$OKREPO/PROJECT_CONTEXT.md"
+printf '# ctx\n\n- **Test**: `false`\n' > "$BADREPO/PROJECT_CONTEXT.md"
+BOM=$(printf '\357\273\277')
+NORUNGATE="$TMPROOT/norungate"
+mkdir -p "$NORUNGATE/lib"
+cp "$ROOT/hooks/pre-commit-test.sh" "$NORUNGATE/"
+cp "$ROOT/hooks/lib/git-cmd.sh" "$ROOT/hooks/lib/json.sh" "$NORUNGATE/lib/"
+GATEREPO=$(mkrepo gatemain main)
+GATEFEAT=$(mkrepo gatefeat feature/y)
+for d in "$GATEREPO" "$GATEFEAT"; do
+  printf '# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n' > "$d/PROJECT_CONTEXT.md"
+done
+writeartifact() { # <repo> <sha> -- v4.0.1 (item 17): one last-pass.<sha>.json
+  # per call, named after the sha it claims (the filename a real run-gate.sh
+  # would use), in the shared gate directory. Clears any other last-pass.*.json
+  # left by an earlier call in this same repo first, so a "stale sha" write
+  # cannot be blessed by a leftover fresh one from an earlier assertion in the
+  # same test.
+  mkdir -p "$(gatedir "$1")"
+  rm -f "$(gatedir "$1")"/last-pass.*.json 2>/dev/null
+  printf '{"sha":"%s"}\n' "$2" > "$(gatepassfile "$1" "$2")"
+}
+A6CTX='# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n'
+A6MAIN=$(mkrepo a6main main)
+printf '%b' "$A6CTX" > "$A6MAIN/PROJECT_CONTEXT.md"
+git -C "$A6MAIN" branch feature/x >/dev/null 2>&1
+
+A6ORIGIN=$(mkrepo a6origin main)
+a6clone() { # <name> -> a clone of A6ORIGIN with a **Gate** field
+  git clone -q "$A6ORIGIN" "$TMPROOT/$1" >/dev/null 2>&1
+  git -C "$TMPROOT/$1" config user.email t@t.t
+  git -C "$TMPROOT/$1" config user.name t
+  git -C "$TMPROOT/$1" config commit.gpgsign false
+  printf '%b' "$A6CTX" > "$TMPROOT/$1/PROJECT_CONTEXT.md"
+  printf '%s\n' "$TMPROOT/$1"
+}
+A6CLONE=$(a6clone a6clone)
+echo more > "$A6ORIGIN/next.txt"
+git -C "$A6ORIGIN" add next.txt >/dev/null 2>&1
+git -C "$A6ORIGIN" commit -q -m next >/dev/null 2>&1
+git -C "$A6CLONE" fetch -q origin >/dev/null 2>&1
+git -C "$A6CLONE" branch feature/x >/dev/null 2>&1
+# The diverged twin: a local commit on `main` that the upstream does not have,
+# so the same `git merge origin/main` would create a merge commit.
+A6DIV=$(a6clone a6div)
+git -C "$A6DIV" reset -q --hard HEAD~1 >/dev/null 2>&1
+echo local > "$A6DIV/local.txt"
+git -C "$A6DIV" add local.txt >/dev/null 2>&1
+git -C "$A6DIV" commit -q -m local >/dev/null 2>&1
+# The negative arm for every A6 rule: the same shapes on a feature branch.
+A6FEATCO=$(a6clone a6featco)
+git -C "$A6FEATCO" checkout -q -b feature/co >/dev/null 2>&1
+# v3.0.2 (finding 54): the two dishonest-upstream twins. The gate reads CONFIG,
+# not the ref, so `branch.main.merge` pointing at a branch that does not exist
+# locally is exactly the state being modelled — a re-pointed upstream.
+A6ROGUEUP=$(a6clone a6rogueup)
+git -C "$A6ROGUEUP" config branch.main.merge refs/heads/rogue
+A6NOUP=$(a6clone a6noup)
+git -C "$A6NOUP" config --unset branch.main.remote >/dev/null 2>&1
+git -C "$A6NOUP" config --unset branch.main.merge >/dev/null 2>&1
+PROJCWD="G:/git/retroproj"
+CONTRACT_OK='All done.
+
+## Gate Results
+GATE PASS abc1234
+
+## Spec Compliance
+1. DONE'
+CT_STR="$TMPROOT/contract-string.jsonl"
+trow_str "$CONTRACT_OK" > "$CT_STR"
+BASHABS=$(command -v bash)
+PATHDIR_TOOLS="sh bash git grep sed tr head tail cut cat wc stat date mktemp
+dirname basename sort uniq mkdir rm ls awk env find touch cp expr"
+mkpathdir() { # <name> [extra-tool ...] -> prints dir
+  pd="$TMPROOT/path-$1"; shift
+  mkdir -p "$pd"
+  mpd_missing=""
+  for t in $PATHDIR_TOOLS "$@"; do
+    r=$(command -v "$t" 2>/dev/null) || r=""
+    if [ -z "$r" ]; then mpd_missing="$mpd_missing $t"; continue; fi
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$r" > "$pd/$t"
+    chmod +x "$pd/$t"
+  done
+  # mkpathdir runs inside `$(...)`, so a counter bumped here dies with the
+  # subshell. The marker is read back in the main shell below.
+  [ -n "$mpd_missing" ] && printf '%s\n' "$mpd_missing" >> "$TMPROOT/pathdir-missing"
+  printf '%s\n' "$pd"
+}
+mkjson_read() { # <file_path> <cwd>
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"},"cwd":"%s"}\n' \
+    "$(jesc "$1")" "$(jesc "$2")"
+}
+DCMREPO=$(mkrepo dcm-v4 main)
+mkdir -p "$DCMREPO/.claude" "$DCMREPO/docs"
+printf '{"manifest_version":4}\n' > "$DCMREPO/.claude/template-manifest.json"
+
+DCMREPO_V3=$(mkrepo dcm-v3 main)
+mkdir -p "$DCMREPO_V3/.claude"
+printf '{"manifest_version":3}\n' > "$DCMREPO_V3/.claude/template-manifest.json"
+
+DCMREPO_NOMAN=$(mkrepo dcm-noman main)
+
+DCMREPO_BAD=$(mkrepo dcm-badmanifest main)
+mkdir -p "$DCMREPO_BAD/.claude"
+printf 'not json at all' > "$DCMREPO_BAD/.claude/template-manifest.json"
+mkjson_cxpatch() { # <cwd> <patch body, JSON-escaped> [tool_name] [extra members, leading comma]
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}\n' \
+    "$(jesc "$(natpath "$1")")" "${3:-apply_patch}" "$2" "${4:-}"
+}
+
+#@part 1
 # ===========================================================================
 # payload builder self-check -- FIRST, before any fixture depends on it.
 #
@@ -486,12 +619,6 @@ fi
 # no-push-main.sh
 # ===========================================================================
 echo "=== hooks/no-push-main.sh ==="
-MAINREPO=$(mkrepo pushmain main)
-FEATREPO=$(mkrepo pushfeat feature/x)
-# A repo whose path contains a space: the segment splitter strips quotes, so
-# `git -C "…/a b" push` must still be recognised (fail closed), not slip through.
-SPACEREPO=$(mkrepo 'push main repo' main)
-SPACEFEAT=$(mkrepo 'push feat repo' feature/x)
 H=hooks/no-push-main.sh
 
 # must BLOCK (exit 2)
@@ -678,11 +805,7 @@ rm -f "$MAINREPO/.claude/git-guard-off"
 # ===========================================================================
 echo
 echo "=== hooks/pre-commit-test.sh ==="
-OKREPO=$(mkrepo commitok main)
-BADREPO=$(mkrepo commitbad main)
 BARE=$(mkrepo commitbare main)
-printf '# ctx\n\n- **Test**: `true`\n' > "$OKREPO/PROJECT_CONTEXT.md"
-printf '# ctx\n\n- **Test**: `false`\n' > "$BADREPO/PROJECT_CONTEXT.md"
 H=hooks/pre-commit-test.sh
 
 check "commit with passing tests"        "$H" 0 "$(mkjson Bash 'git commit -m "x"' "$OKREPO")"
@@ -838,7 +961,6 @@ check_msg "no PROJECT_CONTEXT warns too" "$ROOT/hooks/pre-commit-test.sh" 0 \
 #     command-not-found, also nonzero, also a block. The `true` arms carry the
 #     discrimination, and their exit 0 is shared with the pre-fix fail-open --
 #     so the ABSENCE of the WARN is the assertion that means "field was read".
-BOM=$(printf '\357\273\277')
 NOFIELD_WARN="WARN: pre-commit-test: no Test/Gate command in PROJECT_CONTEXT.md"
 BOM_L1_OK=$(mkrepo bom-l1-ok main)
 BOM_L2_OK=$(mkrepo bom-l2-ok main)
@@ -1020,10 +1142,6 @@ expect "(R2-3) relative \$0: run-gate.sh actually ran (artifact written)" \
   "1" "$(ls "$(gatedir "$RELCHECK")"/last-pass.*.json 2>/dev/null | grep -c .)"
 
 # (c) no run-gate.sh next to the hook: existing Gate/Test eval path unchanged
-NORUNGATE="$TMPROOT/norungate"
-mkdir -p "$NORUNGATE/lib"
-cp "$ROOT/hooks/pre-commit-test.sh" "$NORUNGATE/"
-cp "$ROOT/hooks/lib/git-cmd.sh" "$ROOT/hooks/lib/json.sh" "$NORUNGATE/lib/"
 check_msg "(c) no run-gate.sh: Gate command evaluated directly" "$NORUNGATE/pre-commit-test.sh" 2 \
   "$(mkjson Bash 'git commit -m x' "$GATEONLYBAD")" \
   "BLOCKED: 'false' failed"
@@ -1253,24 +1371,9 @@ fi
 # ===========================================================================
 echo
 echo "=== hooks/gate-before-merge.sh ==="
-GATEREPO=$(mkrepo gatemain main)
-GATEFEAT=$(mkrepo gatefeat feature/y)
-for d in "$GATEREPO" "$GATEFEAT"; do
-  printf '# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n' > "$d/PROJECT_CONTEXT.md"
-done
 NOGATE=$(mkrepo gatenone main)
 H=hooks/gate-before-merge.sh
 
-writeartifact() { # <repo> <sha> -- v4.0.1 (item 17): one last-pass.<sha>.json
-  # per call, named after the sha it claims (the filename a real run-gate.sh
-  # would use), in the shared gate directory. Clears any other last-pass.*.json
-  # left by an earlier call in this same repo first, so a "stale sha" write
-  # cannot be blessed by a leftover fresh one from an earlier assertion in the
-  # same test.
-  mkdir -p "$(gatedir "$1")"
-  rm -f "$(gatedir "$1")"/last-pass.*.json 2>/dev/null
-  printf '{"sha":"%s"}\n' "$2" > "$(gatepassfile "$1" "$2")"
-}
 
 # --- Bash branch: merge-shaped commands need a fresh artifact
 check "gh pr merge without artifact"     "$H" 2 "$(mkjson Bash 'gh pr merge 5 --squash --delete-branch' "$GATEFEAT")"
@@ -1311,11 +1414,35 @@ expect "S5 plugin-form auto_merge, no artifact: registration exits 2" "2" "$S5_R
 S5_RC=$(printf '%s' "$(mkjson_mcp "$S5_PF" "$GATEFEAT")" | env CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$S5_EMPTY" HOME="$S5_EMPTY" bash -c "$S5_CMD" >/dev/null 2>&1; echo $?)
 expect "S5 plugin-form auto_merge, fresh artifact: registration exits 0" "0" "$S5_RC"
 
+# v7.4.0: any server's merge_pull_request reaches both merge guards through that registration
+for S6_T in mcp__plugin_github_github__merge_pull_request mcp__github__merge_pull_request mcp__github__pull_request_read mcp__github__create_pull_request; do
+  case $S6_T in *__merge_pull_request) S6_WANT=match ;; *) S6_WANT=nomatch ;; esac
+  if printf '%s' "$S6_T" | grep -Eq "^($S5_MATCH)\$"; then S6_M=match; else S6_M=nomatch; fi
+  expect "hooks.json merge matcher: $S6_T" "$S6_WANT" "$S6_M"
+done
+check "another server's merge_pull_request, no artifact" "$H" 2 "$(mkjson_mcp mcp__plugin_github_github__merge_pull_request "$GATEREPO")"
+check "another server's merge_pull_request, fresh"       "$H" 0 "$(mkjson_mcp mcp__plugin_github_github__merge_pull_request "$GATEFEAT")"
+
 # --- graceful degradation + kill switch
 check "no Gate command configured"       "$H" 0 "$(mkjson Bash 'gh pr merge 5 --squash' "$NOGATE")"
 mkdir -p "$GATEREPO/.claude" && : > "$GATEREPO/.claude/git-guard-off"
-check "kill switch disables the gate"    "$H" 0 "$(mkjson Bash 'gh pr merge 5' "$GATEREPO")"
+check "kill switch: a git merge on main passes" "$H" 0 "$(mkjson Bash 'git merge feature/y' "$GATEREPO")"
+check "kill switch: a push to main passes"      "$H" 0 "$(mkjson Bash 'git push origin main' "$GATEREPO")"
+check "kill switch: a chained cd with a git merge passes" "$H" 0 "$(mkjson Bash 'cd sub; git merge feature/y' "$GATEREPO")"
+# v7.4.0: the switch never opens a pull request merge -- the user can always merge
+GATEKS="$TMPROOT/ghm.sh"; printf 'gh pr merge 5 --squash\n' > "$GATEKS"
+for gk_c in 'gh pr merge 5' 'gh pr "merge" 5' 'git status; gh pr merge 5' "bash $GATEKS" "cd sub; bash $GATEKS"; do
+  check "kill switch does not open: $gk_c" "$H" 2 "$(mkjson Bash "$gk_c" "$GATEREPO")"
+done
+for gk_t in mcp__MCP_DOCKER__merge_pull_request mcp__plugin_github_github__merge_pull_request "$S5_PF"; do
+  check "kill switch does not open: $gk_t" "$H" 2 "$(mkjson_mcp "$gk_t" "$GATEREPO")"
+done
 rm -f "$GATEREPO/.claude/git-guard-off"
+# ... and no refusal of a pull request merge suggests it; a refused local merge still does
+check_nomsg "protected branch, merge tool: the refusal names no kill switch" "$ROOT/$H" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEREPO")" "git-guard-off"
+check_nomsg "protected branch, gh merge: the refusal names no kill switch" "$ROOT/$H" 2 "$(mkjson Bash 'gh pr merge 5' "$GATEREPO")" "git-guard-off"
+check_nomsg "gh merge after a checkout: the refusal names no kill switch" "$ROOT/$H" 2 "$(mkjson Bash 'git checkout main; gh pr merge 5' "$GATEFEAT")" "git-guard-off"
+check_msg "protected branch, git merge: the refusal still names the kill switch" "$ROOT/$H" 2 "$(mkjson Bash 'git merge feature/y' "$GATEREPO")" "git-guard-off"
 
 # --- review round 1: fail-open contract on an unusable payload.
 # This hook is registered on Bash|PowerShell, so a Bash call whose command we
@@ -1420,44 +1547,6 @@ writeartifact "$GATEFEAT" "$FEATSHA"
 # and the clone's `main` is then behind `origin/main` — the exact routine state
 # the ancestry rule would have blocked.
 # ===========================================================================
-A6CTX='# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n'
-A6MAIN=$(mkrepo a6main main)
-printf '%b' "$A6CTX" > "$A6MAIN/PROJECT_CONTEXT.md"
-git -C "$A6MAIN" branch feature/x >/dev/null 2>&1
-
-A6ORIGIN=$(mkrepo a6origin main)
-a6clone() { # <name> -> a clone of A6ORIGIN with a **Gate** field
-  git clone -q "$A6ORIGIN" "$TMPROOT/$1" >/dev/null 2>&1
-  git -C "$TMPROOT/$1" config user.email t@t.t
-  git -C "$TMPROOT/$1" config user.name t
-  git -C "$TMPROOT/$1" config commit.gpgsign false
-  printf '%b' "$A6CTX" > "$TMPROOT/$1/PROJECT_CONTEXT.md"
-  printf '%s\n' "$TMPROOT/$1"
-}
-A6CLONE=$(a6clone a6clone)
-echo more > "$A6ORIGIN/next.txt"
-git -C "$A6ORIGIN" add next.txt >/dev/null 2>&1
-git -C "$A6ORIGIN" commit -q -m next >/dev/null 2>&1
-git -C "$A6CLONE" fetch -q origin >/dev/null 2>&1
-git -C "$A6CLONE" branch feature/x >/dev/null 2>&1
-# The diverged twin: a local commit on `main` that the upstream does not have,
-# so the same `git merge origin/main` would create a merge commit.
-A6DIV=$(a6clone a6div)
-git -C "$A6DIV" reset -q --hard HEAD~1 >/dev/null 2>&1
-echo local > "$A6DIV/local.txt"
-git -C "$A6DIV" add local.txt >/dev/null 2>&1
-git -C "$A6DIV" commit -q -m local >/dev/null 2>&1
-# The negative arm for every A6 rule: the same shapes on a feature branch.
-A6FEATCO=$(a6clone a6featco)
-git -C "$A6FEATCO" checkout -q -b feature/co >/dev/null 2>&1
-# v3.0.2 (finding 54): the two dishonest-upstream twins. The gate reads CONFIG,
-# not the ref, so `branch.main.merge` pointing at a branch that does not exist
-# locally is exactly the state being modelled — a re-pointed upstream.
-A6ROGUEUP=$(a6clone a6rogueup)
-git -C "$A6ROGUEUP" config branch.main.merge refs/heads/rogue
-A6NOUP=$(a6clone a6noup)
-git -C "$A6NOUP" config --unset branch.main.remote >/dev/null 2>&1
-git -C "$A6NOUP" config --unset branch.main.merge >/dev/null 2>&1
 
 # ---------------------------------------------------------------------------
 # v3.0.1 item 1 — `git merge --abort|--continue|--quit` are EXEMPT.
@@ -2030,6 +2119,10 @@ for a6csub in merge pull push; do
   fi
 done
 
+#@part 2
+H=hooks/gate-before-merge.sh
+git -C "$A6CLONE" branch feature/y >/dev/null 2>&1
+git -C "$A6FEATCO" branch feature/y >/dev/null 2>&1
 # ---------------------------------------------------------------------------
 # v3.0.3 FINDING 62 — ONE COMMON GLOBAL SKIPPED ALL THREE GIT GATES.
 #
@@ -3461,6 +3554,8 @@ check "#8 verb only inside a # comment: allowed"     "$GBM" 0 "$(mkjson Bash "ba
 check "#8 \${BR#refs/heads/} mid-line, real push after ;: gated"  "$GBM" 2 "$(mkjson Bash "bash $S8/param-expansion.sh" "$GATEFEAT")"
 check "#8 order: comment \\<LF> then push is gated"  "$GBM" 2 "$(mkjson Bash "bash $S8/comment-then-continued-push.sh" "$GATEFEAT")"
 
+#@part 3
+H=hooks/gate-before-merge.sh
 # ===========================================================================
 # Task 2.7 -- `**Gate-checked branches**:` (companion spec). A session branch
 # (MM-Agent's `m113-session-*`) may declare itself artifact-checked on MERGE
@@ -4748,7 +4843,6 @@ echo
 echo "=== hooks/retro-ledger.sh + hooks/retro-brief.sh ==="
 
 RETROHOME="$TMPROOT/retrohome"
-PROJCWD="G:/git/retroproj"
 SLUGDIR="$RETROHOME/.claude/projects/G--git-retroproj/memory"
 
 # A subagent transcript with (a) a dead-tool tool_result and (b) a hook block.
@@ -5069,13 +5163,6 @@ mkdir -p "$CONTRACT_PROJ/.claude/agents"
   echo 'Reviewer agent body.'
 } > "$CONTRACT_PROJ/.claude/agents/code-reviewer.md"
 
-CONTRACT_OK='All done.
-
-## Gate Results
-GATE PASS abc1234
-
-## Spec Compliance
-1. DONE'
 
 # <label> <tmpdir> <agent_type> <agent_id> <transcript> <want_exit> <needle|"">
 # The TMPDIR is a PARAMETER, deliberately unlike check_msg's fresh-per-case
@@ -5107,8 +5194,6 @@ CT_ARR="$TMPROOT/contract-array.jsonl"
 trow_text "$CONTRACT_OK" > "$CT_ARR"
 ctr "coder: array-shaped report passes" "$TMPROOT/ct1" coder a-arr "$CT_ARR" 0
 
-CT_STR="$TMPROOT/contract-string.jsonl"
-trow_str "$CONTRACT_OK" > "$CT_STR"
 ctr "coder: STRING-shaped report passes" "$TMPROOT/ct2" coder a-str "$CT_STR" 0
 
 # --- 2. the reported shape: a non-compliant ARRAY turn earlier in the run,
@@ -5190,6 +5275,189 @@ ctr "loop guard: other agent still prodded" "$LOOPTMP" coder a-loop2 "$CT_LOOP" 
 ctr "compliant stop does not re-arm"   "$LOOPTMP" coder a-loop "$CT_ARR" 0
 ctr "then a later bare stop still passes" "$LOOPTMP" coder a-loop "$CT_LOOP" 0 \
   "CONTRACT-ENFORCER"
+
+# --- 6. v7.4.0: a terminal session hands the report over as SubagentHandback ---
+trow_hand() { # <report> -> an assistant entry ending in the hand-back call, and its tool result
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_h","name":"SubagentHandback","input":{"message":"%s"}}]}}\n' "$(jesc "$1")"
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_h","content":"ok"}]}}\n'
+}
+HB="$TMPROOT/hb.jsonl"
+trow_hand "$CONTRACT_OK" > "$HB"
+ctr "handback: compliant coder report passes" "$TMPROOT/hb1" coder h1 "$HB" 0
+trow_hand 'Done, I think.' > "$HB"
+ctr "handback: non-compliant coder blocks" "$TMPROOT/hb2" coder h2 "$HB" 2 "CONTRACT VIOLATION"
+trow_hand 'clean' > "$HB"
+ctr "handback: reviewer 'clean' passes" "$TMPROOT/hb3" code-reviewer h3 "$HB" 0
+trow_hand 'Looks fine.' > "$HB"
+ctr "handback: non-compliant reviewer blocks" "$TMPROOT/hb4" code-reviewer h4 "$HB" 2 "CONTRACT VIOLATION"
+{ printf 'ut off"}]}}\n'; trow_hand "$CONTRACT_OK"; trow_str 'Report sent.'; } > "$HB"
+ctr "handback: closing text does not hide it" "$TMPROOT/hb5" coder h5 "$HB" 0
+{ trow_str "$CONTRACT_OK"; trow_hand 'Done.'; } > "$HB"
+ctr "handback: after a text report, it counts" "$TMPROOT/hb6" coder h6 "$HB" 2 "CONTRACT VIOLATION"
+{ trow_hand 'Done.'
+  printf '{"type":"user","isMeta":true,"message":{"role":"user","content":"Your report is not complete."}}\n'
+  trow_str "$CONTRACT_OK"; } > "$HB"
+ctr "handback: text after a new prompt counts" "$TMPROOT/hb7" coder h7 "$HB" 0
+
+# --- 7. v7.4.0: the review record (<gate dir>/review.<change id>) -------------
+# A throwaway repo only: a verdict line with a real cwd would write into this checkout.
+RVREPO=$(mkrepo reviewrec main)
+git -C "$RVREPO" update-ref refs/remotes/origin/main HEAD
+git -C "$RVREPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$RVREPO" checkout -q -b feat/x
+echo change >> "$RVREPO/seed.txt"
+git -C "$RVREPO" commit -q -am change
+RVSHA=$(git -C "$RVREPO" rev-parse HEAD)
+RVID=$(. "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$RVREPO" origin/main "$RVSHA")
+# RVSHA is the older commit of the branch: a record of the newer one reads as "wrong" below.
+echo more >> "$RVREPO/seed.txt"
+git -C "$RVREPO" commit -q -am more
+RVNEW=$(git -C "$RVREPO" rev-parse HEAD)
+git -C "$RVREPO" worktree add -q "$TMPROOT/reviewrec-wt" main >/dev/null 2>&1
+RVGATE=$(gatedir "$RVREPO")
+RVYES="Approved: $RVSHA"
+RVNO="Not approved: $RVSHA"
+RVSUG='**[style] Name**
+**Severity**: suggestion
+**File**: a:1'
+
+# <label> <agent_type> <report> <want_exit> <record yes|no|wrong> [cwd] [hook] [codex]
+# RV_PRE=1: a record of RVSHA is there before the report. RV_KEEP=1: the last row's folder stays.
+rvrow() {
+  rv_cwd="${6:-$RVREPO}"; rv_hook="${7:-$ROOT/hooks/enforce-agent-contract.sh}"
+  [ -n "${RV_KEEP:-}" ] || rm -rf "$RVGATE"
+  [ -z "${RV_BLOCK:-}" ] || : > "$RVGATE"
+  [ -z "${RV_PRE:-}" ] || { mkdir -p "$RVGATE"; printf '%s before\n' "$RVSHA" > "$RVGATE/review.$RVID"; }
+  mkdir -p "$TMPROOT/rv-tmp"; rm -f "$TMPROOT/rv-tmp/".contract-prod-*
+  trow_hand "$3" > "$HB"
+  rv_json=$(mkstop "$rv_cwd" "$2" rv "$HB")
+  if [ -n "${8:-}" ]; then
+    rv_json=$(cxj "${rv_json/\"last_assistant_message\":\"done\"/\"last_assistant_message\":\"$(jesc "$3")\"}")
+  fi
+  printf '%s' "$rv_json" \
+    | TMPDIR="$TMPROOT/rv-tmp" CLAUDE_PROJECT_DIR="$CONTRACT_PROJ" bash "$rv_hook" >/dev/null 2>&1
+  rv_got=$?
+  case $(find "$RVGATE" -name 'review.*' 2>/dev/null | wc -l | tr -d ' ') in
+    0) rv_rec=no ;;
+    1) rv_rec=wrong; grep -q "^$RVSHA " "$RVGATE/review.$RVID" 2>/dev/null && rv_rec=yes ;;
+    *) rv_rec=wrong ;;
+  esac
+  expect "$1" "$4 $5" "$rv_got $rv_rec"
+}
+
+rvrow "record: clean + Approved"            code-reviewer "clean
+$RVYES" 0 yes
+rvrow "record: Approved then Follow-ups"    code-reviewer "clean
+$RVYES
+Follow-ups:
+- one" 0 yes
+rvrow "record: Follow-ups then Approved"    code-reviewer "clean
+Follow-ups:
+- one
+$RVYES" 0 yes
+rvrow "record: suggestions only"            code-reviewer "$RVSUG
+$RVYES" 0 yes
+rvrow "record: cwd is another worktree"     code-reviewer "clean
+$RVYES" 0 yes "$TMPROOT/reviewrec-wt"
+rvrow "record: codex payload"               code-reviewer "clean
+$RVYES" 0 yes "$RVREPO" "" codex
+for rv_line in "**Approved:** $RVSHA" "**Approved**: \`$RVSHA\`" "- Approved: $RVSHA" "  1. **Approved: $RVSHA**"; do
+  rvrow "record: marks, ${rv_line%%"$RVSHA"*}" code-reviewer "clean
+$rv_line" 0 yes
+done
+rvrow "record: 'critical' in prose is no tag" code-reviewer "$RVSUG
+**Issue**: the warning text names no critical path
+$RVYES" 0 yes
+
+# Each of these leaves no record, and leaves one that is there alone.
+rvnone() { # <label> <report> <want_exit>
+  rvrow "no record: $1" code-reviewer "$2" "$3" no
+  RV_PRE=1; rvrow "record kept: $1" code-reviewer "$2" "$3" yes; RV_PRE=
+}
+rvnone "no verdict line"             "clean" 0
+rvnone "verdict only in a sentence"  "$RVSUG
+This is Approved: $RVSHA" 0
+rvnone "short id"                    "clean
+Approved: ${RVSHA:0:12}" 0
+rvnone "rejection with a short id"   "$RVSUG
+Not approved: ${RVSHA:0:12}" 0
+rvnone "text after the id"           "clean
+$RVYES (hooks only)" 0
+rvnone "unknown id"                  "clean
+Approved: 0000000000000000000000000000000000000001" 0
+rvnone "full id + malformed line"    "clean
+$RVYES
+Approved: the rest" 0
+rvnone "malformed rejection + full id" "clean
+**Not approved:** see above
+$RVYES" 0
+rvnone "the same line twice"         "clean
+$RVYES
+$RVYES" 0
+rvnone "two different ids"           "clean
+$RVYES
+Approved: $RVNEW" 0
+rvnone "approved and not approved"   "$RVSUG
+$RVYES
+$RVNO" 0
+rvnone "contract not met"            "Fine.
+$RVYES" 2
+
+# Each of these leaves no record, and removes one that is there.
+rvgone() { # <label> <report> <want_exit>
+  rvrow "no record: $1" code-reviewer "$2" "$3" no
+  RV_PRE=1; rvrow "record removed: $1" code-reviewer "$2" "$3" no; RV_PRE=
+}
+rvgone "Not approved"                "$RVSUG
+$RVNO" 0
+rvgone "clean + Not approved"        "clean
+$RVNO" 0
+rvgone "bold Not approved"           "$RVSUG
+**Not approved:** $RVSHA" 0
+rvgone "Not Approved, a capital more"  "$RVSUG
+Not Approved: $RVSHA" 0
+rvgone "NOT APPROVED as a heading"   "$RVSUG
+### NOT APPROVED: $RVSHA" 0
+rvgone "untagged finding, contract not met" "### Important
+a:1 loses data
+$RVNO" 2
+for rv_sev in '**Severity**: warning' '**Severity:** CRITICAL' '**severity**: [Warning]' '**Severity**: `critical`'; do
+  rvgone "Approved with $rv_sev"     "$RVSUG
+
+$rv_sev
+$RVYES" 0
+done
+
+rvrow "sequence: approval"                  code-reviewer "clean
+$RVYES" 0 yes
+RV_KEEP=1
+rvrow "sequence: then rejection, gone"      code-reviewer "$RVSUG
+$RVNO" 0 no
+rvrow "sequence: then approval, there"      code-reviewer "clean
+$RVYES" 0 yes
+rvrow "sequence: a newer commit rejected, the older one's record stays" code-reviewer "$RVSUG
+Not approved: $RVNEW" 0 yes
+RV_KEEP=
+rvrow "a newer commit approved is not the older one's record" code-reviewer "clean
+Approved: $RVNEW" 0 wrong
+
+rvrow "no record: a coder's report"         coder "$CONTRACT_OK
+$RVYES" 0 no
+rvrow "no record: cwd is no repository"     code-reviewer "clean
+$RVYES" 0 no "$TMPROOT/rv-tmp"
+RV_BLOCK=1
+rvrow "no record: unwritable gate folder"   code-reviewer "clean
+$RVYES" 0 no
+RV_BLOCK=
+RVNOLIB="$TMPROOT/rv-nolib"
+mkdir -p "$RVNOLIB/lib"
+cp "$ROOT/hooks/enforce-agent-contract.sh" "$RVNOLIB/"
+cp "$ROOT/hooks/lib/json.sh" "$ROOT/hooks/lib/git-cmd.sh" "$RVNOLIB/lib/"
+rvrow "no record: merge-consent.sh missing" code-reviewer "clean
+$RVYES" 0 no "$RVREPO" "$RVNOLIB/enforce-agent-contract.sh"
+git -C "$RVREPO" symbolic-ref -d refs/remotes/origin/HEAD
+rvrow "no record: origin/HEAD not set"      code-reviewer "clean
+$RVYES" 0 no
 
 # ===========================================================================
 # v3.1: eligibility -- and behavior -- derived from the project's own agent
@@ -5345,7 +5613,7 @@ elig "R17: pipeline: yes is an invalid value, ineligible" \
   "$TMPROOT/el14" yesval "$ELIG_NODELIV" 0 "" "PIPELINE:"
 
 else
-skip "enforce-agent-contract verdict + loop guard" "no node on this host" 12
+skip "enforce-agent-contract verdict + loop guard" "no node on this host" 89
 skip "enforce-agent-contract derived eligibility" "no node on this host" 14
 fi
 
@@ -5784,7 +6052,6 @@ fi
 echo
 echo "=== no-JSON-parser fixtures (hooks/lib/json.sh) ==="
 
-BASHABS=$(command -v bash)
 
 # The MINIMUM tool set a stub PATH must carry. It was under-specified in the
 # silent direction: a tool `command -v` could not find was skipped, the stub was
@@ -5796,23 +6063,6 @@ BASHABS=$(command -v bash)
 # builds an incomplete environment and reports the result as a test failure is
 # the same "fails by reporting something other than the failure" shape this
 # release exists to stop, so the gap is now LOUD.
-PATHDIR_TOOLS="sh bash git grep sed tr head tail cut cat wc stat date mktemp
-dirname basename sort uniq mkdir rm ls awk env find touch cp expr"
-mkpathdir() { # <name> [extra-tool ...] -> prints dir
-  pd="$TMPROOT/path-$1"; shift
-  mkdir -p "$pd"
-  mpd_missing=""
-  for t in $PATHDIR_TOOLS "$@"; do
-    r=$(command -v "$t" 2>/dev/null) || r=""
-    if [ -z "$r" ]; then mpd_missing="$mpd_missing $t"; continue; fi
-    printf '#!/bin/sh\nexec "%s" "$@"\n' "$r" > "$pd/$t"
-    chmod +x "$pd/$t"
-  done
-  # mkpathdir runs inside `$(...)`, so a counter bumped here dies with the
-  # subshell. The marker is read back in the main shell below.
-  [ -n "$mpd_missing" ] && printf '%s\n' "$mpd_missing" >> "$TMPROOT/pathdir-missing"
-  printf '%s\n' "$pd"
-}
 
 # A hook that cannot enforce warns only ONCE per hook per TMPDIR (see
 # json_warn_once), so every case gets a fresh TMPDIR — otherwise the second
@@ -6262,6 +6512,11 @@ else
 skip "broken node + python3 cases" "no python3 on this host" 3
 fi
 
+#@part 4
+H=plugins/cct-guards/hooks/read-size-gate.sh
+# The state the range above leaves in A6FEATCO (a branch and a fresh artifact): MC_CWD rows rely on it.
+git -C "$A6FEATCO" branch feature/y >/dev/null 2>&1
+writeartifact "$A6FEATCO" "$(git -C "$A6FEATCO" rev-parse HEAD)"
 # ===========================================================================
 # v2.2.0 PR15 (B): the optional **Protected branches**: PROJECT_CONTEXT.md field
 # ===========================================================================
@@ -6642,10 +6897,6 @@ check "(PCT8) control: a real Test still runs and blocks" "$PCT8" 2 "$(mkjson Ba
 # as 0 puts the boundary on the record as a decision instead of leaving it to be
 # rediscovered as a hole.
 DSR=hooks/deny-secret-reads.sh
-mkjson_read() { # <file_path> <cwd>
-  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"},"cwd":"%s"}\n' \
-    "$(jesc "$1")" "$(jesc "$2")"
-}
 DSRCWD="$TMPROOT"
 for p in '.env' '/p/.env.local' '/p/.env.production' '/x/.env.staging'; do
   check "(DSR) Read $p denied"                "$DSR" 2 "$(mkjson_read "$p" "$DSRCWD")"
@@ -6837,19 +7088,6 @@ mkjson_dcm_bypass() { # <tool_name> <field> <path> <cwd>
     "$(jesc "$1")" "$2" "$(jesc "$(natpath "$3")")" "$(jesc "$4")"
 }
 
-DCMREPO=$(mkrepo dcm-v4 main)
-mkdir -p "$DCMREPO/.claude" "$DCMREPO/docs"
-printf '{"manifest_version":4}\n' > "$DCMREPO/.claude/template-manifest.json"
-
-DCMREPO_V3=$(mkrepo dcm-v3 main)
-mkdir -p "$DCMREPO_V3/.claude"
-printf '{"manifest_version":3}\n' > "$DCMREPO_V3/.claude/template-manifest.json"
-
-DCMREPO_NOMAN=$(mkrepo dcm-noman main)
-
-DCMREPO_BAD=$(mkrepo dcm-badmanifest main)
-mkdir -p "$DCMREPO_BAD/.claude"
-printf 'not json at all' > "$DCMREPO_BAD/.claude/template-manifest.json"
 
 # --- deny: the four editing tools, all under a v4 manifest ------------------
 check "(DCM) deny Edit CLAUDE.md under v4 manifest"          "$DCM" 2 \
@@ -6931,10 +7169,6 @@ case "$out" in *'"permissionDecision":"deny"'*) got=deny ;; *) got=pass ;; esac
 expect "(R-L) v3: enforce-delegation also allows (both hooks agree)" "pass" "$got"
 
 # ---- Codex apply_patch rows: each asserts the verdict of the Claude row for the same file.
-mkjson_cxpatch() { # <cwd> <patch body, JSON-escaped> [tool_name] [extra members, leading comma]
-  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}\n' \
-    "$(jesc "$(natpath "$1")")" "${3:-apply_patch}" "$2" "${4:-}"
-}
 check "codex: deny-claude-md-writes Update CLAUDE.md under v4 (as Edit)" "$DCM" 2 \
   "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
 check "codex: deny-claude-md-writes third of three files is CLAUDE.md" "$DCM" 2 \
@@ -7751,6 +7985,7 @@ check "(GUARD) -c a=b -C garbage1 -C garbage2 merge -- fires via unresolved -C" 
 check "(GUARD) bare merge, unprotected" "$GRD_H" 0 \
   "$(mkjson Bash 'git merge feature/y' "$GATEFEAT")"
 
+#@part 5
 # ===========================================================================
 # fix wave B / I3: every git gate must refuse (or, for post-edit-build, at
 # least report) when hooks/lib/git-cmd.sh is present but CORRUPT (empty or a
@@ -8935,6 +9170,7 @@ b1c "ok: single-quoted pattern with \$ and >" 0 "cd /w/proj && ls && grep -rn 'x
 b1c "ref: empty cwd"                     2 "cd /w/proj && grep -n x a.txt && sed -n 10,40p b.txt" ""
 # ---- end v4.3.0 B1
 
+#@part 6
 # ---- v4.3.0 C1: model-floor gives a model-less spawn the project default ----
 # Spec Part C + S-19/S-20/S-21. PreToolUse(Agent): a spawn with no explicit
 # model whose agent type has no model of its own is REFUSED (v7.2.0, B-28): exit 2,
@@ -9601,6 +9837,7 @@ check_msg "G3 T3b-4 no-push-main: pushd sub; dirs -c; popd; bash bare.sh" "$ROOT
 check_msg "G3 S-3c: cd sub; bash ../bare.sh is refused (T3c-1: the script is found under the cd target and scanned)" "$ROOT/hooks/no-push-main.sh" 2 "$(mkjson Bash 'cd sub; bash ../bare.sh' "$G3R")" "a directory change in a command with push"
 # ---- end v4.3.1 G3
 
+#@part 7
 # ---- v4.3.1 G6: a commit from a subdirectory runs the repository's Test ----
 # S-3c: the old cwd tracker is gone; a gated command may change directory only as ONE leading `cd <absolute existing dir> &&`.
 # Rows that used to resolve a relative / chained / pushd cd now EXPECT the refusal (marked "S-3c: refused"); the positives are re-targeted to the allowed form.
@@ -10158,6 +10395,7 @@ check_msg "v5.1.1 typed dollar-quote + git script is still refused" "$ROOT/hooks
   "$(mkjson Bash "bash dq.sh" "$V511D")" "use plain quotes"
 # ---- end v5.1.1 (#14)
 
+#@part 8
 # ---- v4.4.0 J-DIFF: with Jev off, model-floor makes the same decisions as the base release ----
 # Spec D1: "zero footprint when off". From v4.4.0 model-floor.sh sources its
 # resolution from lib/agent-model.sh (shared with the Jev router). With no Jev
@@ -11087,6 +11325,7 @@ else
 fi
 # ---- end v4.4.0 C3
 
+#@part 9
 # ---- v4.4.0 C4: builtin early exits in the fail-open hooks (deny-hang-shapes, bash-output-guard) ----
 # deny-hang-shapes: every refusal needs `<<` (shape 1), `sleep` (shape 2) or a leading `cd`
 # (shape 3) in the command after continuation joining; a backslash may hide one across a
@@ -12832,7 +13071,7 @@ fi
 # hooks/ (so a stand-in guard can replace a real one) next to a project dir; the manifest makes the project a toolkit
 # project (the project-class guards run). Marker stand-ins append their own name to <tree>/ran.
 if ! have_backend node && ! have_backend python3 && ! have_backend jq; then
-  skip "v6 dispatch: rows" "no working node, python3 or jq on this host" 92
+  skip "v6 dispatch: rows" "no working node, python3 or jq on this host" 142
 else
   V6D="$TMPROOT/v6d"; mkdir -p "$V6D/home"
   v6d_mk() { # <tree> [m] -- a scratch tree; m = the project carries a template manifest
@@ -12944,6 +13183,50 @@ else
   expect "S4 no grep: ls passes (rc 0)" "rc=0" "rc=$V6D_RC"
   s4_run_nogrep "$(v6d_s4_calls 129)"
   expect "S4 no grep: 129 git calls are refused (exit 2)" "rc=2" "rc=$V6D_RC"
+
+  # v7.4.0 B-43: only the user switches merge consent. Refused before any class or step-aside decision, so in a project
+  # that is not a toolkit project too (tree base has no manifest), in both tables; naming the hook's file stays allowed.
+  V6D_MC_NEEDLE='only the user switches merge consent, by typing /cct:merges in a terminal session'
+  v6d_mc_rows() { # <table> <refused|allowed> -- one command per line on stdin, @NL@ = a line break
+    local c want got
+    while IFS= read -r c; do
+      v6d_run base "$1" "$(mkjson Bash "${c//@NL@/$'\n'}" "$V6D_FEAT")"
+      if [ "$2" = refused ]; then want="rc=2 needle=yes"; got="rc=$V6D_RC needle=$(v6d_has "$V6D_ERR" "$V6D_MC_NEEDLE")"
+      else want="rc=0 err="; got="rc=$V6D_RC err=$V6D_ERR"; fi
+      expect "v7.4 merge consent ($1): $2: $c" "$want" "$got"
+    done
+  }
+  for v6d_t in bash powershell; do
+    v6d_mc_rows "$v6d_t" refused <<'V6D_MC'
+touch ~/.claude/cct/merge-consent/github.com+a+b
+Set-Content $HOME\.claude\cct\merge-consent\github.com+a+b x
+claude --bg "/cct:merges on"
+claude -p '/cct:merges   on'
+claude -p /cct:merges\ on
+claude -p "/cct:merges" "on"
+echo cct:merges; claude -p "/cct:merges on"
+printf '/cct:merges@NL@on' | claude -p
+tmux send-keys -t x /cct:merges Space on Enter
+bash hooks/merge-consent.sh < payload.json
+cat p.json | /bin/sh "$R/hooks/merge-consent.sh"
+bash "$R/hooks/run-hook.sh" merge-consent < p.json
+hooks/run-hook.sh merge-consent < p.json
+ls@NL@bash hooks/merge-consent.sh
+V6D_MC
+    v6d_mc_rows "$v6d_t" allowed <<'V6D_MC'
+git add hooks/merge-consent.sh
+cat hooks/merge-consent.sh
+grep merge-consent docs
+grep -rn cct:merges docs
+git commit -m "docs: what /cct:merges does, and on which machine"
+echo "/cct:merges only works in a terminal; /cct:merges off gives nothing"
+tmux send-keys -t x "ls docs" Enter
+cat hooks/dispatch.sh hooks/merge-consent.sh
+bash scripts/x.sh; cat hooks/merge-consent.sh
+echo ls | bash; cat hooks/merge-consent.sh
+bash scripts/x.sh@NL@cat hooks/merge-consent.sh
+V6D_MC
+  done
 
   # (d) a crash (any rc but 2) does not skip a later closed guard
   v6d_mk d m
@@ -13797,6 +14080,7 @@ else
 fi
 # ---- end v6.1 S3
 
+#@part 10
 # ---- v7.0.0 model ladder: hooks/agent-result-notes.sh -- the "Step-up:" note (stdout asserted, every case exits 0).
 # PostToolUse(Agent): the report is tool_response.content (an array of text blocks), the model that ran is
 # tool_response.resolvedModel, else tool_input.model, else the agent file's own (cct:coder is `sonnet`).
@@ -13888,10 +14172,11 @@ echo "=== hooks/backlog-item-check.sh (backlog discipline, MCP create + merge) =
 BIC_HOOK="$ROOT/hooks/backlog-item-check.sh"
 bic_state_full() { printf '# State\n\n## Now\n\n- x\n\n## Backlog\n\n### Untriaged\n- B-14 untriaged item\n\n### Ranked\n- B-3 ranked item\n- B-5 other item\n\n### Done\n- B-1 old item\n%b' "${BIC_EXTRA_DONE:-}"; }
 bic_state_bare() { printf '# State\n\n## Now\n\n- x\n\n## Backlog\n\n_none_\n'; }
+BIC_GATE='- **Gate**: `true`'   # the Gate line of the next bic_mk repo's PROJECT_CONTEXT.md; empty = none
 bic_mk() { # <name> <Task source line value|-> <full|bare> <originhead|noorigin> -> repo on branch feat, base main, nothing pushed for feat
   local r; r=$(mkrepo "$1" main)
   if [ "$2" = "-" ]; then printf '# Ctx\n\n- **Max parallel workstreams**: 5\n' > "$r/PROJECT_CONTEXT.md"
-  else printf '# Ctx\n\n- **Task source**: %s\n' "$2" > "$r/PROJECT_CONTEXT.md"; fi
+  else printf '# Ctx\n\n- **Task source**: %s\n%s\n' "$2" "$BIC_GATE" > "$r/PROJECT_CONTEXT.md"; fi
   if [ "$3" = full ]; then bic_state_full > "$r/PROJECT_STATE.md"; else bic_state_bare > "$r/PROJECT_STATE.md"; fi
   git -C "$r" add -A >/dev/null 2>&1; git -C "$r" commit -q -m "base" >/dev/null 2>&1
   git -C "$r" update-ref refs/remotes/origin/main HEAD
@@ -13914,6 +14199,38 @@ bic_create() { # <cwd> <head|-> <base|-> <body|-> -> mcp create_pull_request pay
   printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"mcp__MCP_DOCKER__create_pull_request","tool_input":{"owner":"o","repo":"r","title":"t"%s%s%s},"cwd":"%s"}\n' "$h" "$b" "$bo" "$(jesc "$1")"
 }
 BIC_TRAILER='feat: work\n\nbody line\n\nItem: none\nCo-Authored-By: T <t@t.t>\n'
+
+# v7.4.0 merge consent: a merge asks for consent, an origin that holds the pull request, a passed gate and a review
+# record. The consent lives in a throwaway HOME (restored, like PATH, after the mc_judge section). origin reads as
+# https://github.com/o/r (the key and the owner/repo of every payload) and insteadOf sends git to a local bare one.
+# The pull requests come from a gh stand-in on PATH: it answers the one exact call the check makes with $MC_GH/<n>.json
+# and fails on anything else, so a wrong -R or field list goes red. The files belong to the last mc_pr repository.
+BIC_HOME_WAS=${HOME:-}
+export HOME="$TMPROOT/mc-home"; mkdir -p "$HOME"
+MC_CONSENT="$HOME/.claude/cct/merge-consent/github.com+o+r"
+mc_consent() { mkdir -p "${MC_CONSENT%/*}"; : > "$MC_CONSENT"; }
+mc_gatedir() { ( . "$ROOT/hooks/lib/git-cmd.sh"; gc_gate_dir "$1" ); } # <repo>
+mc_id() { ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$1" refs/remotes/origin/main HEAD ); } # <repo>
+MC_GH="$TMPROOT/mc-gh"; mkdir -p "$MC_GH"
+printf '#!/bin/sh\n[ "$*" = "pr view $3 -R github.com/o/r --json baseRefName,headRefOid" ] || exit 1\ncat "%s/$3.json" 2>/dev/null\n' "$MC_GH" > "$MC_GH/gh"
+chmod +x "$MC_GH/gh"
+BIC_PATH_WAS=$PATH
+export PATH="$MC_GH:$PATH"
+mc_origin() { # <repo> [origin address] -- a bare origin holding main
+  local o="$1.origin.git" u=${2:-https://github.com/o/r}
+  if command -v cygpath >/dev/null 2>&1; then o=$(cygpath -m "$o"); fi   # git reads the url key itself: no MSYS path there
+  [ -d "$o" ] || git init -q --bare "$o"
+  git -C "$1" config remote.origin.url "$u"
+  git -C "$1" config --replace-all "url.$o.insteadOf" "$u"
+  git -C "$o" fetch -q "$1" +refs/remotes/origin/main:refs/heads/main
+}
+mc_pr() { # <repo> [base] -- pull requests 1, 5 and 7 are at HEAD and target <base>
+  local n
+  for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s"}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" > "$MC_GH/$n.json"; done
+}
+mc_gate() { local d h; d=$(mc_gatedir "$1"); h=$(git -C "$1" rev-parse HEAD); mkdir -p "$d"; printf '{"sha":"%s"}\n' "$h" > "$d/last-pass.$h.json"; }
+mc_review() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/review.$(mc_id "$1")"; }
+mc_ready() { mc_consent; mc_origin "$1"; mc_pr "$1"; mc_gate "$1"; mc_review "$1"; } # <repo>
 
 # file mode, allow
 BIC_R=$(bic_mk bic-mv "\`plan-files\`" full originhead)
@@ -13939,7 +14256,7 @@ check_msg "backlog-item-check: file mode, base without subsections and no traile
 check_msg "backlog-item-check: that refusal names the trailer" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" 'Item: none'
 check_msg "backlog-item-check: that refusal says where the trailer must sit" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" 'last paragraph of the commit message'
 check_msg "backlog-item-check: that refusal starts BLOCKED: backlog-item-check:" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" 'BLOCKED: backlog-item-check:'
-BIC_R=$(bic_mk bic-nm "\`plan-files\`" full originhead)
+BIC_R=$(BIC_GATE="" bic_mk bic-nm "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
 check_msg "backlog-item-check: file mode, no move and no trailer: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" '### Done'
 check_msg "backlog-item-check: no Gate line in PROJECT_CONTEXT.md: a no-item PR is still refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" "backlog-item-check"
@@ -13951,6 +14268,7 @@ check_msg "backlog-item-check: file mode, B-9 only in HEAD's Done is not a move:
 BIC_R=$(BIC_EXTRA_DONE='- B-3 stale copy\n' bic_mk bic-sd "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: unrelated work\n'; bic_push "$BIC_R"
 check_msg "backlog-item-check: stale duplicate in base (B-3 Ranked and Done), unrelated PR: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" '### Done'
+mc_ready "$BIC_R"
 check_msg "backlog-item-check: stale duplicate in base, merge of an unrelated PR: refused" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" '### Done'
 # C1: B-3 added to Done but kept in Ranked creates exactly that stale state: not a move
 BIC_R=$(bic_mk bic-kr "\`plan-files\`" full originhead)
@@ -13988,15 +14306,20 @@ check_msg "backlog-item-check: Item: none outside the last paragraph is not a tr
 # merge second line (file mode only)
 BIC_R=$(bic_mk bic-mg "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
-for bic_t in mcp__MCP_DOCKER__merge_pull_request mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge mcp__plugin_github-tools_github-tools__github_pr_auto_merge; do
-  check_msg "backlog-item-check: file mode merge, no item ($bic_t): refused" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" '### Done'
+mc_ready "$BIC_R"
+check_msg "backlog-item-check: file mode merge, no item (mcp__MCP_DOCKER__merge_pull_request): refused" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" '### Done'
+for bic_t in mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge mcp__plugin_github-tools_github-tools__github_pr_auto_merge; do
+  check_msg "backlog-item-check: an auto-merge tool is refused ($bic_t)" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" 'an auto-merge lands'
 done
+check_msg "backlog-item-check: another GitHub server's merge tool is judged the same: no item, refused" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__plugin_github_github__merge_pull_request "$BIC_R")" '### Done'
 check_msg "codex: backlog-item-check merge_pull_request without an item refused" "$BIC_HOOK" 2 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" '### Done'
 BIC_R=$(bic_mk bic-mt "\`plan-files\`" full originhead)
-bic_commit "$BIC_R" "$BIC_TRAILER"; bic_push "$BIC_R"
+bic_commit "$BIC_R" "$BIC_TRAILER"; bic_push "$BIC_R"; mc_ready "$BIC_R"
 check_nomsg "backlog-item-check: file mode merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" "BLOCKED"
+check_nomsg "backlog-item-check: another GitHub server's merge tool with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__plugin_github_github__merge_pull_request "$BIC_R")" "BLOCKED"
+check_msg "backlog-item-check: a tool whose name only starts like a merge tool is refused as unknown" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__github__merge_pull_request_x "$BIC_R")" "not one this guard knows"
 check_nomsg "codex: backlog-item-check merge_pull_request with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" "BLOCKED"
-check_nomsg "codex: backlog-item-check mcp__github_tools (Codex's spelling) merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(cxj "$(mkjson_mcp mcp__github_tools__github_pr_auto_merge "$BIC_R")")" "BLOCKED"
+check_msg "codex: backlog-item-check mcp__github_tools (Codex's spelling) auto-merge is refused even with all state" "$BIC_HOOK" 2 "$(cxj "$(mkjson_mcp mcp__github_tools__github_pr_auto_merge "$BIC_R")")" 'an auto-merge lands'
 
 # issue mode
 BIC_R=$(bic_mk bic-is "github-issues" bare originhead)
@@ -14011,6 +14334,7 @@ check_msg "backlog-item-check: issue mode, see #12: refused" "$BIC_HOOK" 2 "$(bi
 check_msg "backlog-item-check: issue mode, Closes other/repo#12 (cross-repo): refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Closes other/repo#12')" "backlog-item-check"
 check_msg "backlog-item-check: issue mode, Item: none inside a sentence: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'this is Item: none really')" "backlog-item-check"
 check_msg "backlog-item-check: issue mode, no body at all: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" "backlog-item-check"
+bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"; mc_ready "$BIC_R"
 check_nomsg "backlog-item-check: issue mode merge passes (no local view of the body; documented)" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" "BLOCKED"
 
 # mode
@@ -14029,6 +14353,38 @@ bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
 check_msg "backlog-item-check: control, the same no-item PR is refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" "backlog-item-check"
 mkdir -p "$BIC_R/.claude"; : > "$BIC_R/.claude/git-guard-off"
 check "backlog-item-check: kill switch (.claude/git-guard-off) allows" hooks/backlog-item-check.sh 0 "$(bic_create "$BIC_R" feat main -)"
+# v7.4.0: the switch never opens a pull request merge; creates, commits and local merges stay open
+printf 'gh "$@"\n' > "$TMPROOT/bic-ks-wrap.sh"
+printf 'x=$\x27a\x27; git status\n' > "$TMPROOT/bic-ks-dq.sh"; printf 'gh pr merge 5\n' > "$TMPROOT/bic-ks-m.sh"
+while IFS= read -r bic_c; do
+  check_nomsg "backlog-item-check: kill switch opens: $bic_c" "$BIC_HOOK" 0 "$(mkjson Bash "$bic_c" "$BIC_R")" "BLOCKED: backlog-item-check"
+done <<'BICKS'
+gh pr create --base main --fill
+gh pr create --base main --fill --title "merge the two lists"
+git add -A && gh pr create --base main --fill
+cd sub; git commit -m x
+git merge feature
+BICKS
+while IFS= read -r bic_c; do
+  check_msg "backlog-item-check: kill switch does not open: $bic_c" "$BIC_HOOK" 2 "$(mkjson Bash "$bic_c" "$BIC_R")" "BLOCKED: backlog-item-check:"
+done <<BICKS
+gh pr merge 5 --squash
+gh pr -R o/r merge 5
+gh pr create --base main --fill && gh pr merge 5
+cd sub; gh pr merge 5
+gh pr \$V 5
+gh pr \$'merge' 5
+bash $TMPROOT/bic-ks-wrap.sh pr merge 5
+bash $TMPROOT/bic-ks-dq.sh; bash $TMPROOT/bic-ks-m.sh
+BICKS
+mc_ready "$BIC_R"
+for bic_t in mcp__MCP_DOCKER__merge_pull_request mcp__plugin_github_github__merge_pull_request; do
+  check_msg "backlog-item-check: kill switch does not open: $bic_t" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" '### Done'
+done
+check_msg "backlog-item-check: kill switch does not open an auto-merge tool" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__github-tools__github_pr_auto_merge "$BIC_R")" 'an auto-merge lands'
+bic_bad() { ( cd "$BIC_R" && printf '%s' "$1" | bash "$BIC_HOOK" >/dev/null 2>&1; echo $? ); } # <raw payload> -> rc, in the project
+expect "backlog-item-check: kill switch, a payload that does not parse: open, unless it names a merge" "0 0 2 2 2" \
+  "$(bic_bad '{"tool_name":"mcp__MCP_DOCKER__create_pull_request",') $(bic_bad '{"tool_input":{"command":"git commit -m x"') $(bic_bad '{"tool_name":"mcp__MCP_DOCKER__merge_pull_request",') $(bic_bad '{"tool_name":"mcp__github-tools__github_pr_auto_merge",') $(bic_bad '{"tool_input":{"command":"gh pr merge 5"')"
 rm -f "$BIC_R/.claude/git-guard-off"
 check_msg "backlog-item-check: an unknown tool name is refused" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__x__other "$BIC_R")" "backlog-item-check"
 check "backlog-item-check: a Bash call without the gh pr words exits 0 (early exit, no git-cmd)" hooks/backlog-item-check.sh 0 "$(mkjson Bash 'ls -la' "$BIC_R")"
@@ -14050,6 +14406,7 @@ BIC_TR=$(bic_mk bic-gtr "\`plan-files\`" full originhead)
 bic_commit "$BIC_TR" "$BIC_TRAILER"; bic_push "$BIC_TR"
 BIC_NO=$(bic_mk bic-gno "\`plan-files\`" full noorigin)
 bic_commit "$BIC_NO" "$BIC_TRAILER"; bic_push "$BIC_NO"
+mc_ready "$BIC_MV"; mc_ready "$BIC_NM"; mc_ready "$BIC_NO"
 printf 'Closes #4\n' > "$TMPROOT/bic-body-ok.md"
 printf 'sync\nItem: none\n' > "$TMPROOT/bic-body-none.md"
 printf 'see #4\n' > "$TMPROOT/bic-body-bad.md"
@@ -14070,18 +14427,16 @@ check_nomsg "backlog-item-check: file mode, -F <file> in a move repo: allowed (t
 check_nomsg "backlog-item-check: gh pr create via PowerShell, a move: allowed" "$BIC_HOOK" 0 "$(bic_psb "$BIC_MV" 'gh pr create --base main --title t')" "BLOCKED"
 check_nomsg "backlog-item-check: a gh pr create with a quoted title, a move: allowed" "$BIC_HOOK" 0 "$(bic_shb "$BIC_MV" 'gh pr create --base main --title "feat: B-3 done"')" "BLOCKED"
 check_msg "backlog-item-check: bash -c wrapping gh pr merge: the quote on the command word is refused (strict)" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'bash -c "gh pr merge 5"')" "as one plain command"
-check_nomsg "backlog-item-check: gh pr merge 5 --squash, file mode, a move, no Gate line: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_MV" 'gh pr merge 5 --squash')" "BLOCKED"
-check_nomsg "backlog-item-check: gh pr merge via PowerShell, a move: allowed" "$BIC_HOOK" 0 "$(bic_ps "$BIC_MV" 'gh pr merge 5 --squash')" "BLOCKED"
+BIC_GHM="GitHub MCP tool merge_pull_request"   # every merge through gh is refused, whatever its state
+check_msg "backlog-item-check: gh pr merge 5 --squash, a move, everything in place: refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr merge 5 --squash')" "$BIC_GHM"
+check_msg "backlog-item-check: gh pr merge via PowerShell: refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_ps "$BIC_MV" 'gh pr merge 5 --squash')" "$BIC_GHM"
 check_nomsg "backlog-item-check: gh.exe pr create (PowerShell), a move: allowed" "$BIC_HOOK" 0 "$(bic_psb "$BIC_MV" 'gh.exe pr create --base main')" "BLOCKED"
 check_msg "backlog-item-check: gh pr create, file mode, no move: refused" "$BIC_HOOK" 2 "$(bic_shb "$BIC_NM" 'gh pr create --base main --title t')" '### Done'
 check_msg "backlog-item-check: that refusal starts BLOCKED: backlog-item-check:" "$BIC_HOOK" 2 "$(bic_shb "$BIC_NM" 'gh pr create --base main --title t')" 'BLOCKED: backlog-item-check:'
 check_msg "backlog-item-check: gh pr create via PowerShell, no move: refused" "$BIC_HOOK" 2 "$(bic_psb "$BIC_NM" 'gh pr create --base main')" '### Done'
-check_msg "backlog-item-check: gh pr merge 5, file mode, no move: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_NM" 'gh pr merge 5 --squash')" '### Done'
-check_msg "backlog-item-check: gh pr merge via PowerShell, no move: refused" "$BIC_HOOK" 2 "$(bic_ps "$BIC_NM" 'gh pr merge 5')" '### Done'
 check_msg "backlog-item-check: gh pr create --head other: the cwd is not the PR's own checkout" "$BIC_HOOK" 2 "$(bic_shb "$BIC_MV" 'gh pr create --base main --head other')" "own checkout"
 check_msg "backlog-item-check: gh pr create, base not given and no origin/HEAD: pass --base" "$BIC_HOOK" 2 "$(bic_shb "$BIC_NO" 'gh pr create --title t')" "pass --base"
 check_nomsg "backlog-item-check: gh pr create --base main needs no origin/HEAD" "$BIC_HOOK" 0 "$(bic_shb "$BIC_NO" 'gh pr create --base main --title t')" "BLOCKED"
-check_msg "backlog-item-check: gh pr merge with no origin/HEAD: refused, names the fix" "$BIC_HOOK" 2 "$(bic_sh "$BIC_NO" 'gh pr merge 5')" "set-head"
 check_msg "backlog-item-check: gh pr create --base main~1 is not a branch name" "$BIC_HOOK" 2 "$(bic_shb "$BIC_MV" 'gh pr create --base main~1')" "not a branch name"
 check_msg "backlog-item-check: gh pr create --base with no value is refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr create --base')" "has no value"
 # sync flow: a commit trailer plus --body-file with an Item: none line
@@ -14106,7 +14461,7 @@ check_msg "backlog-item-check: g\\h pr create (backslash inside the word) is ref
 check_msg "backlog-item-check: narration that holds the words is refused too (documented)" "$BIC_HOOK" 2 "$(bic_shb "$BIC_NM" 'echo gh pr create')" "as one plain command"
 check_msg "backlog-item-check: a single leading cd <abs> && gh pr create is judged in the cd target (no move there): refused" "$BIC_HOOK" 2 "$(bic_shb "$BIC_MV" "cd $BIC_NM && gh pr create --base main")" '### Done'
 check_nomsg "backlog-item-check: a single leading cd <abs> && gh pr create, a move in the cd target, cwd elsewhere: allowed" "$BIC_HOOK" 0 "$(bic_shb "$BIC_NM" "cd $BIC_MV && gh pr create --base main")" "BLOCKED"
-check_nomsg "backlog-item-check: a single leading cd <abs> && gh pr merge 5, a move in the cd target: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" "cd $BIC_MV && gh pr merge 5")" "BLOCKED"
+check_msg "backlog-item-check: a single leading cd <abs> && gh pr merge 5: refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_sh "$BIC_NM" "cd $BIC_MV && gh pr merge 5")" "$BIC_GHM"
 check_msg "backlog-item-check: cd ; gh pr create (not a leading cd &&) is refused, its own command" "$BIC_HOOK" 2 "$(bic_shb "$BIC_MV" "cd $BIC_MV; gh pr create --base main")" "as one plain command"
 check_msg "backlog-item-check: a cd after gh pr merge is refused too" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" "gh pr merge 5; cd $BIC_NM")" "directory change"
 check_msg "backlog-item-check: gh pr create, Task source missing: refused" "$BIC_HOOK" 2 "$(bic_sh "$(bic_mk bic-gms - full originhead)" 'gh pr create --base main')" "Task source"
@@ -14138,7 +14493,7 @@ check_msg "backlog-item-check: a command substitution inside gh pr create: refus
 check_msg "backlog-item-check: a PowerShell chain before gh pr merge: refused, its own command" "$BIC_HOOK" 2 "$(bic_ps "$BIC_MV" 'git checkout nomv; gh pr merge 5')" "as one plain command"
 # 4. shapes this hook cannot determine are refused; other literal verbs pass
 check_msg "backlog-item-check: gh pr -R o/r create --fill: the -R value is skipped, create is judged" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr -R o/r create --fill')" "use --body-file"
-check_msg "backlog-item-check: gh pr --repo o/r merge 5, no move: judged" "$BIC_HOOK" 2 "$(bic_sh "$BIC_NM" 'gh pr --repo o/r merge 5')" '### Done'
+check_msg "backlog-item-check: gh pr --repo o/r merge 5: refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr --repo o/r merge 5')" "$BIC_GHM"
 check_msg "backlog-item-check: PowerShell g\`h pr create (backtick in the word): refused" "$BIC_HOOK" 2 "$(bic_ps "$BIC_MV" 'g`h pr create --base main')" "as one plain command"
 check_msg "backlog-item-check: G=gh; \$G pr create: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'G=gh; $G pr create --base main')" "as one plain command"
 check_nomsg "backlog-item-check: gh pr checks 5 passes (a literal verb that is not create, new or merge)" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'gh pr checks 5')" "BLOCKED"
@@ -14184,7 +14539,7 @@ check_msg "backlog-item-check: PowerShell & 'C:\\...\\gh.exe' pr merge 5 (single
 check_msg "backlog-item-check: C:\\tools\\gh.exe pr merge 5 (unquoted path): refused" "$BIC_HOOK" 2 "$(bic_ps "$BIC_MV" 'C:\tools\gh.exe pr merge 5')" "as one plain command"
 check_msg "backlog-item-check: Bash \"C:\\tools\\gh.exe\" pr merge 5 (double-quoted path): refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" '"C:\tools\gh.exe" pr merge 5')" "as one plain command"
 check_nomsg "backlog-item-check: C:\\tools\\gh.exe pr view 5 passes (control)" "$BIC_HOOK" 0 "$(bic_ps "$BIC_MV" 'C:\tools\gh.exe pr view 5')" "BLOCKED"
-check_nomsg "backlog-item-check: gh.exe pr merge 5 (plain, PowerShell, a move) is allowed (control)" "$BIC_HOOK" 0 "$(bic_ps "$BIC_MV" 'gh.exe pr merge 5')" "BLOCKED"
+check_msg "backlog-item-check: gh.exe pr merge 5 (plain, PowerShell): refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_ps "$BIC_MV" 'gh.exe pr merge 5')" "$BIC_GHM"
 # a verb or command word built from a variable or substitution in the same command
 check_msg "backlog-item-check: V=merge; gh pr \$V 5: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'V=merge; gh pr $V 5')" "as one plain command"
 check_msg "backlog-item-check: V=create; gh pr \$V --fill: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'V=create; gh pr $V --fill')" "as one plain command"
@@ -14202,8 +14557,7 @@ check_nomsg "backlog-item-check: gh pr checks \$n passes" "$BIC_HOOK" 0 "$(bic_s
 check_nomsg "backlog-item-check: echo \$x pr passes (control)" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'echo $x pr')" "BLOCKED"
 # the fix text fits an over-block, and a trailing 2>&1 is allowed on a plain segment
 check_msg "backlog-item-check: gh pr checkout 5 && git merge main: refused (broad detection), the text says to split" "$BIC_HOOK" 2 "$(bic_sh "$BIC_NM" 'gh pr checkout 5 && git merge main')" "split any other part"
-check_nomsg "backlog-item-check: gh pr merge 5 2>&1, a move: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_MV" 'gh pr merge 5 2>&1')" "BLOCKED"
-check_msg "backlog-item-check: gh pr merge 5 2>&1, no move: judged" "$BIC_HOOK" 2 "$(bic_sh "$BIC_NM" 'gh pr merge 5 2>&1')" '### Done'
+check_msg "backlog-item-check: gh pr merge 5 2>&1: refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr merge 5 2>&1')" "$BIC_GHM"
 check_nomsg "backlog-item-check: gh pr create ... --body-file F 2>&1, a move: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_MV" "gh pr create --base main --body-file $BIC_BF 2>&1")" "BLOCKED"
 check_msg "backlog-item-check: gh pr merge 5 2>&1 | tee x: still refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr merge 5 2>&1 | tee x')" "as one plain command"
 check_msg "backlog-item-check: gh pr merge 5 2>&1 & ls: still refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr merge 5 2>&1 & ls')" "as one plain command"
@@ -14219,15 +14573,14 @@ check_msg "backlog-item-check: gh pr mer\`true\`ge 5: refused" "$BIC_HOOK" 2 "$(
 check_msg "backlog-item-check: g\`true\`h pr merge 5: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'g`true`h pr merge 5')" "as one plain command"
 printf '%s\n' 'gh "$1" merge "$2"' > "$TMPROOT/bic-script-split.sh"
 check_msg "backlog-item-check: bash s.sh pr 5, s.sh holds gh \"\$1\" merge \"\$2\" (words split across both): refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" "bash $TMPROOT/bic-script-split.sh pr 5")" "as one plain command"
-# controls: these stay free, and a plain merge with -R is still judged
+# controls: these stay free; a plain merge with -R is refused like every other
 check_nomsg "backlog-item-check: for pr in \$(gh pr list); do :; done passes" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'for pr in $(gh pr list); do :; done')" "BLOCKED"
 check_nomsg "backlog-item-check: for pr in \`gh pr list\`; do :; done passes" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'for pr in `gh pr list`; do :; done')" "BLOCKED"
 check_nomsg "backlog-item-check: gh pr list --json number | jq . passes" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'gh pr list --json number | jq .')" "BLOCKED"
 check_nomsg "backlog-item-check: echo \`date\` pr passes" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'echo `date` pr')" "BLOCKED"
 check_nomsg "backlog-item-check: gh pr view \`cat n\` passes" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'gh pr view `cat n`')" "BLOCKED"
 check_nomsg "backlog-item-check: gh pr -R o/r view \$n passes" "$BIC_HOOK" 0 "$(bic_sh "$BIC_NM" 'gh pr -R o/r view $n')" "BLOCKED"
-check_msg "backlog-item-check: gh pr -R o/r merge 5, no move: judged" "$BIC_HOOK" 2 "$(bic_sh "$BIC_NM" 'gh pr -R o/r merge 5')" '### Done'
-check_nomsg "backlog-item-check: gh pr -R o/r merge 5, a move: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_MV" 'gh pr -R o/r merge 5')" "BLOCKED"
+check_msg "backlog-item-check: gh pr -R o/r merge 5: refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_sh "$BIC_MV" 'gh pr -R o/r merge 5')" "$BIC_GHM"
 # ---- fix round 5: a wrapper that reorders its arguments (the three words in any order across script and arguments)
 printf '%s\n' 'gh "$2" "$1" "$3"' > "$TMPROOT/bic-script-swap.sh"
 printf '%s\n' '"$3" "$2" "$1" "$4"' > "$TMPROOT/bic-script-rev.sh"
@@ -14266,11 +14619,333 @@ check_msg "backlog-item-check: issue mode, --body-file - (stdin): refused" "$BIC
 check_msg "backlog-item-check: issue mode, --body-file ~/x: refused, cannot tell which file" "$BIC_HOOK" 2 "$(bic_sh "$BIC_IS" 'gh pr create --body-file ~/x.md')" "cannot tell which file"
 check_msg "backlog-item-check: issue mode, --body-file with a glob: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_IS" "gh pr create --body-file $TMPROOT/bic-body-*.md")" "cannot tell which file"
 check_msg "backlog-item-check: issue mode, --body-file \$VAR: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_IS" 'gh pr create --body-file $F')" "cannot tell which file"
-check_nomsg "backlog-item-check: issue mode, gh pr merge passes (no local view of the body; documented)" "$BIC_HOOK" 0 "$(bic_sh "$BIC_IS" 'gh pr merge 5 --squash')" "BLOCKED"
+bic_commit "$BIC_IS" 'feat: work\n'; bic_push "$BIC_IS"; mc_ready "$BIC_IS"
+check_msg "backlog-item-check: issue mode, gh pr merge 5: refused, names the MCP tool" "$BIC_HOOK" 2 "$(bic_sh "$BIC_IS" 'gh pr merge 5 --squash')" "$BIC_GHM"
 check_nomsg "backlog-item-check: issue mode, a non-create gh pr command is not read" "$BIC_HOOK" 0 "$(bic_sh "$BIC_IS" 'gh pr list --state open')" "BLOCKED"
 check_msg "backlog-item-check: an unparseable payload is refused" "$BIC_HOOK" 2 'this is not json' "BLOCKED"
 check_msg "backlog-item-check: a cwd that is not a git checkout is refused" "$BIC_HOOK" 2 "$(bic_create "$TMPROOT/tmp" feat main -)" "backlog-item-check"
 # ---- end v6.3 backlog-item-check
+
+# ---- v7.4.0 merge consent: mc_judge (hooks/lib/merge-consent.sh), every merge through hooks/backlog-item-check.sh.
+# Each refusal starts from a passing state, breaks ONE thing and asserts that reason's own text.
+echo "=== hooks/lib/merge-consent.sh mc_judge (merge consent) ==="
+mc_new() { # <name> [Task source] [Always ask paths of the trunk] -> a repo that may merge
+  local r
+  r=$(bic_mk "$1" "${2:-\`plan-files\`}" full originhead)
+  if [ -n "${3:-}" ]; then
+    printf -- '- **Always ask paths**: %s\n' "$3" >> "$r/PROJECT_CONTEXT.md"
+    git -C "$r" commit -q -a -m "ask paths" >/dev/null 2>&1; git -C "$r" update-ref refs/remotes/origin/main HEAD
+  fi
+  bic_commit "$r" "$BIC_TRAILER"; bic_push "$r"; mc_ready "$r"
+  printf '%s\n' "$r"
+}
+mc_file() { mkdir -p "$(dirname "$1/$2")"; printf 'x\n' > "$1/$2"; bic_commit "$1" "$BIC_TRAILER"; bic_push "$1"; mc_ready "$1"; } # <repo> <dir/file>
+mc_again() { bic_push "$1"; mc_pr "$1"; mc_gate "$1"; } # <repo> -- after a new commit: pushed and gated, not reviewed
+mc_m() { mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$1"; } # <cwd>
+mc_in() { # <cwd> <tool_input json> -> MCP merge payload
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"mcp__MCP_DOCKER__merge_pull_request","tool_input":%s,"cwd":"%s"}\n' "$2" "$(jesc "$1")"
+}
+mc_no() { check_msg "mc: $1" "$BIC_HOOK" 2 "$2" "$3"; }   # <label> <payload> <needle>
+mc_yes() { check_nomsg "mc: $1" "$BIC_HOOK" 0 "$2" "BLOCKED"; } # <label> <payload>
+
+MC_R=$(mc_new mc-ok)
+mc_yes "consent, newest trunk, gate, review, harmless paths: the merge passes" "$(mc_m "$MC_R")"
+mc_yes "the same as a Codex payload" "$(cxj "$(mc_m "$MC_R")")"
+
+# origin addresses, checkouts
+mc_origin "$MC_R" git@github.com:o/r.git
+mc_yes "a git@ origin is the same project" "$(mc_m "$MC_R")"
+mc_origin "$MC_R" github.com:o/r.git
+mc_yes "an ssh origin without a user is the same project" "$(mc_m "$MC_R")"
+mc_origin "$MC_R" https://bob@github.com/O/R.git
+mc_yes "an https origin with a user, in capitals, is the same project" "$(mc_m "$MC_R")"
+mc_origin "$MC_R"
+mkdir -p "$MC_R/sub/dir"
+mc_yes "a merge from a subdirectory" "$(mc_m "$MC_R/sub/dir")"
+git -C "$MC_R" worktree add -q -b wt "$TMPROOT/mc-wt" feat >/dev/null 2>&1
+bic_commit "$TMPROOT/mc-wt" "$BIC_TRAILER"; git -C "$MC_R" update-ref refs/remotes/origin/wt "$(git -C "$TMPROOT/mc-wt" rev-parse HEAD)"
+mc_pr "$TMPROOT/mc-wt"
+mc_no "a linked worktree whose commit has no gate: refused" "$(mc_m "$TMPROOT/mc-wt")" "no passed gate"
+mc_gate "$TMPROOT/mc-wt"; mc_review "$TMPROOT/mc-wt"
+mc_yes "a linked worktree with its own gate and review" "$(mc_m "$TMPROOT/mc-wt")"
+mc_no "the main checkout cannot merge the worktree's pull request" "$(mc_m "$MC_R")" "merge from the pull request's own checkout"
+mc_pr "$MC_R"
+# at the pull request's commit the branch name does not matter for a merge (both merge guards); a create still needs it
+git -C "$MC_R" checkout -q --detach
+mc_yes "a detached HEAD at the pull request's commit" "$(mc_m "$MC_R")"
+check "mc: gate-before-merge passes there too" hooks/gate-before-merge.sh 0 "$(mc_m "$MC_R")"
+mc_no "a create from a detached HEAD: refused" "$(bic_create "$MC_R" feat main -)" "own checkout"
+git -C "$MC_R" checkout -q -b elsewhere
+mc_yes "another local branch, never pushed, at the pull request's commit" "$(mc_m "$MC_R")"
+check "mc: gate-before-merge passes there too (branch)" hooks/gate-before-merge.sh 0 "$(mc_m "$MC_R")"
+mc_no "a create from a branch that was never pushed: refused" "$(bic_create "$MC_R" - main -)" "push first"
+git -C "$MC_R" checkout -q feat
+
+# consent
+rm -f "$MC_CONSENT"
+mc_no "no consent: refused" "$(mc_m "$MC_R")" "has not given merge consent"
+mc_yes "no consent does not touch a create" "$(bic_create "$MC_R" feat main -)"
+MC_I=$(mc_new mc-issue "github-issues"); rm -f "$MC_CONSENT"
+mc_no "no consent, issue mode: the merge is refused too" "$(mc_m "$MC_I")" "has not given merge consent"
+mc_consent
+mc_yes "consent back, issue mode: passes" "$(mc_m "$MC_I")"
+mc_pr "$MC_R"
+git -C "$MC_R" config --unset remote.origin.url
+mc_no "no origin address: refused" "$(mc_m "$MC_R")" "no usable origin address"
+mc_origin "$MC_R"
+
+# number and repository
+mc_no "no expectedHeadSha: refused, names the commit" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "expectedHeadSha $(git -C "$MC_R" rev-parse HEAD)"
+mc_no "another expectedHeadSha: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7,"expectedHeadSha":"0000000000000000000000000000000000000000"}')" "expectedHeadSha"
+mc_no "a shortened expectedHeadSha: refused" "$(mc_in "$MC_R" "{\"owner\":\"o\",\"repo\":\"r\",\"pullNumber\":7,\"expectedHeadSha\":\"$(git -C "$MC_R" rev-parse --short HEAD)\"}")" "expectedHeadSha"
+mc_no "MCP without pullNumber: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r"}')" "no pull request number"
+mc_no "MCP without owner: refused" "$(mc_in "$MC_R" '{"repo":"r","pullNumber":7}')" "names no repository"
+mc_no "MCP, another repository: refused" "$(mc_in "$MC_R" '{"owner":"x","repo":"r","pullNumber":7}')" "belongs to another repository"
+mc_no "MCP, an owner that holds the host: refused" "$(mc_in "$MC_R" '{"owner":"github.com/o","repo":"r","pullNumber":7}')" "belongs to another repository"
+git -C "$MC_R" config remote.origin.url https://github.com/g/o/r; mkdir -p "${MC_CONSENT%/*}"; : > "${MC_CONSENT%/*}/github.com+g+o+r"
+mc_no "origin g/o/r is not o/r: refused" "$(mc_m "$MC_R")" "belongs to another repository"
+rm -f "${MC_CONSENT%/*}/github.com+g+o+r"; mc_origin "$MC_R"
+
+# the pull request as GitHub has it: base and head
+mc_pr "$MC_R" release
+mc_no "a pull request that targets another branch: refused" "$(mc_m "$MC_R")" "targets release, not main"
+printf '{"headRefOid":"%s"}\n' "$(git -C "$MC_R" rev-parse HEAD)" > "$MC_GH/7.json"
+mc_no "an answer without a base: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
+printf '{"baseRefName":"main"}\n' > "$MC_GH/7.json"
+mc_no "an answer without a head: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
+printf 'not json\n' > "$MC_GH/7.json"
+mc_no "an unreadable answer: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
+mc_pr "$MC_R"
+mc_yes "control: pull request 7 again" "$(mc_in "$MC_R" "{\"owner\":\"o\",\"repo\":\"r\",\"pullNumber\":7,\"expectedHeadSha\":\"$(git -C "$MC_R" rev-parse HEAD)\"}")"
+mc_no "GitHub has no such pull request: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":9}')" "cannot read pull request 9"
+# a stand-in that ends 127 is what a missing gh looks like to the check; the real one may sit in any folder on PATH
+mv "$MC_GH/gh" "$MC_GH/gh.ok"; printf '#!/bin/sh\nexit 127\n' > "$MC_GH/gh"; chmod +x "$MC_GH/gh"
+mc_no "gh cannot run: refused, and gh is named" "$(mc_m "$MC_R")" "needs the gh command"
+mv "$MC_GH/gh.ok" "$MC_GH/gh"
+
+# the remote
+git -C "$MC_R" symbolic-ref --delete refs/remotes/origin/HEAD
+mc_no "no origin/HEAD: refused, names the fix" "$(mc_m "$MC_R")" "set-head"
+git -C "$MC_R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+mv "$MC_R.origin.git" "$MC_R.origin.gone"
+mc_no "origin cannot be reached: refused" "$(mc_m "$MC_R")" "from origin: try again"
+mv "$MC_R.origin.gone" "$MC_R.origin.git"
+mc_yes "control: the state is whole again" "$(mc_m "$MC_R")"
+
+MC_R=$(mc_new mc-head)
+bic_commit "$MC_R" "$BIC_TRAILER"; mc_gate "$MC_R"; mc_review "$MC_R"
+mc_no "a commit that is not in the pull request: refused" "$(mc_m "$MC_R")" "merge from the pull request's own checkout"
+git -C "$MC_R" checkout -q --orphan unborn >/dev/null 2>&1
+mc_no "HEAD without a commit: refused" "$(mc_m "$MC_R")" "cannot read HEAD"
+
+MC_R=$(mc_new mc-stale)
+git -C "$MC_R.origin.git" update-ref refs/heads/main "$(git -C "$MC_R.origin.git" -c user.name=t -c user.email=t@t.t commit-tree 'main^{tree}' -p main -m moved)"
+mc_no "the trunk on origin moved on (the local ref is stale): refused" "$(mc_m "$MC_R")" "does not contain the newest main"
+
+MC_R=$(mc_new mc-gate)
+rm -f "$(mc_gatedir "$MC_R")"/last-pass.*
+mc_no "no passed gate: refused" "$(mc_m "$MC_R")" "no passed gate"
+: > "$(mc_gatedir "$MC_R")/last-pass.tree-$(git -C "$MC_R" rev-parse 'HEAD^{tree}').json"
+mc_yes "a gate file keyed on the tree counts" "$(mc_m "$MC_R")"
+# a project without a gate command: named as such, on the trunk and in the checkout
+MC_NG='needs a `**Gate**` command'
+MC_R=$(BIC_GATE="" mc_new mc-nogate)
+mc_no "no Gate command anywhere: refused, says so" "$(mc_m "$MC_R")" "$MC_NG"
+printf -- '- **Gate**: make\n' >> "$MC_R/PROJECT_CONTEXT.md"
+mc_no "a Gate command only in the checkout: refused" "$(mc_m "$MC_R")" "$MC_NG"
+MC_R=$(mc_new mc-gatewt); grep -v 'Gate' "$MC_R/PROJECT_CONTEXT.md" > "$MC_R/ctx.new"; mv "$MC_R/ctx.new" "$MC_R/PROJECT_CONTEXT.md"
+mc_no "a Gate command only on the trunk: refused" "$(mc_m "$MC_R")" "$MC_NG"
+MC_N=0
+for mc_p in '- **Gate**:' '- **Gate**: ``' '- **Gate**: `{{GATE_COMMAND}}`'; do
+  MC_N=$((MC_N + 1)); MC_R=$(BIC_GATE=$mc_p mc_new "mc-badgate-$MC_N")
+  mc_no "[$mc_p] is no gate command: refused" "$(mc_m "$MC_R")" "$MC_NG"
+done
+MC_R=$(BIC_GATE='* **Gate Command**: make check' mc_new mc-gatecmd)
+mc_yes "the Gate Command spelling counts" "$(mc_m "$MC_R")"
+
+# the review record
+MC_R=$(mc_new mc-rev)
+rm -f "$(mc_gatedir "$MC_R")"/review.*
+mc_no "no review record: refused, names the line the reviewer writes" "$(mc_m "$MC_R")" "Approved: <full commit id>"
+MC_R=$(mc_new mc-newc)
+printf 'more\n' >> "$MC_R/work.txt"; git -C "$MC_R" commit -q -a -m "$(printf 'more\n\nItem: none')"; mc_again "$MC_R"
+mc_no "a new commit after the review: refused" "$(mc_m "$MC_R")" "no approving review"
+MC_R=$(mc_new mc-ws)
+printf 'work \n' > "$MC_R/work.txt"; git -C "$MC_R" commit -q -a -m "$(printf 'space\n\nItem: none')"; mc_again "$MC_R"
+mc_no "a whitespace-only commit after the review: refused" "$(mc_m "$MC_R")" "no approving review"
+# PROJECT_STATE.md: every pull request of a plan-files project edits it, so it counts only when it is the whole change
+MC_R=$(mc_new mc-state)
+printf '\n- after the review\n' >> "$MC_R/PROJECT_STATE.md"; git -C "$MC_R" commit -q -a -m "$(printf 'state\n\nItem: none')"; mc_again "$MC_R"
+mc_yes "a PROJECT_STATE.md edit after the review, other files changed too: the record still counts" "$(mc_m "$MC_R")"
+mkdir -p "$MC_R/sub"
+expect "mc: the change id is the same from a subfolder" "$(mc_id "$MC_R")" "$(mc_id "$MC_R/sub")"
+printf 'x\n' > "$MC_R/sub/PROJECT_STATE.md"; git -C "$MC_R" add -A; git -C "$MC_R" commit -q -m "$(printf 'nested\n\nItem: none')"; mc_again "$MC_R"
+mc_no "a PROJECT_STATE.md in a folder is an ordinary file: refused" "$(mc_m "$MC_R")" "no approving review"
+MC_R=$(bic_mk mc-stateonly "\`plan-files\`" full originhead)
+printf '\n- groom\n' >> "$MC_R/PROJECT_STATE.md"; git -C "$MC_R" commit -q -a -m groom; bic_push "$MC_R"; mc_ready "$MC_R"
+mc_yes "a reviewed pull request that changes only PROJECT_STATE.md" "$(mc_m "$MC_R")"
+printf -- '- more\n' >> "$MC_R/PROJECT_STATE.md"; git -C "$MC_R" commit -q -a -m more; mc_again "$MC_R"
+mc_no "there a later edit needs a new review" "$(mc_m "$MC_R")" "fetch first, then have cct:code-reviewer review the pushed commit"
+mc_two() { # <name> <first|second> -> the change id of adding "x" to one of two identical blocks of a file
+  local r; r=$(mkrepo "$1" main)
+  awk 'BEGIN { for (b = 1; b <= 2; b++) for (i = 1; i <= 12; i++) print "line " i }' > "$r/two.txt"
+  git -C "$r" add two.txt; git -C "$r" commit -q -m two; git -C "$r" update-ref refs/remotes/origin/main HEAD
+  awk -v w="$2" '{ print } NR == (w == "first" ? 6 : 18) { print "x" }' "$r/two.txt" > "$r/n"; mv "$r/n" "$r/two.txt"
+  git -C "$r" commit -q -a -m x; mc_id "$r"
+}
+MC_A=$(mc_two mc-two-a first); MC_B=$(mc_two mc-two-b second); MC_C=$(mc_two mc-two-c first)
+expect "mc: the same lines added to another of two identical blocks are another change" "differ same" \
+  "$([ -n "$MC_A" ] && [ "$MC_A" != "$MC_B" ] && echo differ) $([ "$MC_A" = "$MC_C" ] && echo same)"
+# a submodule bump counts even when the project's .gitmodules says to ignore it
+MC_R=$(mc_new mc-sub)
+MC_SHA=$(git -C "$MC_R" rev-parse HEAD)
+printf '[submodule "s"]\n\tpath = s\n\turl = ./s\n\tignore = all\n' > "$MC_R/.gitmodules"
+git -C "$MC_R" add .gitmodules; git -C "$MC_R" update-index --add --cacheinfo "160000,$MC_SHA,s"
+git -C "$MC_R" commit -q -m "$(printf 'sub\n\nItem: none')"; mc_again "$MC_R"; mc_review "$MC_R"
+mc_yes "a reviewed submodule: passes" "$(mc_m "$MC_R")"
+git -C "$MC_R" update-index --cacheinfo "160000,$(git -C "$MC_R" rev-parse HEAD),s"
+git -C "$MC_R" commit -q -m "$(printf 'bump\n\nItem: none')"; mc_again "$MC_R"
+mc_no "a submodule bump after the review: refused" "$(mc_m "$MC_R")" "no approving review"
+git -C "$MC_R" mv .gitmodules .gitmodules.off; sed 's/path = s/path = hooks/' "$MC_R/.gitmodules.off" > "$MC_R/.gitmodules"
+git -C "$MC_R" add .gitmodules; git -C "$MC_R" update-index --add --cacheinfo "160000,$MC_SHA,hooks"
+git -C "$MC_R" commit -q -m "$(printf 'hooks\n\nItem: none')"; mc_again "$MC_R"; mc_review "$MC_R"
+mc_no "an ignored submodule at an always-ask path still goes to the user" "$(mc_m "$MC_R")" "changes hooks,"
+# rebase, twice: the trunk changes another file (nothing in the diff moves), then the SAME file far above the hunk (the
+# hunk's line numbers move, so it is reviewed again)
+MC_R=$(bic_mk mc-rb "\`plan-files\`" full originhead)
+git -C "$MC_R" checkout -q -B trunk refs/remotes/origin/main
+awk 'BEGIN { for (i = 1; i <= 20; i++) print "line " i }' > "$MC_R/long.txt"
+git -C "$MC_R" add long.txt; git -C "$MC_R" commit -q -m long; git -C "$MC_R" update-ref refs/remotes/origin/main HEAD
+git -C "$MC_R" checkout -q -B feat
+printf 'feature\n' >> "$MC_R/long.txt"; git -C "$MC_R" commit -q -a -m "$(printf 'feat\n\nItem: none')"; bic_push "$MC_R"; mc_ready "$MC_R"
+git -C "$MC_R" checkout -q trunk
+printf 'other\n' > "$MC_R/other.txt"; git -C "$MC_R" add other.txt; git -C "$MC_R" commit -q -m other; git -C "$MC_R" update-ref refs/remotes/origin/main HEAD
+git -C "$MC_R" checkout -q feat; git -C "$MC_R" rebase -q trunk >/dev/null 2>&1
+mc_origin "$MC_R"; mc_again "$MC_R"
+mc_yes "a rebase that keeps the diff: the review record still counts" "$(mc_m "$MC_R")"
+git -C "$MC_R" checkout -q trunk
+{ printf 'new 1\nnew 2\n'; cat "$MC_R/long.txt" | grep -v '^feature'; } > "$MC_R/long.new"; mv "$MC_R/long.new" "$MC_R/long.txt"
+git -C "$MC_R" commit -q -a -m above; git -C "$MC_R" update-ref refs/remotes/origin/main HEAD
+git -C "$MC_R" checkout -q feat; git -C "$MC_R" rebase -q trunk >/dev/null 2>&1
+mc_origin "$MC_R"; mc_again "$MC_R"
+expect "mc: the rebase fixture did rebase onto the new trunk, with one review record" "yes 1" \
+  "$(git -C "$MC_R" merge-base --is-ancestor trunk HEAD && echo yes) $(find "$(mc_gatedir "$MC_R")" -name 'review.*' | wc -l | tr -d ' ')"
+mc_no "a rebase that moves the hunk to other lines: reviewed again" "$(mc_m "$MC_R")" "no approving review"
+
+# always-ask paths
+MC_R=$(mc_new mc-ask)
+mc_file "$MC_R" hooks/x.sh
+mc_no "a changed hook always goes to the user" "$(mc_m "$MC_R")" "changes hooks/x.sh"
+MC_R=$(mc_new mc-own "" '`secret/`, other/  <!-- the project list -->')
+mc_file "$MC_R" open/a
+mc_yes "a path outside the project's list passes" "$(mc_m "$MC_R")"
+mc_file "$MC_R" secret/a
+mc_no "a path on the project's list goes to the user" "$(mc_m "$MC_R")" "changes secret/a"
+sed 's/^- \*\*Always ask paths.*$//' "$MC_R/PROJECT_CONTEXT.md" > "$MC_R/ctx.new"; mv "$MC_R/ctx.new" "$MC_R/PROJECT_CONTEXT.md"
+bic_commit "$MC_R" "$BIC_TRAILER"; bic_push "$MC_R"; mc_ready "$MC_R"
+mc_no "a pull request cannot shorten the list: PROJECT_CONTEXT.md itself goes to the user" "$(mc_m "$MC_R")" "changes PROJECT_CONTEXT.md"
+
+# the built-in list, one path at a time: ask, then near misses that do not
+mc_asks() { # <path> [the project's own entries] -> ask|free
+  ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_ask_path "$1" "${2:-}" && echo ask || echo free )
+}
+for mc_p in .claude/settings.json .claude/settings.local.json templates/x/.claude/settings.json .mcp.json pkg/.mcp.json \
+  .claude/hooks .claude/hooks/a.sh pkg/.claude/hooks pkg/.claude/hooks/a.sh hooks hooks/a.sh hooks/lib/a.sh plugins/p/hooks plugins/p/hooks/a.sh \
+  .claude-plugin/plugin.json plugins/p/.claude-plugin plugins/p/.claude-plugin/plugin.json .github/workflows/ci.yml .github/CODEOWNERS PROJECT_CONTEXT.md VERSION pkg/VERSION '"a\tb"'; do
+  expect "mc: always asks: $mc_p" ask "$(mc_asks "$mc_p")"
+done
+for mc_p in .claude/settings.md x.claude/settings.json .claude/skills/a.md my.mcp.json .mcp.json.md src/hooks/useTheme.ts src/hooks hooks.md \
+  hooksx/a plugins/p/src/.claude-plugin/a plugins/p/.claude-pluginx/a plugins/p/src/hooks/a.ts plugins/p/hooks.md docs/.claude-plugin.md .githubx/a docs/.github/a docs/PROJECT_CONTEXT.md VERSION.md MYVERSION; do
+  expect "mc: does not ask: $mc_p" free "$(mc_asks "$mc_p")"
+done
+expect "mc: an entry x/ covers the folder and a file or symlink named x, not xy" "ask ask free" "$(mc_asks x/a 'y x/') $(mc_asks x 'y x/') $(mc_asks xy 'y x/')"
+expect "mc: an entry x covers the folder too" "ask ask free" "$(mc_asks x/a x) $(mc_asks x x) $(mc_asks xy x)"
+while IFS='|' read -r mc_p mc_q; do
+  MC_R=$(mc_new "mc-e2e-$(printf '%s' "$mc_p" | tr -c 'a-zA-Z0-9' -)")
+  mc_file "$MC_R" "$mc_q"
+  mc_yes "a near miss passes: $mc_q" "$(mc_m "$MC_R")"
+  mc_file "$MC_R" "$mc_p"
+  mc_no "$mc_p goes to the user" "$(mc_m "$MC_R")" "changes $mc_p"
+done <<'MCPATHS'
+.claude/settings.json|.claude/settings.json.md
+.mcp.json|x.mcp.json
+.github/workflows/ci.yml|docs/.github/workflows/ci.yml
+pkg/VERSION|pkg/VERSION.md
+MCPATHS
+# the project's own field
+MC_N=0
+mc_field() { # <field value> -> a mergeable repo whose trunk holds that value
+  MC_N=$((MC_N + 1)); MC_R=$(mc_new "mc-field-$MC_N" "" "$1")
+}
+for mc_p in none '`none`' 'docs2/ a-b_c.d/e, `x/`' 'none <!-- nothing -->'; do
+  mc_field "$mc_p"; mc_yes "Always ask paths: $mc_p: valid, an unlisted change passes" "$(mc_m "$MC_R")"
+done
+for mc_p in ' ' '<!-- fill in -->' '``' '/etc/' './x' 'a/../b' 'a//b' 'docs/*' 'ok/ "x"' "'x'" 'a{b,c}' '{{PATHS}}' 'a <!-- c --> b?'; do
+  mc_field "$mc_p"; mc_no "Always ask paths: [$mc_p]: refused, names the field" "$(mc_m "$MC_R")" '**Always ask paths**'
+done
+mc_field 'none work.txt'; mc_no "none next to an entry does not clear the list" "$(mc_m "$MC_R")" "changes work.txt"
+mc_field 'a/ <!-- c --> work.txt'; mc_no "an entry after a comment counts" "$(mc_m "$MC_R")" "changes work.txt"
+
+# nothing to judge, and the reasons only a broken git can give (mc_judge called directly, one helper stubbed)
+MC_R=$(bic_mk mc-empty "\`plan-files\`" full originhead)
+mc_consent; mc_origin "$MC_R"; mc_pr "$MC_R"; mc_gate "$MC_R"
+mc_no "a pull request with no change: refused" "$(mc_m "$MC_R")" "cannot read the change of this branch"
+MC_R=$(mc_new mc-direct)
+mc_direct() { # <stub definitions> -> "<rc> <MC_MSG>"
+  ( . "$ROOT/hooks/lib/git-cmd.sh"; . "$ROOT/hooks/lib/merge-consent.sh"; eval "$1"
+    MC_MSG=""; mc_judge "$MC_R" 7 o/r "$(command git -C "$MC_R" rev-parse HEAD)"; printf '%s %s\n' "$?" "$MC_MSG" )
+}
+expect "mc: mc_judge called directly passes the whole state" "0 " "$(mc_direct ':')"
+expect "mc: no gate folder: refused" "1 cannot find the gate folder." "$(mc_direct 'gc_gate_dir() { return 1; }')"
+expect "mc: the changed files cannot be read: refused" "1 cannot read the changed files." \
+  "$(mc_direct 'git() { case "$*" in *--name-only*) return 1 ;; esac; command git "$@"; }')"
+
+# the item check counts from the trunk as the remote has it: with a stale local origin/main, the item of a pull request
+# that landed meanwhile must not count as this one's
+mc_stale() { # <name> <message of this pull request's own commit> -> repo; the commit below it, with a trailer, has landed
+  local r; r=$(mc_new "$1"); bic_commit "$r" "$2"
+  git -C "$r" push -q "$r.origin.git" feat~1:refs/heads/main
+  mc_again "$r"; : > "$(mc_gatedir "$r")/review.$( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$r" feat~1 feat )"
+  printf '%s\n' "$r"
+}
+MC_R=$(mc_stale mc-stale 'feat: names no item\n')
+mc_no "a stale origin/main does not lend another pull request's item: refused" "$(mc_m "$MC_R")" '### Done'
+MC_R=$(mc_stale mc-stale-ok "$BIC_TRAILER")
+mc_yes "a stale origin/main, and an item of its own: passes" "$(mc_m "$MC_R")"
+MC_R=$(mc_new mc-lib)
+
+# the library: loaded for a merge only, and its absence refuses
+MC_NL="$TMPROOT/mc-nolib"; mkdir -p "$MC_NL"; cp -r "$ROOT/hooks" "$MC_NL/hooks"; rm -f "$MC_NL/hooks/lib/merge-consent.sh"
+check_msg "mc: missing library: a merge is refused" "$MC_NL/hooks/backlog-item-check.sh" 2 "$(mc_m "$MC_R")" "merge-consent.sh missing"
+check_nomsg "mc: missing library: a create does not need it" "$MC_NL/hooks/backlog-item-check.sh" 0 "$(bic_create "$MC_R" feat main -)" "BLOCKED"
+printf 'mc_broken() { :; }\n' > "$MC_NL/hooks/lib/merge-consent.sh"
+check_msg "mc: corrupt library: a merge is refused" "$MC_NL/hooks/backlog-item-check.sh" 2 "$(mc_m "$MC_R")" "present but corrupt"
+export HOME="$BIC_HOME_WAS" PATH="$BIC_PATH_WAS"
+
+# mc_key: the origin address as host+owner+repo
+MC_KR=$(mkrepo mc-key main)
+mc_k() { # <origin address> -> the key, or none
+  git -C "$MC_KR" config remote.origin.url "$1"
+  ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_key "$MC_KR" && echo "$MC_KEY" || echo none )
+}
+while IFS='|' read -r mc_u mc_w; do
+  expect "mc_key: $mc_u" "$mc_w" "$(mc_k "$mc_u")"
+done <<'MCKEYS'
+https://github.com/O/R.git|github.com+o+r
+https://github.com/o/r/|github.com+o+r
+https://bob:tok@github.com/o/r|github.com+o+r
+ssh://git@github.com/o/r.git|github.com+o+r
+git@github.com:o/r.git|github.com+o+r
+github.com:o/r.git|github.com+o+r
+https://evil.example/a@github.com/o/r|none
+evil.example:a@github.com:o/r|none
+C:/x/y|c_+x+y
+https://h/a__b/c|h+a__b+c
+https://h/a/b__c|h+a+b__c
+https://h/a/b/c|h+a+b+c
+https://h/a+b/c|none
+https://h/a/../b|none
+MCKEYS
 
 # ---- v6.3 backlog discipline: hooks/backlog-brief.sh -- one line of backlog debt at every session start (advisory, exit 0).
 # File mode reads PROJECT_STATE.md; issue mode calls `gh issue list` under `timeout 3`, tested with a fake gh on a private PATH
@@ -14406,6 +15081,186 @@ expect "backlog-brief: issue mode, timeout missing: gh was never called" "no" "$
 printf '#!/bin/sh\nexec sleep 30\n' > "$BB_FAKE/gh"
 bb_expect "backlog-brief: issue mode, a gh that hangs is cut off by timeout 3: silent, exit 0" "" "$BB_IS" startup "$BB_FAKE"
 # ---- end v6.3 backlog-brief
+
+# ---- v7.4.0 B-43: merge-consent.sh, the switch behind /cct:merges (UserPromptExpansion) ----
+echo "=== hooks/merge-consent.sh ==="
+MCS_HOME="$TMPROOT/mcs-home"; mkdir -p "$MCS_HOME"
+MCS_REPO=$(mkrepo mcs-proj main)
+git -C "$MCS_REPO" remote add origin "https://bob:s3cretTOKEN@github.com/Acme/Widget.git"
+MCS_DIR="$MCS_HOME/.claude/cct/merge-consent"
+MCS_FILE="$MCS_DIR/github.com+acme+widget"
+MCS_HOOK="$ROOT/hooks/merge-consent.sh"
+mcs_payload() { # <cwd> <args> <source> <agent_id or empty> [command_name]
+  local a=""
+  [ -n "$4" ] && a=",\"agent_id\":\"$(jesc "$4")\""
+  printf '{"session_id":"t","hook_event_name":"UserPromptExpansion","cwd":"%s","expansion_type":"slash_command","command_name":"%s","command_args":"%s","command_source":"%s"%s}' \
+    "$(jesc "$1")" "$(jesc "${5:-cct:merges}")" "$(jesc "$2")" "$(jesc "$3")" "$a"
+}
+# The switch acts in one state only: entry point cli AND attended marker 1. Both are set or removed in every run, so the
+# session that runs the suite cannot leak its own in. MCS_ATT: the marker's value, - = unset. MCS_PATH: a PATH prefix.
+MCS_ATT=1; MCS_PATH=""
+mcs_run() { # <cwd> <args> [entry point, - = unset] [source] [agent_id] [command_name]; sets MCS_OUT MCS_RC
+  local e="CLAUDE_CODE_ENTRYPOINT=${3:-cli}" m="CLAUDE_CODE_SESSION_ATTENDED=$MCS_ATT"
+  [ "${3:-}" = - ] && e="MCS_NO_ENTRY=1"
+  [ "$MCS_ATT" = - ] && m="MCS_NO_MARKER=1"
+  MCS_OUT=$(mcs_payload "$1" "$2" "${4-plugin}" "${5:-}" "${6:-}" \
+    | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_PROJECT_DIR HOME="$MCS_HOME" PATH="$MCS_PATH$PATH" "$e" "$m" bash "$MCS_HOOK" 2>/dev/null)
+  MCS_RC=$?
+}
+mcs_state() { [ -f "$MCS_FILE" ] && echo on || echo off; }
+mcs_has() { case "$(jfield "$MCS_OUT" reason)" in *"$1"*) echo yes ;; *) echo no ;; esac; }
+mcs_say() { # <label> <substring of the answer> <state afterwards>: rc 0, a block decision, the text and the state
+  expect "merge-consent: $1" "0 block yes $3" "$MCS_RC $(jfield "$MCS_OUT" decision) $(mcs_has "$2") $(mcs_state)"
+}
+
+mcs_run "$MCS_REPO" status;  mcs_say "status before any consent says off" "is off for github.com/acme/widget" off
+mcs_run "$MCS_REPO" off;     mcs_say "off without consent says so and succeeds" "was not on" off
+mcs_run "$MCS_REPO" on;      mcs_say "on from a terminal session stores the consent" "is on for github.com/acme/widget" on
+expect "merge-consent: the file holds a UTC time and the origin without credentials" "yes https://github.com/Acme/Widget.git" \
+  "$(sed -n 1p "$MCS_FILE" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && echo yes || echo no) $(sed -n 2p "$MCS_FILE")"
+expect "merge-consent: no credentials in the file or the answer" "0 0" \
+  "$(grep -c s3cret "$MCS_FILE") $(printf '%s' "$MCS_OUT" | grep -c s3cret)"
+expect "merge-consent: on leaves only the consent file behind" "github.com+acme+widget" "$(ls -A "$MCS_DIR")"
+if [ "$T_MSYS" = 1 ]; then skipped=$((skipped + 2)); else
+  expect "merge-consent: the consent folder is mode 700" 700 "$(stat -c %a "$MCS_DIR" 2>/dev/null || stat -f %Lp "$MCS_DIR")"
+  chmod 755 "$MCS_DIR"; mcs_run "$MCS_REPO" on
+  expect "merge-consent: on tightens a looser existing folder to 700" 700 "$(stat -c %a "$MCS_DIR" 2>/dev/null || stat -f %Lp "$MCS_DIR")"
+fi
+mcs_run "$MCS_REPO" status;  mcs_say "status reports on" "is on for github.com/acme/widget" on
+mcs_run "$MCS_REPO" "";      mcs_say "no argument reports, like status" "is on for github.com/acme/widget" on
+mcs_run "$MCS_REPO" "  on "; mcs_say "blanks around the word are ignored" "is on for" on
+mcs_run "$MCS_REPO" maybe;   mcs_say "an unknown word names the three words" "on, off or status" on
+mcs_run "$MCS_REPO" "off now"; mcs_say "two words are unknown: consent stays" "on, off or status" on
+mcs_run "$MCS_REPO" off;     mcs_say "off removes the consent" "is off for github.com/acme/widget" off
+
+# Who may switch: each refusal is tried from off (on) and from on (off); the state never moves.
+mcs_refused() { # <label> <reason substring> <entry> <source> <agent_id> [attended marker, - = unset; default 1]
+  local att=${6:-1}
+  MCS_ATT=$att; mcs_run "$MCS_REPO" on "$3" "$4" "$5"; mcs_say "$1: on is refused" "$2" off
+  MCS_ATT=1; mcs_run "$MCS_REPO" on; MCS_ATT=$att
+  mcs_run "$MCS_REPO" off "$3" "$4" "$5"; mcs_say "$1: off is refused" "$2" on
+  mcs_run "$MCS_REPO" status "$3" "$4" "$5"; mcs_say "$1: status is refused" "Refused" on
+  MCS_ATT=1; mcs_run "$MCS_REPO" off
+}
+mcs_on_only() { # <label> <entry> [attended marker, - = unset; default 1]: on is refused; status and off work
+  local att=${3:-1}
+  MCS_ATT=$att; mcs_run "$MCS_REPO" on "$2"; mcs_say "$1: on is refused" "$MCS_TERM" off
+  MCS_ATT=1; mcs_run "$MCS_REPO" on; MCS_ATT=$att
+  mcs_run "$MCS_REPO" status "$2"; mcs_say "$1: status works" "is on for github.com/acme/widget" on
+  mcs_run "$MCS_REPO" off "$2"; mcs_say "$1: off works" "is off for github.com/acme/widget" off
+  MCS_ATT=1
+}
+MCS_TERM="type /cct:merges on yourself in a terminal session"
+mcs_on_only "a background session (cli without the attended marker)" cli -
+mcs_on_only "cli with the attended marker 0" cli 0
+for mcs_e in sdk-cli claude-desktop claude-vscode; do
+  mcs_on_only "$mcs_e with an inherited attended marker" "$mcs_e"
+done
+mcs_on_only "claude-desktop without the attended marker" claude-desktop -
+mcs_on_only "no entry point" -
+mcs_refused "a sub-agent" "sub-agent" cli plugin agent-1
+mcs_refused "a command that is not the plugin's" "not the plugin's command" cli projectSettings ""
+mcs_run "$MCS_REPO" on cli plugin "" cct:sprint
+expect "merge-consent: another command is left alone (no output, nothing stored)" "0::off" "$MCS_RC:$MCS_OUT:$(mcs_state)"
+MCS_OUT=$(printf 'not json' | env -u CLAUDE_PROJECT_DIR HOME="$MCS_HOME" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
+mcs_say "an unreadable payload is refused" "nothing changed" off
+
+# The project: the session's project folder decides, not a drifted cwd.
+MCS_OTHER=$(mkrepo mcs-other main)
+git -C "$MCS_OTHER" remote add origin git@github.com:acme/other.git
+MCS_OUT=$(mcs_payload "$MCS_OTHER" on plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
+mcs_say "CLAUDE_PROJECT_DIR wins over the payload cwd" "is on for github.com/acme/widget" on
+mcs_run "$MCS_REPO" off
+mcs_run "$MCS_OTHER" on
+expect "merge-consent: an scp-style origin is stored without the user" "github.com:acme/other.git" "$(sed -n 2p "$MCS_DIR/github.com+acme+other" 2>/dev/null)"
+mcs_run "$MCS_OTHER" off
+
+# A linked worktree is the same project: one consent, seen and removed from either side.
+MCS_WT="$TMPROOT/mcs-wt"; git -C "$MCS_REPO" worktree add -q -b mcs-wt "$MCS_WT" >/dev/null 2>&1
+mcs_run "$MCS_REPO" on
+mcs_run "$MCS_WT" status;   mcs_say "a linked worktree sees the consent of its project" "is on for github.com/acme/widget" on
+mcs_run "$MCS_WT" off;      mcs_say "off in a linked worktree removes it for the project" "is off for github.com/acme/widget" off
+mcs_run "$MCS_WT" on
+mcs_run "$MCS_REPO" status; mcs_say "on in a linked worktree counts in the main checkout" "is on for github.com/acme/widget" on
+mcs_run "$MCS_REPO" off
+
+# No origin, no git, odd folder names: refused, and the answer stays valid JSON.
+if [ "$T_MSYS" = 1 ]; then mcs_n='mcs-od d(name'; else mcs_n='mcs-od"d\name'; fi   # Windows names hold no quote or backslash
+MCS_ODD=$(mkrepo "$mcs_n" main)
+mcs_run "$MCS_ODD" on
+mcs_say "no origin: refused, a folder name with quote and backslash still gives valid JSON" "mcs-od_d_name" off
+expect "merge-consent: the no-origin answer says refused" yes "$(mcs_has "no usable origin")"
+expect "merge-consent: no origin stores nothing" "" "$(ls -A "$MCS_DIR")"
+mkdir -p "$TMPROOT/mcs-plain"
+mcs_run "$TMPROOT/mcs-plain" on; mcs_say "a folder outside git is refused" "Refused" off
+git -C "$MCS_ODD" remote add origin 'https://h/o/r?token=s3cret'
+mcs_run "$MCS_ODD" on; mcs_say "an origin with a query string is refused" "Refused" off
+expect "merge-consent: ... and the refusal does not repeat it" 0 "$(printf '%s' "$MCS_OUT" | grep -c s3cret)"
+
+# A write or removal that fails is never reported as done.
+rm -rf "$MCS_DIR"; : > "$MCS_DIR"
+mcs_run "$MCS_REPO" on; mcs_say "the consent folder cannot be made: refused, not reported on" "Refused" off
+rm -f "$MCS_DIR"; mkdir -p "$MCS_FILE"
+mcs_run "$MCS_REPO" on; mcs_say "a directory in the consent file's place: refused, not reported on" "Refused" off
+expect "merge-consent: ... and no temp file stays behind" "" "$(ls -A "$MCS_FILE"; ls -A "$MCS_DIR" | grep -v '^github.com+acme+widget$')"
+rmdir "$MCS_FILE"
+# (failing stand-ins on PATH, not file modes: the hook repairs the folder's mode, and root ignores modes)
+MCS_FAIL="$TMPROOT/mcs-fail"; mkdir -p "$MCS_FAIL/mktemp" "$MCS_FAIL/rm"
+for mcs_t in mktemp rm; do printf '#!/bin/sh\nexit 1\n' > "$MCS_FAIL/$mcs_t/$mcs_t"; chmod +x "$MCS_FAIL/$mcs_t/$mcs_t"; done
+MCS_PATH="$MCS_FAIL/mktemp:"; mcs_run "$MCS_REPO" on
+mcs_say "a failed on without earlier consent: refused" "cannot write the consent file" off
+expect "merge-consent: ... and does not claim that consent is on" no "$(mcs_has "still on")"
+MCS_PATH=""; mcs_run "$MCS_REPO" on
+MCS_PATH="$MCS_FAIL/mktemp:"; mcs_run "$MCS_REPO" on
+mcs_say "a failed on with earlier consent says that it is still on" "merge consent is still on for github.com/acme/widget" on
+MCS_PATH="$MCS_FAIL/rm:"; mcs_run "$MCS_REPO" off
+mcs_say "off that cannot remove the file says that consent is still on" "merge consent is still on for github.com/acme/widget" on
+MCS_PATH=""; mcs_run "$MCS_REPO" off
+
+# HOME unset or empty: the answer names HOME, not the origin address.
+for mcs_h in -uHOME HOME=; do
+  MCS_OUT=$(mcs_payload "$MCS_REPO" on plugin "" | env "$mcs_h" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
+  mcs_say "no home folder ($mcs_h): refused, and HOME is named" "HOME is not set" off
+  expect "merge-consent: ... ($mcs_h) the origin is not blamed" no "$(mcs_has origin)"
+done
+
+# A missing library file: refused with that reason, nothing stored.
+for mcs_l in json merge-consent; do
+  mkdir -p "$TMPROOT/mcs-no-$mcs_l"; cp -R "$ROOT/hooks/lib" "$ROOT/hooks/merge-consent.sh" "$TMPROOT/mcs-no-$mcs_l/"
+  rm -f "$TMPROOT/mcs-no-$mcs_l/lib/$mcs_l.sh"
+  MCS_HOOK="$TMPROOT/mcs-no-$mcs_l/merge-consent.sh"; mcs_run "$MCS_REPO" on
+  mcs_say "lib/$mcs_l.sh missing: refused" "library files are missing" off
+done
+MCS_HOOK="$ROOT/hooks/merge-consent.sh"
+
+# No JSON parser: the prompt is still blocked and nothing changes.
+MCS_BIN="$TMPROOT/mcs-bin"; mkdir -p "$MCS_BIN"
+for mcs_t in bash git cat dirname sed awk tr head grep date mkdir chmod mktemp mv rm; do
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$mcs_t")" > "$MCS_BIN/$mcs_t"; chmod +x "$MCS_BIN/$mcs_t"
+done
+mcs_run "$MCS_REPO" on
+for mcs_a in on off; do
+  MCS_OUT=$(mcs_payload "$MCS_REPO" "$mcs_a" plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 PATH="$MCS_BIN" "$MCS_BIN/bash" "$ROOT/hooks/run-hook.sh" merge-consent 2>/dev/null); MCS_RC=$?
+  mcs_say "no JSON parser ($mcs_a): refused, nothing changed, prompt blocked" "Refused, nothing changed" on
+done
+mcs_run "$MCS_REPO" off
+
+# Through the plugin's wrapper, in a project that is not a toolkit project (class machine).
+MCS_OUT=$(mcs_payload "$MCS_REPO" on plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$ROOT/hooks/run-hook.sh" merge-consent 2>/dev/null); MCS_RC=$?
+mcs_say "run-hook.sh runs it outside a toolkit project" "is on for" on
+mcs_run "$MCS_REPO" off
+
+# The guard rail: every shipped settings file denies agent writes to the consent folder.
+for mcs_s in templates/*/.claude/settings.json user-level-reference/settings.json; do
+  expect "merge-consent: $mcs_s denies Edit(~/.claude/cct/**)" 1 \
+    "$(awk '/"deny"[[:space:]]*:/ {d=1; next} d && /\]/ {d=0} d && index($0, "\"Edit(~/.claude/cct/**)\"") {n++} END {print n+0}' "$ROOT/$mcs_s")"
+done
+# Only the user starts the command: the skill's front matter keeps the model from invoking it.
+mcs_user_only() { awk 'NR == 1 && $0 == "---" {f=1; next} f && $0 == "---" {exit} f && $0 == "disable-model-invocation: true" {n++} END {print n+0}' "$1"; }
+expect "merge-consent: skills/merges/SKILL.md keeps disable-model-invocation: true" 1 "$(mcs_user_only "$ROOT/skills/merges/SKILL.md")"
+grep -v '^disable-model-invocation' "$ROOT/skills/merges/SKILL.md" > "$TMPROOT/mcs-skill.md"
+expect "merge-consent: control: a copy without that line is found out" 0 "$(mcs_user_only "$TMPROOT/mcs-skill.md")"
+# ---- end v7.4.0 B-43 merge-consent
 
 # ---- v7.0.0: sync-template's old-name warning (skills/sync-template/old-names.sh). It reports each pre-v7 part name that a
 # kept project file still carries, with the new name, and edits nothing. The expected map below is a SECOND, independent
@@ -14681,6 +15536,15 @@ cxl "$CXH" PreToolUse '{"tool_name":"collaborationspawn_agent"}' >/dev/null
 cx_expect "codex launcher: collaborationspawn_agent matches Agent" "7.10.0:agent 7.10.0:always " "$(cxlog)"
 cxl "$CXH" PreToolUse '{"tool_name":"Edi"}' >/dev/null
 cx_expect "codex launcher: matcher must match the whole tool name" "7.10.0:always " "$(cxlog)"
+cx_mm() { # <tool>... -> yes|no each: does the shipped merge registration of backlog-item-check apply (the launcher's own matches())
+  command -v python3 >/dev/null 2>&1 || return 0   # cx_expect skips the row, but its arguments are evaluated first
+  python3 -B -c 'import importlib.util, json, sys
+s = importlib.util.spec_from_file_location("l", sys.argv[1] + "/hooks/codex-launch.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+g = [x["matcher"] for x in json.load(open(sys.argv[1] + "/hooks/hooks.json"))["hooks"]["PreToolUse"] if "merge_pull_request" in x.get("matcher", "")]
+print(" ".join("yes" if len(g) == 1 and m.matches(g[0], [t]) else "no" for t in sys.argv[2:]))' "$ROOT" "$@"
+}
+cx_expect "codex launcher: the merge registration applies to every server's merge_pull_request, not to its other tools" "yes yes no no" \
+  "$(cx_mm mcp__MCP_DOCKER__merge_pull_request mcp__github__merge_pull_request mcp__github__pull_request_read mcp__github__merge_pull_request_x)"
 cx_expect "codex launcher: a JSON deny on PreToolUse is exit 2 with its reason" "2||no" "$(cxl "$CXH" PreToolUse '{"tool_name":"Bash"}')"
 cx_expect "codex launcher: a plugin not enabled in config.toml is skipped" "7.10.0:allow 7.10.0:deny " "$(cxlog)"
 cx_expect "codex launcher: a JSON deny without a reason is exit 2 with a fixed one" "2||BLOCKED by a cct rule" "$(cxl "$CXH" PreToolUse '{"tool_name":"DenyBare"}')"
@@ -15333,6 +16197,19 @@ else
 fi
 # ---- end codex-setup
 
+#@part end
+# A part of a parallel run hands its tally to the runner. The stub-PATH marker
+# (see mkpathdir) is read back by a row in one part only, so each part checks it.
+if [ -n "${TEST_HOOKS_PART:-}" ]; then
+  if [ -f "$TMPROOT/pathdir-missing" ]; then
+    printf 'FAIL  %-42s (missing:%s)\n' "stub PATH minimum tool set, part $TEST_HOOKS_PART" \
+      "$(tr '\n' ' ' < "$TMPROOT/pathdir-missing" | tr -s ' ')"
+    fail=$((fail + 1))
+  fi
+  echo "$pass $fail $skipped" > "$TEST_HOOKS_TALLY"
+  [ "$fail" -eq 0 ] || exit 1
+  exit 0
+fi
 echo "----------------------------------------------------------------"
 # The total is printed so a wrong `skip <n>` count is visible immediately: it
 # is host-INDEPENDENT, while the three tallies are not.
