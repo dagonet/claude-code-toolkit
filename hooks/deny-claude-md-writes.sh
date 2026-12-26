@@ -94,7 +94,7 @@
 # separators at all. False positives here (a real file that merely ends in
 # "claude.md") just fall through to the precise check below, at the cost of
 # one wasted parse — never a correctness issue. A payload whose path does
-# not end in "claude.md" exits 0 here, before lib/json.sh's json_have ever
+# not end in "claude.md" and is no symlink (B-41) exits 0 here, before lib/json.sh's json_have ever
 # runs, with no node/python3/jq spawned.
 
 trap '[ "$?" = 127 ] && exit 2' EXIT   # v4.4.0 C2: the old registration wrapper's 127->2, now in-hook (exec/source forms cannot wrap)
@@ -136,7 +136,7 @@ DCM_PRE=$(dcm_pre_path "$DCM_JSON")
 if [ -n "$DCM_PRE" ]; then
   case "$(printf '%s' "$DCM_PRE" | tr 'A-Z' 'a-z')" in
     *claude.md) ;;                                  # might be CLAUDE.md -- fall through
-    *) [ -L "$DCM_PRE" ] || exit 0 ;;                # not CLAUDE.md, unless it is a symlink (B-41)
+    *) [ -L "${DCM_PRE//\\\\//}" ] || exit 0 ;;      # not CLAUDE.md, unless it is a symlink (B-41); \\ is JSON's backslash
   esac
 fi
 
@@ -219,14 +219,15 @@ DCM_FILE=${JF[1]}
 DCM_NBPATH=${JF[2]}
 DCM_CWD=${JF[3]}
 
-# dcm_same_file <path> <root> <normalised path> <normalised target> -- B-41: is <path> another NAME for
-# <root>/CLAUDE.md (a symlinked folder, a symlinked file, a hard link)? The normaliser compares text and cannot see
-# that, so the filesystem is asked (-ef: same device and inode; a bash builtin, no spawn). With no CLAUDE.md there
-# yet, the same name in the same folder is the file about to be created. <path> is not normalised: `..` after a
-# link means the link target's parent.
+# dcm_same_file <path> <root> <normalised path> <normalised target> -- B-41: is <path> the root CLAUDE.md under
+# another name? The normaliser compares text and cannot see a symlink, so the filesystem is asked (-ef, a bash
+# builtin). First the same name in the same folder (the file need not exist), then a symlink to the file itself.
+# When CLAUDE.md is itself the link, the file behind it stays editable: a sync replaces the link, not that file.
+# Not seen: a hard link under another name, a symlink to a CLAUDE.md that does not exist yet, a relative symlink
+# when the hook runs outside the payload cwd, and under Codex `..` after a linked folder (its paths arrive collapsed).
 dcm_same_file() {
-  [ "$1" -ef "$2/CLAUDE.md" ] && return 0
-  [ ! -e "$2/CLAUDE.md" ] && [ "${3##*/}" = "${4##*/}" ] && [ "${1%/*}" -ef "$2" ]
+  [ "${3##*/}" = "${4##*/}" ] && [ "${1%/*}" -ef "$2" ] && return 0
+  [ ! -L "$2/CLAUDE.md" ] && [ "$1" -ef "$2/CLAUDE.md" ]
 }
 
 # dcm_manifest_deny <normalised root> -- the manifest half of the rule, shared

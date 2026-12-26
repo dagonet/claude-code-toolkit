@@ -7115,13 +7115,23 @@ if [ -L "$DCMLNK/repo" ]; then
   check "(B-41) allow: through a linked folder under manifest v3" "$DCM" 0 \
     "$(mkjson_dcm_raw Edit file_path "$DCMLNK/v3/CLAUDE.md" "$DCMREPO_V3")"
   check "codex: deny-claude-md-writes CLAUDE.md through a linked folder (as B-41 Edit)" "$DCM" 2 \
-    "$(mkjson_cxpatch "$DCMLN" "*** Update File: $DCMLNK/repo/CLAUDE.md\\n@@\\n-a\\n+b")"
+    "$(mkjson_cxpatch "$DCMLN" "*** Update File: $(jesc "$(natpath "$DCMLNK/repo/CLAUDE.md")")\\n@@\\n-a\\n+b")"
   check "codex: deny-claude-md-writes AGENTS.md linked to CLAUDE.md (as B-41 Edit)" "$DCM" 2 \
     "$(mkjson_cxpatch "$DCMLN" '*** Update File: AGENTS.md\n@@\n-a\n+b')"
   check "codex: deny-claude-md-writes allows a linked folder's nested CLAUDE.md (as B-41 Edit)" "$DCM" 0 \
-    "$(mkjson_cxpatch "$DCMLN" "*** Update File: $DCMLNK/docs/CLAUDE.md\\n@@\\n-a\\n+b")"
+    "$(mkjson_cxpatch "$DCMLN" "*** Update File: $(jesc "$(natpath "$DCMLNK/docs/CLAUDE.md")")\\n@@\\n-a\\n+b")"
+  # the other way round: CLAUDE.md is the link and AGENTS.md the real file, which a sync never touches
+  DCMREV=$(mkrepo dcm-link-rev main); mkdir -p "$DCMREV/.claude"
+  printf '{"manifest_version":4}\n' > "$DCMREV/.claude/template-manifest.json"
+  echo x > "$DCMREV/AGENTS.md"; ln -s AGENTS.md "$DCMREV/CLAUDE.md"
+  check "(B-41) allow: AGENTS.md when CLAUDE.md is the link to it" "$DCM" 0 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMREV/AGENTS.md" "$DCMREV")"
+  check "codex: deny-claude-md-writes allows AGENTS.md when CLAUDE.md is the link to it (as B-41 Edit)" "$DCM" 0 \
+    "$(mkjson_cxpatch "$DCMREV" '*** Update File: AGENTS.md\n@@\n-a\n+b')"
+  check "(B-41) deny: CLAUDE.md that is itself a link" "$DCM" 2 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMREV/CLAUDE.md" "$DCMREV")"
 else
-  skip_host "(B-41) linked folders" "ln -s makes no symlink on this host" 12
+  skip_host "(B-41) linked folders" "ln -s makes no symlink on this host" 15
 fi
 
 # --- #24: a non-CLAUDE.md payload exits 0 with a PATH that has no
