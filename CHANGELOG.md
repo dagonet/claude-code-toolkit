@@ -17,6 +17,7 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 - Agents merge only with the GitHub MCP tool `merge_pull_request`. Every `gh` merge, every auto-merge and `--admin` are refused.
 - `AGENT_TEAM.md`: the merge protocol says who merges. A merge by an agent needs a review, also for T1.
 - The report check reads hand-backs: a report sent with `SubagentHandback` is judged like a text report. Coders and reviewers may be prompted differently than before.
+- The self-review counter counts the new refusals.
 
 ### Fixed
 - **B-41:** the rule that protects the root `CLAUDE.md` compared path text only. A write through a symlinked folder or file passed. It now asks the filesystem. `AGENTS.md` stays editable under Codex when `CLAUDE.md` links to it.
@@ -33,8 +34,9 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 
 ### Downstream migration
 **Agents that merge today stop until you type `/cct:merges on` once. `gh` merges by agents end for good.**
-1. Update the plugin and every `@dagonet` plugin you use, then restart every session.
-2. Run `/cct:sync-template` in each project: `AGENT_TEAM.md` and `.claude/settings.json` changed.
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.4.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project: `AGENT_TEAM.md` and `.claude/settings.json` changed. You merge that sync pull request yourself.
 3. Add `Edit(~/.claude/cct/**)` to `permissions.deny` in `~/.claude/settings.json`, as in the reference.
 4. Sign in to `gh` (`gh auth status`). If `origin/HEAD` is missing, run `git remote set-head origin -a`.
 5. In a terminal session in the project, type `/cct:merges on`.

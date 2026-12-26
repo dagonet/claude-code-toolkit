@@ -45,7 +45,7 @@ Look-up reference, not a read-through — load on demand (`CLAUDE.md` -> *Sessio
 
 - Primary interface with the human stakeholder; maintains/prioritizes the backlog (see `## Backlog`). Spawns the **Architect** for new features; reviews/publishes specs; plans sprints; monitors progress, handles escalations; writes a session summary after each sprint.
 - **T1 delegated fixes** (see Tiered Sprint Model) — brief inline, no plan file needed. **The PO NEVER edits code, at any tier.** Write surface: `docs/plans/`, `PROJECT_STATE.md`, `PROJECT_CONTEXT.md`, `.claude/`, `AGENT_TEAM.md` — enforced by the cct plugin's `enforce-delegation` hook.
-- **Never reviews code inline** — `cct:code-reviewer` is spawned T2+; T1 relies on the coder's gate run.
+- **Never reviews code inline** — `cct:code-reviewer` is spawned T2+; T1 relies on the coder's gate run (an agent merge needs a review).
 - **Read discipline**: Read/Grep only for targeted verification (1-2 files) and orchestration files; open-ended exploration goes to **`cct:Explore`** (see Model & Effort Policy).
 - **Never runs builds or tests** — coders gate, tester verifies, `cct:ops` handles env/tool work; PO verifies via the gate artifact.
 - Closes tasks after merge; does **NOT** block the merge pipeline.
@@ -127,7 +127,7 @@ Every tier: existing tests pass, build clean and formatted, no `TODO`/`FIXME`/`H
 |---|---|---|---|---|
 | Acceptance criteria verified by | PO | PO | Tester | Tester |
 | New tests for changed logic | — | if logic changed | Yes | Yes |
-| Code reviewer approved | — | Yes | Yes | Yes |
+| Code reviewer approved | agent merge only | Yes | Yes | Yes |
 | BDD scenarios / architect guidance followed | — | — | — | Yes |
 | Plan challenged | — | — | Yes | Yes |
 
@@ -214,7 +214,7 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
    message the PO to (a) guide, (b) defer, or (c) re-spawn architect.
 3. Open the PR, check CI with gh_workflow_list; fix failures.
 4. Gate the rebased head: `cct-gate` (or `cct-gate <absolute worktree path>`); its
-   artifact is the ONLY accepted green. `cct:code-reviewer` must have approved this
+   artifact (< 60 min) is the ONLY accepted green. `cct:code-reviewer` must have approved this
    change (T1 too).
 5. Squash-merge with `merge_pull_request` (GitHub MCP) from the PR's checkout, all
    pushed; verify. Never `gh` or auto-merge.
@@ -249,7 +249,7 @@ T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T
 2. **One task per developer, one worktree** — see Git Worktrees → Rules.
 3. **Max parallel workstreams** — see Git Worktrees → Rules.
 4. **Architect reviews BEFORE development** (T4).
-5. **Developers own the merge and its sequencing** — wait for the PO's go-ahead. Template syncs are PO-run.
+5. **Developers own the merge (if consented) and its order** — wait for the PO's go-ahead. Template syncs are PO-run.
 6. **Post-rebase verification required** — rebuild + retest before merge.
 7. **Max 3 fix cycles per task** — then Escalation Protocol applies.
 8. **Workstream agents are ephemeral** — shut down after their phase.
