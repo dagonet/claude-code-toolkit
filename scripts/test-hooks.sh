@@ -18,6 +18,15 @@
 
 set -u
 
+# TEST_HOOKS_JOBS above 1 runs the `#@part` ranges side by side and ends here
+# (scripts/lib/test-hooks-parallel.sh). Before the unsets below: under
+# run-gate.sh, RUN_GATE_ACTIVE picks the parallel default.
+if [ -z "${TEST_HOOKS_PART:-}" ]; then
+  . "$(dirname "$0")/lib/test-hooks-parallel.sh"
+  HP_JOBS=$(hp_jobs)
+  if [ "$HP_JOBS" -gt 1 ]; then hp_run "$0" "$HP_JOBS"; exit $?; fi
+fi
+
 # Environment leak, found the first time this repo ran its own **Gate** (v2.2.5).
 # run-gate.sh exports RUN_GATE_ACTIVE=1 before running the gate command, so
 # every fixture below that nests run-gate.sh in a throwaway repo inherits it
@@ -436,6 +445,130 @@ floor_model() { # <rc> <stdout file> <stderr file> -> the model hooks/model-floo
   else echo "rc=$1"; fi
 }
 
+# ---------------------------------------------------------------------------
+# PREAMBLE, part two: fixtures and helpers that more than one `#@part` uses.
+# No assertion here. A part sees only the preamble and its own range.
+# ---------------------------------------------------------------------------
+unset CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE
+MAINREPO=$(mkrepo pushmain main)
+FEATREPO=$(mkrepo pushfeat feature/x)
+# A repo whose path contains a space: the segment splitter strips quotes, so
+# `git -C "…/a b" push` must still be recognised (fail closed), not slip through.
+SPACEREPO=$(mkrepo 'push main repo' main)
+SPACEFEAT=$(mkrepo 'push feat repo' feature/x)
+OKREPO=$(mkrepo commitok main)
+BADREPO=$(mkrepo commitbad main)
+printf '# ctx\n\n- **Test**: `true`\n' > "$OKREPO/PROJECT_CONTEXT.md"
+printf '# ctx\n\n- **Test**: `false`\n' > "$BADREPO/PROJECT_CONTEXT.md"
+BOM=$(printf '\357\273\277')
+NORUNGATE="$TMPROOT/norungate"
+mkdir -p "$NORUNGATE/lib"
+cp "$ROOT/hooks/pre-commit-test.sh" "$NORUNGATE/"
+cp "$ROOT/hooks/lib/git-cmd.sh" "$ROOT/hooks/lib/json.sh" "$NORUNGATE/lib/"
+GATEREPO=$(mkrepo gatemain main)
+GATEFEAT=$(mkrepo gatefeat feature/y)
+for d in "$GATEREPO" "$GATEFEAT"; do
+  printf '# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n' > "$d/PROJECT_CONTEXT.md"
+done
+writeartifact() { # <repo> <sha> -- v4.0.1 (item 17): one last-pass.<sha>.json
+  # per call, named after the sha it claims (the filename a real run-gate.sh
+  # would use), in the shared gate directory. Clears any other last-pass.*.json
+  # left by an earlier call in this same repo first, so a "stale sha" write
+  # cannot be blessed by a leftover fresh one from an earlier assertion in the
+  # same test.
+  mkdir -p "$(gatedir "$1")"
+  rm -f "$(gatedir "$1")"/last-pass.*.json 2>/dev/null
+  printf '{"sha":"%s"}\n' "$2" > "$(gatepassfile "$1" "$2")"
+}
+A6CTX='# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n'
+A6MAIN=$(mkrepo a6main main)
+printf '%b' "$A6CTX" > "$A6MAIN/PROJECT_CONTEXT.md"
+git -C "$A6MAIN" branch feature/x >/dev/null 2>&1
+
+A6ORIGIN=$(mkrepo a6origin main)
+a6clone() { # <name> -> a clone of A6ORIGIN with a **Gate** field
+  git clone -q "$A6ORIGIN" "$TMPROOT/$1" >/dev/null 2>&1
+  git -C "$TMPROOT/$1" config user.email t@t.t
+  git -C "$TMPROOT/$1" config user.name t
+  git -C "$TMPROOT/$1" config commit.gpgsign false
+  printf '%b' "$A6CTX" > "$TMPROOT/$1/PROJECT_CONTEXT.md"
+  printf '%s\n' "$TMPROOT/$1"
+}
+A6CLONE=$(a6clone a6clone)
+echo more > "$A6ORIGIN/next.txt"
+git -C "$A6ORIGIN" add next.txt >/dev/null 2>&1
+git -C "$A6ORIGIN" commit -q -m next >/dev/null 2>&1
+git -C "$A6CLONE" fetch -q origin >/dev/null 2>&1
+git -C "$A6CLONE" branch feature/x >/dev/null 2>&1
+# The diverged twin: a local commit on `main` that the upstream does not have,
+# so the same `git merge origin/main` would create a merge commit.
+A6DIV=$(a6clone a6div)
+git -C "$A6DIV" reset -q --hard HEAD~1 >/dev/null 2>&1
+echo local > "$A6DIV/local.txt"
+git -C "$A6DIV" add local.txt >/dev/null 2>&1
+git -C "$A6DIV" commit -q -m local >/dev/null 2>&1
+# The negative arm for every A6 rule: the same shapes on a feature branch.
+A6FEATCO=$(a6clone a6featco)
+git -C "$A6FEATCO" checkout -q -b feature/co >/dev/null 2>&1
+# v3.0.2 (finding 54): the two dishonest-upstream twins. The gate reads CONFIG,
+# not the ref, so `branch.main.merge` pointing at a branch that does not exist
+# locally is exactly the state being modelled — a re-pointed upstream.
+A6ROGUEUP=$(a6clone a6rogueup)
+git -C "$A6ROGUEUP" config branch.main.merge refs/heads/rogue
+A6NOUP=$(a6clone a6noup)
+git -C "$A6NOUP" config --unset branch.main.remote >/dev/null 2>&1
+git -C "$A6NOUP" config --unset branch.main.merge >/dev/null 2>&1
+PROJCWD="G:/git/retroproj"
+CONTRACT_OK='All done.
+
+## Gate Results
+GATE PASS abc1234
+
+## Spec Compliance
+1. DONE'
+CT_STR="$TMPROOT/contract-string.jsonl"
+trow_str "$CONTRACT_OK" > "$CT_STR"
+BASHABS=$(command -v bash)
+PATHDIR_TOOLS="sh bash git grep sed tr head tail cut cat wc stat date mktemp
+dirname basename sort uniq mkdir rm ls awk env find touch cp expr"
+mkpathdir() { # <name> [extra-tool ...] -> prints dir
+  pd="$TMPROOT/path-$1"; shift
+  mkdir -p "$pd"
+  mpd_missing=""
+  for t in $PATHDIR_TOOLS "$@"; do
+    r=$(command -v "$t" 2>/dev/null) || r=""
+    if [ -z "$r" ]; then mpd_missing="$mpd_missing $t"; continue; fi
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$r" > "$pd/$t"
+    chmod +x "$pd/$t"
+  done
+  # mkpathdir runs inside `$(...)`, so a counter bumped here dies with the
+  # subshell. The marker is read back in the main shell below.
+  [ -n "$mpd_missing" ] && printf '%s\n' "$mpd_missing" >> "$TMPROOT/pathdir-missing"
+  printf '%s\n' "$pd"
+}
+mkjson_read() { # <file_path> <cwd>
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"},"cwd":"%s"}\n' \
+    "$(jesc "$1")" "$(jesc "$2")"
+}
+DCMREPO=$(mkrepo dcm-v4 main)
+mkdir -p "$DCMREPO/.claude" "$DCMREPO/docs"
+printf '{"manifest_version":4}\n' > "$DCMREPO/.claude/template-manifest.json"
+
+DCMREPO_V3=$(mkrepo dcm-v3 main)
+mkdir -p "$DCMREPO_V3/.claude"
+printf '{"manifest_version":3}\n' > "$DCMREPO_V3/.claude/template-manifest.json"
+
+DCMREPO_NOMAN=$(mkrepo dcm-noman main)
+
+DCMREPO_BAD=$(mkrepo dcm-badmanifest main)
+mkdir -p "$DCMREPO_BAD/.claude"
+printf 'not json at all' > "$DCMREPO_BAD/.claude/template-manifest.json"
+mkjson_cxpatch() { # <cwd> <patch body, JSON-escaped> [tool_name] [extra members, leading comma]
+  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}\n' \
+    "$(jesc "$(natpath "$1")")" "${3:-apply_patch}" "$2" "${4:-}"
+}
+
+#@part 1
 # ===========================================================================
 # payload builder self-check -- FIRST, before any fixture depends on it.
 #
@@ -486,12 +619,6 @@ fi
 # no-push-main.sh
 # ===========================================================================
 echo "=== hooks/no-push-main.sh ==="
-MAINREPO=$(mkrepo pushmain main)
-FEATREPO=$(mkrepo pushfeat feature/x)
-# A repo whose path contains a space: the segment splitter strips quotes, so
-# `git -C "…/a b" push` must still be recognised (fail closed), not slip through.
-SPACEREPO=$(mkrepo 'push main repo' main)
-SPACEFEAT=$(mkrepo 'push feat repo' feature/x)
 H=hooks/no-push-main.sh
 
 # must BLOCK (exit 2)
@@ -678,11 +805,7 @@ rm -f "$MAINREPO/.claude/git-guard-off"
 # ===========================================================================
 echo
 echo "=== hooks/pre-commit-test.sh ==="
-OKREPO=$(mkrepo commitok main)
-BADREPO=$(mkrepo commitbad main)
 BARE=$(mkrepo commitbare main)
-printf '# ctx\n\n- **Test**: `true`\n' > "$OKREPO/PROJECT_CONTEXT.md"
-printf '# ctx\n\n- **Test**: `false`\n' > "$BADREPO/PROJECT_CONTEXT.md"
 H=hooks/pre-commit-test.sh
 
 check "commit with passing tests"        "$H" 0 "$(mkjson Bash 'git commit -m "x"' "$OKREPO")"
@@ -838,7 +961,6 @@ check_msg "no PROJECT_CONTEXT warns too" "$ROOT/hooks/pre-commit-test.sh" 0 \
 #     command-not-found, also nonzero, also a block. The `true` arms carry the
 #     discrimination, and their exit 0 is shared with the pre-fix fail-open --
 #     so the ABSENCE of the WARN is the assertion that means "field was read".
-BOM=$(printf '\357\273\277')
 NOFIELD_WARN="WARN: pre-commit-test: no Test/Gate command in PROJECT_CONTEXT.md"
 BOM_L1_OK=$(mkrepo bom-l1-ok main)
 BOM_L2_OK=$(mkrepo bom-l2-ok main)
@@ -1020,10 +1142,6 @@ expect "(R2-3) relative \$0: run-gate.sh actually ran (artifact written)" \
   "1" "$(ls "$(gatedir "$RELCHECK")"/last-pass.*.json 2>/dev/null | grep -c .)"
 
 # (c) no run-gate.sh next to the hook: existing Gate/Test eval path unchanged
-NORUNGATE="$TMPROOT/norungate"
-mkdir -p "$NORUNGATE/lib"
-cp "$ROOT/hooks/pre-commit-test.sh" "$NORUNGATE/"
-cp "$ROOT/hooks/lib/git-cmd.sh" "$ROOT/hooks/lib/json.sh" "$NORUNGATE/lib/"
 check_msg "(c) no run-gate.sh: Gate command evaluated directly" "$NORUNGATE/pre-commit-test.sh" 2 \
   "$(mkjson Bash 'git commit -m x' "$GATEONLYBAD")" \
   "BLOCKED: 'false' failed"
@@ -1253,24 +1371,9 @@ fi
 # ===========================================================================
 echo
 echo "=== hooks/gate-before-merge.sh ==="
-GATEREPO=$(mkrepo gatemain main)
-GATEFEAT=$(mkrepo gatefeat feature/y)
-for d in "$GATEREPO" "$GATEFEAT"; do
-  printf '# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n' > "$d/PROJECT_CONTEXT.md"
-done
 NOGATE=$(mkrepo gatenone main)
 H=hooks/gate-before-merge.sh
 
-writeartifact() { # <repo> <sha> -- v4.0.1 (item 17): one last-pass.<sha>.json
-  # per call, named after the sha it claims (the filename a real run-gate.sh
-  # would use), in the shared gate directory. Clears any other last-pass.*.json
-  # left by an earlier call in this same repo first, so a "stale sha" write
-  # cannot be blessed by a leftover fresh one from an earlier assertion in the
-  # same test.
-  mkdir -p "$(gatedir "$1")"
-  rm -f "$(gatedir "$1")"/last-pass.*.json 2>/dev/null
-  printf '{"sha":"%s"}\n' "$2" > "$(gatepassfile "$1" "$2")"
-}
 
 # --- Bash branch: merge-shaped commands need a fresh artifact
 check "gh pr merge without artifact"     "$H" 2 "$(mkjson Bash 'gh pr merge 5 --squash --delete-branch' "$GATEFEAT")"
@@ -1444,44 +1547,6 @@ writeartifact "$GATEFEAT" "$FEATSHA"
 # and the clone's `main` is then behind `origin/main` — the exact routine state
 # the ancestry rule would have blocked.
 # ===========================================================================
-A6CTX='# ctx\n\n- **Gate**: `bash hooks/run-gate.sh`\n'
-A6MAIN=$(mkrepo a6main main)
-printf '%b' "$A6CTX" > "$A6MAIN/PROJECT_CONTEXT.md"
-git -C "$A6MAIN" branch feature/x >/dev/null 2>&1
-
-A6ORIGIN=$(mkrepo a6origin main)
-a6clone() { # <name> -> a clone of A6ORIGIN with a **Gate** field
-  git clone -q "$A6ORIGIN" "$TMPROOT/$1" >/dev/null 2>&1
-  git -C "$TMPROOT/$1" config user.email t@t.t
-  git -C "$TMPROOT/$1" config user.name t
-  git -C "$TMPROOT/$1" config commit.gpgsign false
-  printf '%b' "$A6CTX" > "$TMPROOT/$1/PROJECT_CONTEXT.md"
-  printf '%s\n' "$TMPROOT/$1"
-}
-A6CLONE=$(a6clone a6clone)
-echo more > "$A6ORIGIN/next.txt"
-git -C "$A6ORIGIN" add next.txt >/dev/null 2>&1
-git -C "$A6ORIGIN" commit -q -m next >/dev/null 2>&1
-git -C "$A6CLONE" fetch -q origin >/dev/null 2>&1
-git -C "$A6CLONE" branch feature/x >/dev/null 2>&1
-# The diverged twin: a local commit on `main` that the upstream does not have,
-# so the same `git merge origin/main` would create a merge commit.
-A6DIV=$(a6clone a6div)
-git -C "$A6DIV" reset -q --hard HEAD~1 >/dev/null 2>&1
-echo local > "$A6DIV/local.txt"
-git -C "$A6DIV" add local.txt >/dev/null 2>&1
-git -C "$A6DIV" commit -q -m local >/dev/null 2>&1
-# The negative arm for every A6 rule: the same shapes on a feature branch.
-A6FEATCO=$(a6clone a6featco)
-git -C "$A6FEATCO" checkout -q -b feature/co >/dev/null 2>&1
-# v3.0.2 (finding 54): the two dishonest-upstream twins. The gate reads CONFIG,
-# not the ref, so `branch.main.merge` pointing at a branch that does not exist
-# locally is exactly the state being modelled — a re-pointed upstream.
-A6ROGUEUP=$(a6clone a6rogueup)
-git -C "$A6ROGUEUP" config branch.main.merge refs/heads/rogue
-A6NOUP=$(a6clone a6noup)
-git -C "$A6NOUP" config --unset branch.main.remote >/dev/null 2>&1
-git -C "$A6NOUP" config --unset branch.main.merge >/dev/null 2>&1
 
 # ---------------------------------------------------------------------------
 # v3.0.1 item 1 — `git merge --abort|--continue|--quit` are EXEMPT.
@@ -2054,6 +2119,10 @@ for a6csub in merge pull push; do
   fi
 done
 
+#@part 2
+H=hooks/gate-before-merge.sh
+git -C "$A6CLONE" branch feature/y >/dev/null 2>&1
+git -C "$A6FEATCO" branch feature/y >/dev/null 2>&1
 # ---------------------------------------------------------------------------
 # v3.0.3 FINDING 62 — ONE COMMON GLOBAL SKIPPED ALL THREE GIT GATES.
 #
@@ -3485,6 +3554,8 @@ check "#8 verb only inside a # comment: allowed"     "$GBM" 0 "$(mkjson Bash "ba
 check "#8 \${BR#refs/heads/} mid-line, real push after ;: gated"  "$GBM" 2 "$(mkjson Bash "bash $S8/param-expansion.sh" "$GATEFEAT")"
 check "#8 order: comment \\<LF> then push is gated"  "$GBM" 2 "$(mkjson Bash "bash $S8/comment-then-continued-push.sh" "$GATEFEAT")"
 
+#@part 3
+H=hooks/gate-before-merge.sh
 # ===========================================================================
 # Task 2.7 -- `**Gate-checked branches**:` (companion spec). A session branch
 # (MM-Agent's `m113-session-*`) may declare itself artifact-checked on MERGE
@@ -4772,7 +4843,6 @@ echo
 echo "=== hooks/retro-ledger.sh + hooks/retro-brief.sh ==="
 
 RETROHOME="$TMPROOT/retrohome"
-PROJCWD="G:/git/retroproj"
 SLUGDIR="$RETROHOME/.claude/projects/G--git-retroproj/memory"
 
 # A subagent transcript with (a) a dead-tool tool_result and (b) a hook block.
@@ -5093,13 +5163,6 @@ mkdir -p "$CONTRACT_PROJ/.claude/agents"
   echo 'Reviewer agent body.'
 } > "$CONTRACT_PROJ/.claude/agents/code-reviewer.md"
 
-CONTRACT_OK='All done.
-
-## Gate Results
-GATE PASS abc1234
-
-## Spec Compliance
-1. DONE'
 
 # <label> <tmpdir> <agent_type> <agent_id> <transcript> <want_exit> <needle|"">
 # The TMPDIR is a PARAMETER, deliberately unlike check_msg's fresh-per-case
@@ -5131,8 +5194,6 @@ CT_ARR="$TMPROOT/contract-array.jsonl"
 trow_text "$CONTRACT_OK" > "$CT_ARR"
 ctr "coder: array-shaped report passes" "$TMPROOT/ct1" coder a-arr "$CT_ARR" 0
 
-CT_STR="$TMPROOT/contract-string.jsonl"
-trow_str "$CONTRACT_OK" > "$CT_STR"
 ctr "coder: STRING-shaped report passes" "$TMPROOT/ct2" coder a-str "$CT_STR" 0
 
 # --- 2. the reported shape: a non-compliant ARRAY turn earlier in the run,
@@ -5991,7 +6052,6 @@ fi
 echo
 echo "=== no-JSON-parser fixtures (hooks/lib/json.sh) ==="
 
-BASHABS=$(command -v bash)
 
 # The MINIMUM tool set a stub PATH must carry. It was under-specified in the
 # silent direction: a tool `command -v` could not find was skipped, the stub was
@@ -6003,23 +6063,6 @@ BASHABS=$(command -v bash)
 # builds an incomplete environment and reports the result as a test failure is
 # the same "fails by reporting something other than the failure" shape this
 # release exists to stop, so the gap is now LOUD.
-PATHDIR_TOOLS="sh bash git grep sed tr head tail cut cat wc stat date mktemp
-dirname basename sort uniq mkdir rm ls awk env find touch cp expr"
-mkpathdir() { # <name> [extra-tool ...] -> prints dir
-  pd="$TMPROOT/path-$1"; shift
-  mkdir -p "$pd"
-  mpd_missing=""
-  for t in $PATHDIR_TOOLS "$@"; do
-    r=$(command -v "$t" 2>/dev/null) || r=""
-    if [ -z "$r" ]; then mpd_missing="$mpd_missing $t"; continue; fi
-    printf '#!/bin/sh\nexec "%s" "$@"\n' "$r" > "$pd/$t"
-    chmod +x "$pd/$t"
-  done
-  # mkpathdir runs inside `$(...)`, so a counter bumped here dies with the
-  # subshell. The marker is read back in the main shell below.
-  [ -n "$mpd_missing" ] && printf '%s\n' "$mpd_missing" >> "$TMPROOT/pathdir-missing"
-  printf '%s\n' "$pd"
-}
 
 # A hook that cannot enforce warns only ONCE per hook per TMPDIR (see
 # json_warn_once), so every case gets a fresh TMPDIR — otherwise the second
@@ -6469,6 +6512,11 @@ else
 skip "broken node + python3 cases" "no python3 on this host" 3
 fi
 
+#@part 4
+H=plugins/cct-guards/hooks/read-size-gate.sh
+# The state the range above leaves in A6FEATCO (a branch and a fresh artifact): MC_CWD rows rely on it.
+git -C "$A6FEATCO" branch feature/y >/dev/null 2>&1
+writeartifact "$A6FEATCO" "$(git -C "$A6FEATCO" rev-parse HEAD)"
 # ===========================================================================
 # v2.2.0 PR15 (B): the optional **Protected branches**: PROJECT_CONTEXT.md field
 # ===========================================================================
@@ -6849,10 +6897,6 @@ check "(PCT8) control: a real Test still runs and blocks" "$PCT8" 2 "$(mkjson Ba
 # as 0 puts the boundary on the record as a decision instead of leaving it to be
 # rediscovered as a hole.
 DSR=hooks/deny-secret-reads.sh
-mkjson_read() { # <file_path> <cwd>
-  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"%s"},"cwd":"%s"}\n' \
-    "$(jesc "$1")" "$(jesc "$2")"
-}
 DSRCWD="$TMPROOT"
 for p in '.env' '/p/.env.local' '/p/.env.production' '/x/.env.staging'; do
   check "(DSR) Read $p denied"                "$DSR" 2 "$(mkjson_read "$p" "$DSRCWD")"
@@ -7044,19 +7088,6 @@ mkjson_dcm_bypass() { # <tool_name> <field> <path> <cwd>
     "$(jesc "$1")" "$2" "$(jesc "$(natpath "$3")")" "$(jesc "$4")"
 }
 
-DCMREPO=$(mkrepo dcm-v4 main)
-mkdir -p "$DCMREPO/.claude" "$DCMREPO/docs"
-printf '{"manifest_version":4}\n' > "$DCMREPO/.claude/template-manifest.json"
-
-DCMREPO_V3=$(mkrepo dcm-v3 main)
-mkdir -p "$DCMREPO_V3/.claude"
-printf '{"manifest_version":3}\n' > "$DCMREPO_V3/.claude/template-manifest.json"
-
-DCMREPO_NOMAN=$(mkrepo dcm-noman main)
-
-DCMREPO_BAD=$(mkrepo dcm-badmanifest main)
-mkdir -p "$DCMREPO_BAD/.claude"
-printf 'not json at all' > "$DCMREPO_BAD/.claude/template-manifest.json"
 
 # --- deny: the four editing tools, all under a v4 manifest ------------------
 check "(DCM) deny Edit CLAUDE.md under v4 manifest"          "$DCM" 2 \
@@ -7138,10 +7169,6 @@ case "$out" in *'"permissionDecision":"deny"'*) got=deny ;; *) got=pass ;; esac
 expect "(R-L) v3: enforce-delegation also allows (both hooks agree)" "pass" "$got"
 
 # ---- Codex apply_patch rows: each asserts the verdict of the Claude row for the same file.
-mkjson_cxpatch() { # <cwd> <patch body, JSON-escaped> [tool_name] [extra members, leading comma]
-  printf '{"session_id":"s","turn_id":"t","transcript_path":"/home/u/.codex/sessions/2026/12/19/rollout-2026-12-19T16-38-27-abc.jsonl","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"command":"*** Begin Patch\\n%s\\n*** End Patch"}%s}\n' \
-    "$(jesc "$(natpath "$1")")" "${3:-apply_patch}" "$2" "${4:-}"
-}
 check "codex: deny-claude-md-writes Update CLAUDE.md under v4 (as Edit)" "$DCM" 2 \
   "$(mkjson_cxpatch "$DCMREPO" '*** Update File: CLAUDE.md\n@@\n-a\n+b')"
 check "codex: deny-claude-md-writes third of three files is CLAUDE.md" "$DCM" 2 \
@@ -7958,6 +7985,8 @@ check "(GUARD) -c a=b -C garbage1 -C garbage2 merge -- fires via unresolved -C" 
 check "(GUARD) bare merge, unprotected" "$GRD_H" 0 \
   "$(mkjson Bash 'git merge feature/y' "$GATEFEAT")"
 
+#@part 5
+H=hooks/no-push-main.sh
 # ===========================================================================
 # fix wave B / I3: every git gate must refuse (or, for post-edit-build, at
 # least report) when hooks/lib/git-cmd.sh is present but CORRUPT (empty or a
@@ -9142,6 +9171,8 @@ b1c "ok: single-quoted pattern with \$ and >" 0 "cd /w/proj && ls && grep -rn 'x
 b1c "ref: empty cwd"                     2 "cd /w/proj && grep -n x a.txt && sed -n 10,40p b.txt" ""
 # ---- end v4.3.0 B1
 
+#@part 6
+H=hooks/no-push-main.sh
 # ---- v4.3.0 C1: model-floor gives a model-less spawn the project default ----
 # Spec Part C + S-19/S-20/S-21. PreToolUse(Agent): a spawn with no explicit
 # model whose agent type has no model of its own is REFUSED (v7.2.0, B-28): exit 2,
@@ -9808,6 +9839,8 @@ check_msg "G3 T3b-4 no-push-main: pushd sub; dirs -c; popd; bash bare.sh" "$ROOT
 check_msg "G3 S-3c: cd sub; bash ../bare.sh is refused (T3c-1: the script is found under the cd target and scanned)" "$ROOT/hooks/no-push-main.sh" 2 "$(mkjson Bash 'cd sub; bash ../bare.sh' "$G3R")" "a directory change in a command with push"
 # ---- end v4.3.1 G3
 
+#@part 7
+H=hooks/no-push-main.sh
 # ---- v4.3.1 G6: a commit from a subdirectory runs the repository's Test ----
 # S-3c: the old cwd tracker is gone; a gated command may change directory only as ONE leading `cd <absolute existing dir> &&`.
 # Rows that used to resolve a relative / chained / pushd cd now EXPECT the refusal (marked "S-3c: refused"); the positives are re-targeted to the allowed form.
@@ -10365,6 +10398,8 @@ check_msg "v5.1.1 typed dollar-quote + git script is still refused" "$ROOT/hooks
   "$(mkjson Bash "bash dq.sh" "$V511D")" "use plain quotes"
 # ---- end v5.1.1 (#14)
 
+#@part 8
+H=hooks/no-push-main.sh
 # ---- v4.4.0 J-DIFF: with Jev off, model-floor makes the same decisions as the base release ----
 # Spec D1: "zero footprint when off". From v4.4.0 model-floor.sh sources its
 # resolution from lib/agent-model.sh (shared with the Jev router). With no Jev
@@ -11294,6 +11329,8 @@ else
 fi
 # ---- end v4.4.0 C3
 
+#@part 9
+H=hooks/no-push-main.sh
 # ---- v4.4.0 C4: builtin early exits in the fail-open hooks (deny-hang-shapes, bash-output-guard) ----
 # deny-hang-shapes: every refusal needs `<<` (shape 1), `sleep` (shape 2) or a leading `cd`
 # (shape 3) in the command after continuation joining; a backslash may hide one across a
@@ -14046,6 +14083,8 @@ else
 fi
 # ---- end v6.1 S3
 
+#@part 10
+H=hooks/no-push-main.sh
 # ---- v7.0.0 model ladder: hooks/agent-result-notes.sh -- the "Step-up:" note (stdout asserted, every case exits 0).
 # PostToolUse(Agent): the report is tool_response.content (an array of text blocks), the model that ran is
 # tool_response.resolvedModel, else tool_input.model, else the agent file's own (cct:coder is `sonnet`).
@@ -16147,6 +16186,19 @@ else
 fi
 # ---- end codex-setup
 
+#@part end
+# A part of a parallel run hands its tally to the runner. The stub-PATH marker
+# (see mkpathdir) is read back by a row in one part only, so each part checks it.
+if [ -n "${TEST_HOOKS_PART:-}" ]; then
+  if [ -f "$TMPROOT/pathdir-missing" ]; then
+    printf 'FAIL  %-42s (missing:%s)\n' "stub PATH minimum tool set, part $TEST_HOOKS_PART" \
+      "$(tr '\n' ' ' < "$TMPROOT/pathdir-missing" | tr -s ' ')"
+    fail=$((fail + 1))
+  fi
+  echo "$pass $fail $skipped" > "$TEST_HOOKS_TALLY"
+  [ "$fail" -eq 0 ] || exit 1
+  exit 0
+fi
 echo "----------------------------------------------------------------"
 # The total is printed so a wrong `skip <n>` count is visible immediately: it
 # is host-INDEPENDENT, while the three tallies are not.
