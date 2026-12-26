@@ -206,13 +206,74 @@ exit — is expressible with the variable that was already there.
 
 ## Backlog discipline (v7.0.0)
 
-Three hooks, one rule: every pull request names a backlog item. See the three rows at the end of the Hooks table in `docs/architecture.md`.
+A pull request names a backlog item, and you see the state at session start. The hooks are in the table in [`docs/architecture.md`](architecture.md#hooks). `**Task source**` picks the [place](templates.md#task-source-and-backlog-project).
 
-- **`hooks/backlog-item-check.sh`** refuses a PR that names no item, with a message starting `BLOCKED: backlog-item-check:` that names the fix. It reads `**Task source**` in the repo root's `PROJECT_CONTEXT.md` and fails closed on a missing or unknown value. To probe it, feed it a payload on stdin as `scripts/test-hooks.sh` does; never create a real PR to see whether it fires. The exempt shapes are a diff that touches only `PROJECT_STATE.md` (grooming), a commit in `<base>..HEAD` with the trailer `Item: none` in file mode, or a line exactly `Item: none` in the PR body in issue mode (the first PR after the update, sync PRs), and a `B-<n>` moved into `### Done`.
-- **Merge from the pull request's own checkout.** The merge check refuses any other commit. In issue mode the item check passes a merge, because the body is not available locally.
-- **`hooks/backlog-brief.sh`** prints one line at every session start: `backlog: <u> untriaged, <p> in progress, top: B-<n> <title>` in file mode, `backlog: <u> untriaged, <o> open` in issue mode. It is advisory, and it is silent (not broken) in a repo without `.claude/template-manifest.json` (the hook is project-class), with no `PROJECT_STATE.md` backlog or no `Task source`, and in issue mode when `gh` is missing, fails or times out.
-- **The follow-ups note** (`hooks/agent-result-notes.sh`) fires on a reviewer or tester report with a `Follow-ups:` block followed at once by a `- ` line; a blank line between the two breaks the block.
-- **Counters.** `scripts/self-review-count.py` counts `backlog_item_none` (commit and PR texts that carry an `Item: none` line; a lower bound, since `-F`/`--body-file` texts are not visible), `backlog_refusals` (`<mode>/<reason>`: the mode is read from the code path that prints the refusal, `file` or `issue`, and is `other` where a text can come from either mode or before the mode is known) and `followups` (reviewer or tester results with a non-empty block). Counts only; no refusal, commit or report text is stored.
+### The session line
+
+```
+goal: Win the title | 12 open, 2 in progress, 1 waiting | next: B-12 [p1] Pit stop rule | check: 3 without priority
+```
+
+| Part | Means |
+|---|---|
+| `goal:` | the item titled `Goal: ...` with priority 1. `none, ask the user to set one with /goal` when there is none |
+| `open`, `in progress`, `waiting` | unfinished items in each state. The goal is not counted |
+| `next:` | the open item with the highest priority from 1 to 3; equal ones by age, in a file by position. `none` if there is none |
+| `[p1]` | its priority. A `### Ranked` line without a tag ranks as 3 and shows no tag |
+| `check:` | shown only when something is wrong: items without a priority, more than 3 in progress, or one in progress untouched for 2 days |
+
+A title without a priority is never shown: anybody can open an issue. On GitHub a title holding `Goal:` without the label `goal` is shown as `(no goal label) ...`.
+
+| Instead of the line | Means | Do this |
+|---|---|---|
+| `a full page of open items or more` | 200 issues or 1000 tasks: counts would be wrong | close or drop items |
+| `PROJECT_STATE.md has no ### Untriaged/...` | the file lacks a subsection | add the three headings |
+| `open-brain project "x": no unfinished items` | nothing open, or the wrong name | check `**Backlog project**`, letter case too |
+| nothing | not a synced project, no `Task source`, or the place cannot be read | `gh auth status`, or `brain task list` |
+
+### Refusals of the item check
+
+The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merge check](#merge-consent-v740) first.
+
+| Refusal says | Place | Do this |
+|---|---|---|
+| no usable `Task source` | any | set one of the three values |
+| the PR body names no item | GitHub | add `Closes #12`, or a line `Item: none` |
+| names no open issue (merge) | GitHub | name an open issue in the body, or `Item: none` |
+| cannot read the issue (merge) | GitHub | `gh auth status`, retry, or merge yourself |
+| moves no backlog item | file | move the item into `### Done` in this pull request, or commit `Item: none` |
+| has no `## Backlog` with the subsections | file | add the three headings, commit `Item: none` |
+| no commit names its open-brain item | open-brain | add the trailer `Item: <id>`, or `Item: none` |
+| holds something that is not an item id | open-brain | one id per `Item:` line |
+| no open-brain item `<id>` in this project | open-brain | `brain task list`, name one that exists |
+| is finished | open-brain | name an unfinished item, or open a new one |
+| is the goal | open-brain | name the item the work belongs to |
+| cannot read the backlog, so a merge waits | open-brain | check `brain task list`, retry, or merge yourself |
+| no base branch, or does not exist locally | file, open-brain | `git remote set-head origin -a`, or `git fetch` |
+| checkout is on another branch, or push first | file, open-brain | run from the pushed branch of the pull request |
+| cannot read the diff, commits or trailers | file, open-brain | run from the pull request's own checkout |
+| `gh pr` must be one plain command, or `--body-file` | any | run `gh pr create --body-file F` alone |
+
+- **Item trailers** go in the last paragraph of a commit message.
+- **`Item: none`** is for trivial work and template syncs.
+- **A change to `PROJECT_STATE.md` only** needs no item (file).
+- **open-brain cannot be read on create:** the pull request is created, with a note that the item was not checked.
+
+### After the merge (open-brain)
+
+`hooks/backlog-finish.sh` sets the named items to `done`. It never blocks. If it says `backlog-finish: ...`, set the item yourself:
+
+```
+brain task set <full id> --status done
+```
+
+GitHub closes the issue through `Closes #12`. The file is updated by the pull request itself.
+
+### Other parts
+
+- **The follow-ups note** (`hooks/agent-result-notes.sh`) fires on a reviewer or tester report with a `Follow-ups:` line followed at once by a `- ` line.
+- **To probe the item check,** feed it a payload on stdin as `scripts/test-hooks.sh` does. Never create a real pull request to see whether it fires.
+- **Counters.** `scripts/self-review-count.py` counts `backlog_item_none` (a lower bound: body files are not visible), `followups`, and `backlog_refusals` as `<mode>/<reason>`, with mode `file`, `issue`, `brain` or `other`.
 
 ## Merge consent (v7.4.0)
 

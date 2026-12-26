@@ -1,5 +1,49 @@
 # Changelog
 
+## v7.5.0 — 2026-12-26
+
+Minor. The backlog follows your goal: type `/goal`, and the next task is the one that brings it closer. Backlog item: B-44. [Design](docs/plans/2026-12-26-backlog-goal-design.md) and [plan](docs/plans/2026-12-26-backlog-goal-plan.md).
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Template files changed, but no manifest, ownership or server rule did. The sync server needs no reinstall.
+
+### Added
+- **A third place for the backlog: `open-brain`,** beside GitHub issues and the project file. One set of rules: five states, priorities 1 to 5.
+- **The goal.** A typed `/goal <text>` tells the agent to record it, derive the items and sort them. [How it works](README.md#a-backlog-that-follows-your-goal).
+- **`hooks/backlog-finish.sh`:** after a merge, open-brain items are set to `done`.
+- **`hooks/lib/backlog.sh`:** one reader for all three places.
+- **`**Backlog project**`,** an optional field in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#task-source-and-backlog-project)).
+
+### Changed
+- **The session line** is the same for all three places: goal, items per state, next item, what is wrong. It replaces the untriaged counts ([fields](docs/verification.md#the-session-line)).
+- **The item check** knows open-brain: a trailer `Item: <id>`, for an existing, unfinished item.
+- **GitHub merges** are checked too: the body must name an open issue, or say `Item: none` ([refusals](docs/verification.md#refusals-of-the-item-check)).
+- `AGENT_TEAM.md`: new *Backlog* rules and mode table. `skills/sprint` follows them.
+- The follow-ups note asks for priority 4, unless an item brings the goal closer or is urgent.
+- The self-review counter counts the new refusals.
+
+### Known gaps
+- The project file is right only after a merge. It suits small projects.
+- An issue's author can still change the title of a labelled issue. It may then appear as the next item.
+- A typed `/goal` in Codex is not measured, so the goal note does not run there. `backlog-finish` does not run there either.
+- The time limit on `gh` and `brain` (`timeout`) cannot stop a child process that ignores it.
+- open-brain has no short number yet: name an item by its full id.
+
+### Downstream migration
+**Nothing moves by itself. Your items stay where they are.**
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.5.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project.
+3. GitHub projects: the labels are `goal`, `in progress`, `waiting`, and `priority:1`, `priority:2`, `priority:3`, `priority:4`, `priority:5`.
+   Agents create a missing label when an item first needs it. Until you label them, open issues count as without priority.
+
+**To change a project's place,** in three steps:
+1. Set `**Task source**` in `PROJECT_CONTEXT.md` (and `**Backlog project**` for open-brain, if the name differs).
+2. Move the open items by hand.
+3. Delete them in the old place.
+
+### Measured
+to be filled at release
+
 ## v7.4.0 — 2026-12-26
 
 Minor. Agents can now merge a pull request without you, in projects where you allow it. Backlog items: B-43, B-41. [Design](docs/plans/2026-12-26-merge-consent-design.md) and [plan](docs/plans/2026-12-26-merge-consent-plan.md).
