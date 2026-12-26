@@ -50,7 +50,7 @@ Load on demand, not as a read-through (`CLAUDE.md` -> *Session Bootstrap*). `PRO
 - **Never runs builds or tests** — coders gate, tester verifies, `cct:ops` handles env/tool work; PO verifies via the gate artifact.
 - Finishes items after merge; does **NOT** block the merge pipeline.
 - **Open Brain context mediation**: search before spawning, include findings, capture insights after (*Open Brain Context for Agents*).
-- **Keep `PROJECT_STATE.md` → `## Now` current** in both modes: goal, current step, next step, ≤ 1 KB; update it when the step changes. The plugin's `now-brief` hook re-shows it after compaction.
+- **Keep `PROJECT_STATE.md` → `## Now` current** in every mode: goal, current step, next step, ≤ 1 KB; update it when the step changes. The plugin's `now-brief` hook re-shows it after compaction.
 
 ## Model & Effort Policy
 
@@ -100,7 +100,7 @@ One backlog per project, in the place **Task source** names:
 - A line: `- B-<n> [p2] [in progress] [YYYY-MM-DD] <title>`. Tags are optional; the date is the last change; numbers are never reused.
 - A `### Ranked` line without `[p…]` counts as prioritised: its place is its rank.
 - `github-issues`: the PO creates a missing label when an item first needs it. Ask the user before you give a stranger's issue a priority.
-- `open-brain`: the PO creates and changes items (sub-agents cannot). Until short numbers ship, an item's name is its full id.
+- `open-brain`: the PO creates items; `brain task set <full id>` changes one. Until short numbers ship, an item's name is its full id.
 
 **Priority:**
 
@@ -114,13 +114,13 @@ Priority 1 to 3 items say in one line how they help the goal. Start no 4 or 5 on
 
 **Goal:**
 
-- The user sets it with `/goal`. Store it as one item `Goal: <their words>`; a new goal closes the old one.
+- The user sets it with `/goal`. Store it as one item `Goal: <their words>`, without a priority; a new goal closes the old one.
 - Then derive its items and sort the open ones again.
 - No goal: ask. Goal reached: report, suggest what is next, stop.
 
 **Staying right:**
 
-- Before picking the next task, groom the backlog: close finished items, rank every untriaged item, re-check the top three.
+- Before picking the next task, groom the backlog: close finished items, rank every untriaged item, re-check the top three. Untriaged = open without a priority.
 - Fix what the session-start backlog line reports.
 - An item exists before its work starts; its state changes in the same turn as the work.
 - Done needs evidence: a merge, a test result or a live result.
@@ -131,10 +131,10 @@ Priority 1 to 3 items say in one line how they help the goal. Start no 4 or 5 on
 **Pull requests:**
 
 - One item = one pull request: split a larger item when you rank it.
-- `github-issues`: `Closes #N` in the PR body, or a body line `Item: none`.
-- `plan-files`: the PR moves the item into `### Done`, or a line `Item: none` is in the commit's last trailer block.
-- `open-brain`: a commit trailer `Item: <full id>` or `Item: none`. The merge sets the item `done`; if that step fails, set it yourself.
-- `Item: none` is for T1 and template sync only, and is counted.
+- `github-issues`: `Closes #N` in the PR body.
+- `plan-files`: the PR moves the item into `### Done`.
+- `open-brain`: a commit trailer `Item: <full id>`. The merge sets the item `done`; if that step fails, set it yourself.
+- No item (T1 and template sync only; counted): `Item: none`, as a PR-body line for `github-issues`, else in the commit's last trailer block.
 - Grooming lands on the trunk before any helper starts (`plan-files`): a PR that touches only `PROJECT_STATE.md` needs no item.
 
 ---

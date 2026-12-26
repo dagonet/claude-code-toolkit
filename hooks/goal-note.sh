@@ -4,7 +4,15 @@
 # and never blocks. It runs on EVERY prompt, so anything else leaves on the raw input, with builtins only.
 # It prints nothing when it cannot answer, and nothing of the payload is ever printed.
 
-IFS= read -r -d '' input
+# A pipe is read byte by byte, so a long prompt is decided on its head: a prompt that shows there and is not a goal
+# leaves the rest unread.
+IFS= read -r -d '' -n 4096 input
+case $input in
+  *'"prompt":"/goal '* | *'"prompt": "/goal '*) ;;
+  *'"prompt":"'??????* | *'"prompt": "'??????*) exit 0 ;;
+esac
+IFS= read -r -d '' tail
+input+=$tail
 case $input in
   *'"prompt":"/goal '* | *'"prompt": "/goal '*) ;;
   *) exit 0 ;;
@@ -24,9 +32,11 @@ esac
 goal=${prompt#'/goal '}
 goal=${goal#"${goal%%[![:space:]]*}"}
 goal=${goal%"${goal##*[![:space:]]}"}
-case ${goal,,} in
+shopt -s nocasematch
+case $goal in
   '' | clear | stop | off | reset | none | cancel) exit 0 ;;
 esac
+shopt -u nocasematch
 
 # the session's project folder; the cwd may have moved into another repository
 dir=${CLAUDE_PROJECT_DIR:-$cwd}

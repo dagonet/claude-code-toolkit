@@ -15306,6 +15306,9 @@ gn_silent "an unknown Task source" "$(gn_repo gn-odd jira)" '/goal win'
 mkdir -p "$TMPROOT/gn-nolib"; cp -R "$ROOT/hooks/." "$TMPROOT/gn-nolib/"; rm -f "$TMPROOT/gn-nolib/lib/backlog.sh"
 gn_run "$GN_FILE" '/goal win' "$TMPROOT/gn-nolib/goal-note.sh"
 expect "goal-note: lib/backlog.sh missing: no output, exit 0" "0:" "$GN_RC:$GN_OUT"
+gn_long=$(printf '{"transcript_path":"%s","cwd":"%s","prompt":"/goal win"}' "$(nchars 5000 x)" "$(jesc "$GN_FILE")")
+GN_OUT=$(printf '%s' "$gn_long" | env -u CLAUDE_PROJECT_DIR "$BASH" "$GN_HOOK" 2>/dev/null)
+expect "goal-note: a goal whose prompt lies beyond the first 4096 characters" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
 # The cost of an ordinary prompt, counted and not timed: PATH holds only stand-ins that log their own name.
 GN_BIN="$TMPROOT/gn-bin"; GN_LOG="$TMPROOT/gn-started"; mkdir -p "$GN_BIN"
 for gn_p in node python3 jq git cat grep sed awk tr head cut dirname basename date timeout; do
