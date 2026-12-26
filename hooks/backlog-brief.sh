@@ -37,7 +37,7 @@ fi
 
 if [ "$BL_MODE" = brain ] && [ -z "$rows" ]; then   # a wrong name or letter case looks the same as an empty project
   bl_project "$top"
-  printf 'open-brain project "%s": no items\n' "$(printf '%s' "$BL_PROJECT" | bl_safe)"
+  printf 'open-brain project "%s": no unfinished items\n' "$(printf '%s' "$BL_PROJECT" | bl_safe)"
   exit 0
 fi
 

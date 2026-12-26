@@ -120,7 +120,7 @@ Use:
 **Goal:**
 
 - The user sets it with `/goal`. Store it as one item with priority 1. It is never the next item; sorting and counting skip it.
-- Title: `Goal: <short title>`, worded by you, one line, at most 80 characters.
+- Title: `Goal: <short title>`, worded by you, one line, at most 80 characters; on GitHub also the label `goal`.
 - The user's full text goes, unchanged, into the item's body; in `plan-files` into one indented line under it, `Text: ...`, line breaks as spaces.
 - New goal: its session closes the old goal item as dropped, whoever made it, adds the items the goal needs, sorts the open ones, then writes how they help.
 - Goal reached: the session that gets there closes the goal item as done with the evidence, reports, suggests what is next, stops.

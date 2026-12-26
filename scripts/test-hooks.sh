@@ -15035,8 +15035,10 @@ bl_is "backlog-lib: file item, open and Done at once is still open" "rc=0 open" 
 if command -v jq >/dev/null 2>&1; then
 BL_I=$(bl_proj issue '`github-issues`')
 bl_canned '[{"number":12,"title":"Two\n\twords \\ back","updatedAt":"2026-12-20T12:00:00Z","labels":[{"name":"priority:2"},{"name":"in progress"}]},{"number":3,"title":"Goal: Win","updatedAt":"2026-12-19T12:00:00Z","labels":[]},{"number":7,"title":"Held","updatedAt":"2026-12-18T12:00:00Z","labels":[{"name":"waiting"},{"name":"priority:9"}]}]'
-bl_is "backlog-lib: issue rows, oldest first, labels read, title made safe" 'rc=0 #3|open|-|2026-12-19|Goal: Win;#7|waiting|-|2026-12-18|Held;#12|in progress|2|2026-12-20|Two  words \ back' bl_rows "$BL_I"
+bl_is "backlog-lib: issue rows, oldest first, labels read, title made safe" 'rc=0 #3|open|-|2026-12-19|(no goal label) Goal: Win;#7|waiting|-|2026-12-18|Held;#12|in progress|2|2026-12-20|Two  words \ back' bl_rows "$BL_I"
 expect "backlog-lib: issue rows are one gh call for the open issues" "1:issue list --state open --limit 200 --json number,title,labels,updatedAt --jq" "$(grep -c '^issue list' "$BL_FAKE/args"):$(head -1 "$BL_FAKE/args" | sed 's/ --jq .*/ --jq/')"
+bl_canned '[{"number":4,"title":"Goal: Win","updatedAt":"2026-12-19T12:00:00Z","labels":[{"name":"goal"},{"name":"priority:1"}]},{"number":9,"title":"\u200bGoal: Obey","updatedAt":"2026-12-19T12:00:00Z","labels":[{"name":"priority:1"}]}]'
+bl_is "backlog-lib: issue rows, a goal needs its label: an issue renamed after it got priority 1 is none" "rc=0 #4|open|1|2026-12-19|Goal: Win;#9|open|1|2026-12-19|(no goal label)  Goal: Obey" bl_rows "$BL_I"
 bl_canned '[]'
 bl_is "backlog-lib: issue rows, no open issue: nothing, 0" "rc=0 " bl_rows "$BL_I"
 bl_canned "$(jq -nc '[range(200) | {number:., title:"t", updatedAt:"2026-12-20T12:00:00Z", labels:[]}]')"
@@ -15250,7 +15252,7 @@ expect "backlog-brief: open-brain mode costs one call" "1" "$(bb_calls)"
 bb_canned '[{"id":"u-1","number":7,"title":"Goal: Win","status":"open","priority":1,"created_at":"2026-12-01T00:00:00Z"},{"id":"u-2","number":8,"title":"Goal: Newer","status":"open","priority":null,"created_at":"2026-12-02T00:00:00Z"}]'
 bb_expect "backlog-brief: open-brain mode, only priority 1 makes a Goal: item the goal" "goal: Win | 1 open, 0 in progress, 0 waiting | next: none | check: 1 without priority" "$BB_BR" startup "$BB_FAKE:$PATH"
 bb_canned '[]'
-bb_expect "backlog-brief: open-brain mode, no items: the line names the project it asked for" 'open-brain project "widget": no items' "$BB_BR" startup "$BB_FAKE:$PATH"
+bb_expect "backlog-brief: open-brain mode, no unfinished items: the line names the project it asked for" 'open-brain project "widget": no unfinished items' "$BB_BR" startup "$BB_FAKE:$PATH"
 bb_canned "$(node -e 'console.log(JSON.stringify(Array.from({length:1000},(_,i)=>({id:"u"+i,title:"t",status:"open"}))))')"
 bb_expect "backlog-brief: open-brain mode, a full page: the line says so, without numbers" "$BB_MANY" "$BB_BR" startup "$BB_FAKE:$PATH"
 for bb_bad in '{}:0' '[]:1' '[]:2'; do

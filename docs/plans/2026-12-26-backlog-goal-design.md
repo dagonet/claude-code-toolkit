@@ -40,7 +40,7 @@ Items with priority 1 to 3 say in one line how they help the goal. An agent star
 
 ## 3. The goal
 - The user sets it with `/goal`. A hook sees the typed text (measured on 2026-12-26) and tells the agent to record it, derive the items and sort the open ones again.
-- It is stored in the backlog's own place as one item named `Goal: ...`, so every session on every machine reads the same one. A new goal closes the old one.
+- It is stored in the backlog's own place as one item named `Goal: ...` with priority 1 (on GitHub also the label `goal`, so that no stranger can set it), so every session on every machine reads the same one. A new goal closes the old one.
 - No goal: the agent asks. Goal reached: it reports, suggests what is next and stops.
 
 ## 4. Staying right

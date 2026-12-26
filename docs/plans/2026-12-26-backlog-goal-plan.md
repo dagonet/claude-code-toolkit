@@ -24,7 +24,7 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-backlog-goal-
 - `hooks/lib/backlog.sh` as above. `gh` parses its own JSON (`--jq`); `brain` needs node, so node parses it.
 - `hooks/backlog-brief.sh` prints one line for all three places, for example:
   `goal: Win the title | 12 open, 2 in progress, 1 waiting | next: B-12 [p1] Pit stop rule | check: 3 without priority, 1 untouched for 2 days, 4 in progress (3 is the limit)`
-- `check:` only when something is wrong. No goal: `goal: none, ask the user to set one with /goal`. A full page: the line says so, without numbers. An open-brain project without items: `open-brain project "x": no items`. Next: the highest priority that is open and not 4 or 5; equal ones by age, in a file by position.
+- `check:` only when something is wrong. No goal: `goal: none, ask the user to set one with /goal`. A full page: the line says so, without numbers. An open-brain project without items: `open-brain project "x": no unfinished items`. Next: the highest priority that is open and not 4 or 5; equal ones by age, in a file by position.
 
 ## Task 2: a pull request and its item
 - `hooks/backlog-item-check.sh`, open-brain: a commit of the pull request carries the trailer `Item: <id>` or `Item: none`. The item must exist and not be finished. The place cannot be read: a create passes with a note, a merge is refused.

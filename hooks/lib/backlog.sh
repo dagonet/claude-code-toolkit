@@ -79,13 +79,14 @@ _bl_file() {
     END { if (!(seen["Untriaged"] && seen["Ranked"] && seen["Done"])) exit 1 }' "$1/PROJECT_STATE.md"
 }
 
-# The jq programs gh runs itself. A day is the local one. A full page prints the one word `full`.
+# The jq programs gh runs itself. A day is the local one. A full page prints the one word `full`. An issue's author can
+# change its title at any time, so a title counts as a goal only with the label `goal`, which needs rights to set.
 _BL_JQ_ROWS='if length >= 200 then "full" else sort_by(.number) | .[] | [.labels[].name] as $l
   | ["#\(.number)",
      (if $l | index("waiting") then "waiting" elif $l | index("in progress") then "in progress" else "open" end),
      ([$l[] | select(test("^priority:[1-5]$")) | .[9:]] | sort | first // "-"),
      (.updatedAt | fromdateiso8601 | strflocaltime("%Y-%m-%d")),
-     (.title | gsub("[[:cntrl:]]"; " "))]
+     (.title | gsub("[[:cntrl:]]"; " ") | if test("Goal:") and ($l | index("goal") | not) then "(no goal label) " + . else . end)]
   | join("\t") end'
 _BL_JQ_ITEM='if (.url | test("/pull/")) then "none" elif .state == "CLOSED" then "done" elif .state != "OPEN" then "?"
   else [.labels[].name] as $l

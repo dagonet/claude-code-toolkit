@@ -47,7 +47,7 @@ BL_MODE=
 bl_mode "$top" 2>/dev/null
 case $BL_MODE in
   file) place='PROJECT_STATE.md'; text='in one indented line under the item, starting Text:, line breaks as spaces' ;;
-  issue) place='GitHub issues'; text='in the body' ;;
+  issue) place='GitHub issues'; text='in the body; the issue also gets the label goal' ;;
   brain) place='open-brain tasks, created with the MCP tool task_create'; text='in the body' ;;
   *) exit 0 ;;
 esac
