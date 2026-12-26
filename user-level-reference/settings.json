@@ -46,7 +46,8 @@
       "mcp__git-tools__git_rebase",
       "mcp__plugin_git-tools_git-tools__git_rebase",
       "mcp__git-tools__git_reset",
-      "mcp__plugin_git-tools_git-tools__git_reset"
+      "mcp__plugin_git-tools_git-tools__git_reset",
+      "Edit(~/.claude/cct/**)"
     ],
     "ask": [
       "Bash(npm publish*)"

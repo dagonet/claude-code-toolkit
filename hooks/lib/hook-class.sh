@@ -9,7 +9,7 @@ hc_class() {
   local cls pol
   case "$1" in
     no-push-main|deny-secret-reads)                              cls=machine; pol=closed ;;
-    deny-hang-shapes|model-floor|verify-hooks|codex-context)     cls=machine; pol=open ;;
+    deny-hang-shapes|model-floor|verify-hooks|codex-context|merge-consent) cls=machine; pol=open ;;
     agent-result-notes|backlog-brief)                            cls=project; pol=open ;;
     pre-commit-test|gate-before-merge|deny-claude-md-writes|backlog-item-check) cls=project; pol=closed ;;
     enforce-delegation)                                          cls=project; pol=warn ;;

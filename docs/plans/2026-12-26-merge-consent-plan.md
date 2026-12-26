@@ -4,7 +4,8 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent
 
 ## Measured on 2026-12-26 (Claude Code 2.1.358)
 - `UserPromptExpansion` for a typed plugin command: `command_name` is `cct:merges`, `command_args` the argument, `command_source` is `plugin`, `expansion_type` is `slash_command`. `{"decision":"block","reason":"..."}` shows the reason to the user and starts no model call.
-- `CLAUDE_CODE_ENTRYPOINT` in the hook's environment: `cli` in a terminal session, `sdk-cli` under `claude -p`.
+- `CLAUDE_CODE_ENTRYPOINT` in the hook's environment: `cli` in a terminal session, `sdk-cli` under `claude -p`. It does not identify the user: a background session (`claude --bg`) reports `cli` too, and `claude -p` keeps an inherited `claude-desktop` or `claude-vscode`.
+- `CLAUDE_CODE_SESSION_ATTENDED` is `1` in an attended terminal session. The marker alone is inherited by `claude -p`; only a terminal session with the user has both `cli` and `1`. It is undocumented: if a later version drops it, the switch refuses everywhere until this check is adapted.
 - `SubagentStop` carries `agent_type` and `last_assistant_message`. In a terminal session the report is not there: the agent hands it over as the `message` input of a `SubagentHandback` tool call, its last tool call in `agent_transcript_path`. `enforce-agent-contract.sh` reads text blocks only and misses it.
 - `permissions.deny` with `Edit(~/dir/**)` refuses the Write tool in that folder, in auto mode too.
 
@@ -20,7 +21,8 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent
 
 ## Task 1: the switch
 - `hooks/merge-consent.sh`, registered in `hooks/hooks.json` under `UserPromptExpansion`, matcher `cct:merges`, through `run-hook.sh`; class machine, polarity open in `hooks/lib/hook-class.sh`.
-- Accepts only: `command_source` `plugin`, no `agent_id`, entry point `cli`, `claude-desktop` or `claude-vscode`. Anything else answers "refused" with the reason and changes nothing.
+- Accepts only: `command_source` `plugin`, no `agent_id`, and `CLAUDE_CODE_ENTRYPOINT` `cli` together with `CLAUDE_CODE_SESSION_ATTENDED` `1`. Anything else answers "refused" with the reason and changes nothing. The desktop app and VS Code therefore cannot switch: the user types the command in a terminal session.
+- `hooks/dispatch.sh` refuses, in every project, a Bash or PowerShell command that contains the store path `cct/merge-consent` or the command `cct:merges`, or that starts the hook with `sh`, `bash` or `run-hook.sh`. Text counts too: a commit message that names the command goes in a file (`git commit -F`).
 - `on` writes the file (content: UTC time, origin address without credentials), `off` removes it, `status` or no argument reports. Every answer names the project and the state in one or two plain sentences. No origin: refuse.
 - `skills/merges/SKILL.md` with `disable-model-invocation: true` and `agents/openai.yaml`. Its body is only the fallback when the hook did not run: say so, change nothing.
 - `Edit(~/.claude/cct/**)` in `permissions.deny` of the six templates (byte-identical) and `user-level-reference/settings.json`. One line in `scripts/lib/codex-guards.txt`: not enforced in Codex yet.
