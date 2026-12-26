@@ -14904,7 +14904,7 @@ expect "mc: the changed files cannot be read: refused" "1 cannot read the change
 # that landed meanwhile must not count as this one's
 mc_stale() { # <name> <message of this pull request's own commit> -> repo; the commit below it, with a trailer, has landed
   local r; r=$(mc_new "$1"); bic_commit "$r" "$2"
-  git -C "$r.origin.git" fetch -q "$r" +feat~1:refs/heads/main
+  git -C "$r" push -q "$r.origin.git" feat~1:refs/heads/main
   mc_again "$r"; : > "$(mc_gatedir "$r")/review.$( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$r" feat~1 feat )"
   printf '%s\n' "$r"
 }
@@ -15537,6 +15537,7 @@ cx_expect "codex launcher: collaborationspawn_agent matches Agent" "7.10.0:agent
 cxl "$CXH" PreToolUse '{"tool_name":"Edi"}' >/dev/null
 cx_expect "codex launcher: matcher must match the whole tool name" "7.10.0:always " "$(cxlog)"
 cx_mm() { # <tool>... -> yes|no each: does the shipped merge registration of backlog-item-check apply (the launcher's own matches())
+  command -v python3 >/dev/null 2>&1 || return 0   # cx_expect skips the row, but its arguments are evaluated first
   python3 -B -c 'import importlib.util, json, sys
 s = importlib.util.spec_from_file_location("l", sys.argv[1] + "/hooks/codex-launch.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 g = [x["matcher"] for x in json.load(open(sys.argv[1] + "/hooks/hooks.json"))["hooks"]["PreToolUse"] if "merge_pull_request" in x.get("matcher", "")]
