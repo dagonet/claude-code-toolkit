@@ -27,8 +27,9 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent
 
 ## Task 2: the review record
 - `hooks/enforce-agent-contract.sh`: the report is the last of a text block and a `SubagentHandback` `message`. This alone changes who gets prodded: add rows for a compliant and a non-compliant hand-back, for a coder and for the reviewer.
-- For `code-reviewer`, when the contract holds, the report has exactly one line `Reviewed: <40 hex>` and no critical or warning severity: write `review.<change id>` (content: commit id and UTC time) for `mc_change_id <cwd> origin/<mc_base> <commit>`. No such line, two different ones, or an unknown commit: no record, never an error.
-- `agents/code-reviewer.md`: the output contract names the line, also allowed after `clean`; the reviewer states the commit it read (`git rev-parse HEAD` in the reviewed tree).
+- For `code-reviewer`, the verdict is stated, never read out of the prose: exactly one line `Approved: <40 hex>` or `Not approved: <40 hex>`. Approved, when the contract holds: write `review.<change id>` (content: commit id and UTC time) for `mc_change_id <cwd> origin/<mc_base> <commit>`. Not approved, whether the contract holds or not: remove it. Approved next to a critical or warning severity tag is a contradiction and counts as not approved.
+- No verdict line, several, a malformed id or an unknown commit: nothing is written or removed, never an error. The line is optional for the contract.
+- `agents/code-reviewer.md`: the output contract names the line, also allowed after `clean`; the reviewer names the commit it was asked to review, approves only after reading its whole change against the trunk, and writes neither line for a partial, fix-only or uncommitted review.
 
 ## Task 3: the merge check
 - `hooks/backlog-item-check.sh`: a merge (MCP or `gh`) calls `mc_judge` before the item check, in both backlog modes. Refusal text: `MC_MSG`. Number and repository come from `tool_input.pullNumber`, `owner`, `repo`, or from the `gh` command's words (a number or a pull request URL, `-R`).

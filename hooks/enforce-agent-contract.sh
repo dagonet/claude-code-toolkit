@@ -22,12 +22,12 @@
 #   - coder types:    the SHORT report (v4.5.0): a '- [pass|fail|n/a] <item>' line,
 #                     'Commit: <sha>|none', 'Gate: ...', 'Concerns: ...'; the LEGACY
 #                     "## Gate Results" + "## Spec Compliance" still passes through v4.x
-#   - code-reviewer:  final message must BE the word "clean" (then only a 'Reviewed:'
+#   - code-reviewer:  final message must BE the word "clean" (then only a verdict
 #                     line and a 'Follow-ups:' block) or contain a severity-tagged
 #                     findings list ("**Severity**")
-# v7.4.0 (B-43): a reviewer report that holds, names one commit ('Reviewed: <40 hex>')
-# and has no critical or warning finding leaves <gate dir>/review.<change id> behind,
-# which the merge check looks for. Best effort: it never changes the verdict.
+# v7.4.0 (B-43): a reviewer report may state its verdict on one line. 'Approved: <40 hex>'
+# writes <gate dir>/review.<change id>, which the merge check looks for; 'Not approved:
+# <40 hex>' removes it. Optional and best effort: it never changes who gets prodded.
 # The stderr is fed back to the agent, which continues and produces the report.
 #
 # Loop guard: a marker file bounds enforcement to EXACTLY ONE forced continuation
@@ -188,17 +188,22 @@ process.stdin.on("end",()=>{
 });' 2>/dev/null)
 fi
 
-# Any severity tag that is not 'suggestion' keeps a report from counting as an approval.
-blocking_finding() {
-  printf '%s\n' "$LAST_TEXT" | grep -qiE 'severity[^a-z0-9]*(critical|warning)|\[(critical|warning)\]|\*\*(critical|warning)\*\*' && return 0
-  printf '%s\n' "$LAST_TEXT" | grep -oiE '\*\*severity[^a-z0-9]*[a-z]*' | grep -qivE 'suggestion$'
-}
+# The reviewer states its verdict; it is never read out of the prose. A verdict line starts, after blanks, list
+# markers, `*` and backticks, with `Approved:` or `Not approved:`.
+VERDICT_RE='^([-+*`[:space:]]|[0-9]+[.)])*(Not approved|Approved)[*`]*:'
 
-# The review record. A subshell: the libraries it sources cannot touch the hook. Anything unknown = no record.
+# review_record <1 when the contract holds>. A subshell: the libraries it sources cannot touch the hook. Exactly one
+# verdict line with one full id counts, anything else changes nothing. A rejection counts in a report that breaks the
+# contract too: a stale approval must not outlive it. Known limit: an older report quoted as plain lines is read as
+# this report's own verdict.
 review_record() (
-  blocking_finding && exit 0
-  sha=$(printf '%s\n' "$LAST_TEXT" | tr -d '\r' | sed -n 's/^[[:space:]]*Reviewed: \([0-9a-f]\{40\}\)[[:space:]]*$/\1/p' | sort -u)
-  [ "${#sha}" = 40 ] || exit 0   # none, or two different ones
+  line=$(printf '%s\n' "$LAST_TEXT" | tr -d '\r' | grep -E "$VERDICT_RE")
+  full="$VERDICT_RE"'[*`[:space:]]*([0-9a-f]{40})[*`[:space:]]*$'
+  [[ $line =~ $full ]] || exit 0   # none, several or malformed: the pattern spans the whole text
+  verdict=${BASH_REMATCH[2]} sha=${BASH_REMATCH[3]}
+  # an approval with a critical or warning finding contradicts itself: a rejection
+  printf '%s\n' "$LAST_TEXT" | grep -qiE '\*\*severity[^a-z0-9]*(critical|warning)' && verdict="Not approved"
+  [ "$1" = 1 ] || [ "$verdict" = "Not approved" ] || exit 0
   lib="$(dirname "$0")/lib"
   [ -f "$lib/git-cmd.sh" ] && [ -f "$lib/merge-consent.sh" ] || exit 0
   . "$lib/git-cmd.sh"
@@ -210,7 +215,11 @@ review_record() (
   base=$(mc_base "$cwd") && [ -n "$base" ] || exit 0
   id=$(mc_change_id "$cwd" "origin/$base" "$sha") && [ -n "$id" ] || exit 0
   gate=$(gc_gate_dir "$cwd") && [ -n "$gate" ] || exit 0
-  mkdir -p "$gate" && printf '%s %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$gate/review.$id"
+  if [ "$verdict" = Approved ]; then
+    mkdir -p "$gate" && printf '%s %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$gate/review.$id"
+  else
+    rm -f "$gate/review.$id"
+  fi
 )
 
 # Verdict per agent type.
@@ -220,12 +229,11 @@ case "$AGENT_TYPE" in
   code-reviewer)
     trimmed=$(printf '%s' "$LAST_TEXT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     # v6.3: the first non-blank line is `clean`; after it only one optional `Follow-ups:` block of `- ` items
-    # (at least one) and, v7.4.0, `Reviewed:` lines, before or after the block. Only a 40 hex id gives a record.
-    fu_clean=$(printf '%s\n' "$LAST_TEXT" | tr -d '\r' | awk '
+    # (at least one). v7.4.0: verdict lines are left out first, well-formed or not (review_record judges them).
+    fu_clean=$(printf '%s\n' "$LAST_TEXT" | tr -d '\r' | grep -vE "$VERDICT_RE" | awk '
       { l = $0; gsub(/^[ \t]+|[ \t]+$/, "", l) }
       l == "" { next }
       n == 0 { if (l != "clean") bad = 1; n = 1; next }
-      l ~ /^Reviewed:/ { next }
       l == "Follow-ups:" && !fu { fu = 1; next }
       { if (!fu || substr(l, 1, 2) != "- ") bad = 1; items++ }
       END { print (!bad && n == 1 && (!fu || items > 0)) ? "yes" : "no" }')
@@ -267,10 +275,8 @@ TMPBASE="${TMPDIR:-${TMP:-${TEMP:-/tmp}}}"
 MARKER="$TMPBASE/.contract-prod-${SESSION_ID}-${AGENT_ID}"
 [ -z "$CODEX" ] || MARKER="$MARKER-${TRANSCRIPT##*[/\\]}"  # Codex: no session_id; the rollout file names the session
 
-if [ "$ok" = "1" ]; then
-  [ "$AGENT_TYPE" != "code-reviewer" ] || review_record >/dev/null 2>&1
-  exit 0
-fi
+[ "$AGENT_TYPE" != "code-reviewer" ] || review_record "$ok" >/dev/null 2>&1
+[ "$ok" != "1" ] || exit 0
 
 # Already prodded once this session for this agent: let every later stop through,
 # but signal the PO. The marker is NOT removed here -- see the loop-guard note.
@@ -287,7 +293,7 @@ if ! touch "$MARKER" 2>/dev/null; then
 fi
 
 if [ "$AGENT_TYPE" = "code-reviewer" ]; then
-  echo "CONTRACT VIOLATION: your final message must be either a severity-tagged findings list (each finding: **Severity**: critical|warning|suggestion + file:line locator) or the single word: clean. Either may name the commit you read on a line: Reviewed: <40 hex>. Post your review result now — do not end without it." >&2
+  echo "CONTRACT VIOLATION: your final message must be either a severity-tagged findings list (each finding: **Severity**: critical|warning|suggestion + file:line locator) or the single word: clean. Either may state the verdict on one line: Approved: <40 hex> or Not approved: <40 hex>. Post your review result now — do not end without it." >&2
 else
   echo "CONTRACT VIOLATION: your final report is missing $missing. End with the short report: one '- [pass|fail|n/a] <n>. <item>' line per brief item, then 'Commit: <sha>|none — <why>', 'Gate: <GATE PASS line>|none — <why>', 'Concerns: none|<lines>'. Do not paste test or gate output and do not re-run the gate to report." >&2
 fi

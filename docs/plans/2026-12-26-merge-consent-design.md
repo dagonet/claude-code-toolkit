@@ -33,7 +33,8 @@ The existing merge check gets four more conditions. All must hold:
 Agents merge through the GitHub MCP tool. Auto mode refused `gh pr merge` twice in the last weeks and that tool never.
 
 ## 3. The review record
-- The code reviewer ends its report with `Reviewed: <commit>`. When it finishes with no critical finding and no warning, a hook stores the record next to the test result.
+- The code reviewer states its verdict on one line: `Approved: <commit>` after it read the whole change and has no critical finding and no warning, `Not approved: <commit>` when it has one. A partial review states neither.
+- A hook stores the record next to the test result on `Approved`, and removes it on `Not approved` or when an approval also lists a critical finding or a warning. It never guesses the verdict from the prose: no line, several or an unreadable one changes nothing.
 - The record belongs to the change, not the commit number: it survives a rebase that changes nothing in the diff, and is void after any new change.
 
 ## 4. What always stays with the user

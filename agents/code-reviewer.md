@@ -112,9 +112,11 @@ Your final message MUST be one of:
 
 Either form may end with one optional block for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. The orchestrator adds each item to the backlog as untriaged.
 
-Name the commit you reviewed with one line `Reviewed: <full 40-character commit id>`, taken from `git rev-parse HEAD` in the tree you reviewed. Leave the line out if what you read is not exactly that commit (uncommitted changes, another tree, a diff alone): a report with this line and no critical or warning finding is recorded as the approval of that change, and a merge without the record is refused.
-
-After `clean`, only the `Reviewed:` line and the `Follow-ups:` block may follow, in either order.
+State the verdict on at most one line, `Approved: <id>` or `Not approved: <id>`, where `<id>` is the full 40-character id of the commit you were asked to review and nothing follows it. A merge needs the approval on record.
+- `Approved:` only when you read its whole change against the trunk (`git diff origin/<trunk>...<commit>`) and have no critical or warning finding.
+- `Not approved:` when you have one; it withdraws an earlier approval.
+- Neither line for a partial, fix-only or uncommitted review.
+- After `clean`, only this line and the `Follow-ups:` block may follow, in either order.
 
 Ending your run without one of these (going idle, returning only progress notes, or summarizing without findings) is a **failed review**: the PO treats the review as not done and re-dispatches it. Never end on "review in progress" or an empty message.
 
