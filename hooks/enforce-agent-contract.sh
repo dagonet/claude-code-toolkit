@@ -189,8 +189,8 @@ process.stdin.on("end",()=>{
 fi
 
 # The reviewer states its verdict; it is never read out of the prose. A verdict line starts, after blanks, list
-# markers, `*` and backticks, with `Approved:` or `Not approved:`.
-VERDICT_RE='^([-+*`[:space:]]|[0-9]+[.)])*(Not approved|Approved)[*`]*:'
+# markers, `#`, `*` and backticks, with `Approved:` or `Not approved:` (a rejection in any letter case).
+VERDICT_RE='^([-+*#`[:space:]]|[0-9]+[.)])*([Nn][Oo][Tt] [Aa][Pp][Pp][Rr][Oo][Vv][Ee][Dd]|Approved)[*`]*:'
 
 # review_record <1 when the contract holds>. A subshell: the libraries it sources cannot touch the hook. Exactly one
 # verdict line with one full id counts, anything else changes nothing. A rejection counts in a report that breaks the
@@ -201,6 +201,7 @@ review_record() (
   full="$VERDICT_RE"'[*`[:space:]]*([0-9a-f]{40})[*`[:space:]]*$'
   [[ $line =~ $full ]] || exit 0   # none, several or malformed: the pattern spans the whole text
   verdict=${BASH_REMATCH[2]} sha=${BASH_REMATCH[3]}
+  [ "$verdict" = Approved ] || verdict="Not approved"
   # an approval with a critical or warning finding contradicts itself: a rejection
   printf '%s\n' "$LAST_TEXT" | grep -qiE '\*\*severity[^a-z0-9]*(critical|warning)' && verdict="Not approved"
   [ "$1" = 1 ] || [ "$verdict" = "Not approved" ] || exit 0

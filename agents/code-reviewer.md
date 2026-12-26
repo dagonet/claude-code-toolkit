@@ -114,8 +114,8 @@ Either form may end with one optional block for things worth doing later that ar
 
 State the verdict on at most one line, `Approved: <id>` or `Not approved: <id>`, where `<id>` is the full 40-character id of the commit you were asked to review and nothing follows it. A merge needs the approval on record.
 - `Approved:` only when you read its whole change against the trunk (`git diff origin/<trunk>...<commit>`) and have no critical or warning finding.
-- `Not approved:` when you have one; it withdraws an earlier approval.
-- Neither line for a partial, fix-only or uncommitted review.
+- `Not approved:` when you have one, even after a partial or fix-only review; it withdraws an earlier approval.
+- Without such a finding, neither line for a partial or fix-only review. Never one for uncommitted changes.
 - After `clean`, only this line and the `Follow-ups:` block may follow, in either order.
 
 Ending your run without one of these (going idle, returning only progress notes, or summarizing without findings) is a **failed review**: the PO treats the review as not done and re-dispatches it. Never end on "review in progress" or an empty message.

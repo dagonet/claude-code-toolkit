@@ -5329,6 +5329,10 @@ rvgone "clean + Not approved"        "clean
 $RVNO" 0
 rvgone "bold Not approved"           "$RVSUG
 **Not approved:** $RVSHA" 0
+rvgone "Not Approved, a capital more"  "$RVSUG
+Not Approved: $RVSHA" 0
+rvgone "NOT APPROVED as a heading"   "$RVSUG
+### NOT APPROVED: $RVSHA" 0
 rvgone "untagged finding, contract not met" "### Important
 a:1 loses data
 $RVNO" 2
@@ -5524,7 +5528,7 @@ elig "R17: pipeline: yes is an invalid value, ineligible" \
   "$TMPROOT/el14" yesval "$ELIG_NODELIV" 0 "" "PIPELINE:"
 
 else
-skip "enforce-agent-contract verdict + loop guard" "no node on this host" 85
+skip "enforce-agent-contract verdict + loop guard" "no node on this host" 89
 skip "enforce-agent-contract derived eligibility" "no node on this host" 14
 fi
 
