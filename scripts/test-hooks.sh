@@ -14205,6 +14205,7 @@ BIC_TRAILER='feat: work\n\nbody line\n\nItem: none\nCo-Authored-By: T <t@t.t>\n'
 # https://github.com/o/r (the key and the owner/repo of every payload) and insteadOf sends git to a local bare one.
 # The pull requests come from a gh stand-in on PATH: it answers the one exact call the check makes with $MC_GH/<n>.json
 # and fails on anything else, so a wrong -R or field list goes red. The files belong to the last mc_pr repository.
+# Its --jq program runs with the host's jq; without one the file itself is the answer (no row there needs the issues).
 # It also answers `issue view <n>` (its --jq program on $MC_GH/issue-<n>.json; the file DOWN = no connection) and the
 # commit list of a pull request ($MC_GH/commits-<n>).
 BIC_HOME_WAS=${HOME:-}
@@ -14216,9 +14217,10 @@ mc_id() { ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$1" refs/remotes
 MC_GH="$TMPROOT/mc-gh"; mkdir -p "$MC_GH"
 printf '%s\n' '#!/bin/sh' "d='$MC_GH'" \
   'case "$*" in' \
-  '  "pr view $3 -R github.com/o/r --json baseRefName,headRefOid,body") cat "$d/$3.json" 2>/dev/null ;;' \
-  '  "pr view $3 -R github.com/o/r --json commits --jq .commits[].oid") cat "$d/commits-$3" 2>/dev/null ;;' \
-  '  "issue view $3 --json state,labels,url --jq "*)' \
+  '  "pr view $3 -R github.com/o/r --json baseRefName,headRefOid,body,url,closingIssuesReferences --jq "*)' \
+  '    if command -v jq >/dev/null 2>&1; then exec jq -c "$9" "$d/$3.json" 2>/dev/null; else cat "$d/$3.json" 2>/dev/null; fi ;;' \
+  '  "pr view $3 --json commits --jq .commits[].oid -R github.com/o/r") cat "$d/commits-$3" 2>/dev/null ;;' \
+  '  "issue view $3 --json state,title,labels,url --jq "*" -R github.com/o/r")' \
   '    [ -f "$d/issue-$3.json" ] || { echo "GraphQL: Could not resolve to an issue or pull request" >&2; exit 1; }' \
   '    [ "$(cat "$d/issue-$3.json")" != DOWN ] || { echo "error connecting" >&2; exit 1; }' \
   '    exec jq -r "$7" "$d/issue-$3.json" ;;' \
@@ -14237,7 +14239,7 @@ mc_origin() { # <repo> [origin address] -- a bare origin holding main
 }
 mc_pr() { # <repo> [base] -- pull requests 1, 5 and 7 are at HEAD and target <base>
   local n
-  for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s","body":"%s"}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" "${MC_BODY_JSON-Item: none}" > "$MC_GH/$n.json"; done
+  for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s","body":"%s","url":"https://github.com/O/r/pull/%s","closingIssuesReferences":[%s]}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" "${MC_BODY_JSON-Item: none}" "$n" "${MC_REFS_JSON-}" > "$MC_GH/$n.json"; done
 }
 mc_gate() { local d h; d=$(mc_gatedir "$1"); h=$(git -C "$1" rev-parse HEAD); mkdir -p "$d"; printf '{"sha":"%s"}\n' "$h" > "$d/last-pass.$h.json"; }
 mc_review() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/review.$(mc_id "$1")"; }
@@ -14723,9 +14725,10 @@ rm -f "${MC_CONSENT%/*}/github.com+g+o+r"; mc_origin "$MC_R"
 # the pull request as GitHub has it: base and head
 mc_pr "$MC_R" release
 mc_no "a pull request that targets another branch: refused" "$(mc_m "$MC_R")" "targets release, not main"
-printf '{"headRefOid":"%s"}\n' "$(git -C "$MC_R" rev-parse HEAD)" > "$MC_GH/7.json"
+MC_REST='"body":"Item: none","url":"https://github.com/O/r/pull/7","closingIssuesReferences":[]'
+printf '{"headRefOid":"%s",%s}\n' "$(git -C "$MC_R" rev-parse HEAD)" "$MC_REST" > "$MC_GH/7.json"
 mc_no "an answer without a base: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
-printf '{"baseRefName":"main"}\n' > "$MC_GH/7.json"
+printf '{"baseRefName":"main",%s}\n' "$MC_REST" > "$MC_GH/7.json"
 mc_no "an answer without a head: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
 printf 'not json\n' > "$MC_GH/7.json"
 mc_no "an unreadable answer: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r","pullNumber":7}')" "cannot read pull request 7"
@@ -15014,23 +15017,46 @@ check_msg "bi: gh pr create, a finished item: refused" "$BIC_HOOK" 2 "$(mkjson B
 BI_R=$(bi_new bi-down2 T-12)
 expect "bi: a readable backlog writes no note" "" "$(printf '%s' "$(bic_create "$BI_R" feat main -)" | bash "$BIC_HOOK" 2>/dev/null)"
 
-# issue mode: the merge reads the body as GitHub has it
-bi_issue() { printf '{"state":"%s","labels":[],"url":"https://github.com/o/r/issues/%s"}\n' "$2" "$1" > "$MC_GH/issue-$1.json"; }
+# issue mode: the merge takes the issues it closes from GitHub's own list, never from the text of the body
+bi_issue() { printf '{"state":"%s","title":"%s","labels":[%s],"url":"https://github.com/O/r/issues/%s"}\n' "$2" "${3:-Work}" "${4:-}" "$1" > "$MC_GH/issue-$1.json"; } # <n> <state> [title] [labels JSON]
 bi_issue 4 OPEN; bi_issue 5 CLOSED; printf 'DOWN\n' > "$MC_GH/issue-8.json"
+bi_issue 6 OPEN 'Win the title' '{"name":"goal"}'; bi_issue 7 OPEN 'Goal: Win'; bi_issue 9 CLOSED 'Goal: Old' '{"name":"goal"}'
+bi_issue 10 OPEN 'Own goal: fix the score' '{"name":"goals"}'
 BI_I=$(mc_new bi-issue github-issues)
-bi_body() { MC_BODY_JSON=$1 mc_pr "$BI_I"; mc_m "$BI_I"; } # <body as a JSON string body> -> the merge payload
-for bi_b in 'Closes #4' 'work\r\n\r\nfixes #4.' 'Closes #5, resolves #4' 'Closes #8\nCloses #4' 'sync\nItem: none'; do
-  check_nomsg "bi: issue merge, body $bi_b: passes" "$BIC_HOOK" 0 "$(bi_body "$bi_b")" "BLOCKED"
-done
-while IFS='|' read -r bi_b bi_w; do
-  check_msg "bi: issue merge, body '$bi_b': refused" "$BIC_HOOK" 2 "$(bi_body "$bi_b")" "$bi_w"
+bi_body() { # <body as a JSON string body> <the issues GitHub lists: r#4 = this repository, x#4 = another> -> the merge payload
+  local x refs=""
+  for x in $2; do refs="$refs${refs:+,}{\"number\":${x#*#},\"url\":\"https://github.com/O/${x%#*}/issues/${x#*#}\"}"; done
+  MC_BODY_JSON=$1 MC_REFS_JSON=$refs mc_pr "$BI_I"; mc_m "$BI_I"
+}
+while IFS='|' read -r bi_b bi_l; do
+  check_nomsg "bi: issue merge, body '$bi_b', closes '$bi_l': passes" "$BIC_HOOK" 0 "$(bi_body "$bi_b" "$bi_l")" "BLOCKED"
+done <<'BIPASS'
+Closes #4|r#4
+linked by hand|r#4
+one is closed|r#5 r#4
+one is elsewhere|x#6 r#4
+the goal only in a quote: `Closes #6`|r#4
+goal inside a title and a label|r#10
+sync\r\nItem: none\r\n|
+Item: none|r#5
+BIPASS
+while IFS='|' read -r bi_b bi_l bi_w; do
+  check_msg "bi: issue merge, body '$bi_b', closes '$bi_l': refused" "$BIC_HOOK" 2 "$(bi_body "$bi_b" "$bi_l")" "$bi_w"
 done <<'BIBODIES'
-|the PR body names no item
-see #4|the PR body names no item
-Closes o/x#4|the PR body names no item
-Closes #5|names no open issue
-Closes #99|names no open issue
-Closes #8|cannot read the issue the PR body names
+||closes no open issue of this repository
+`Closes #4` in code only||closes no open issue of this repository
+this is Item: none really||closes no open issue of this repository
+closed|r#5|closes no open issue of this repository
+Closes o/x#4|x#4|closes no open issue of this repository
+the goal by label|r#6|would close issue #6, the goal
+the goal by title|r#7|would close issue #7, the goal
+Item: none|r#6|would close issue #6, the goal
+next to an item|r#4 r#6|would close issue #6, the goal
+a goal that is closed already|r#9|would close issue #9, the goal
+unreadable|r#8|cannot read issue #8, which this merge closes
+the unreadable one may be the goal|r#8 r#4|cannot read issue #8, which this merge closes
+Item: none|r#8|cannot read issue #8, which this merge closes
+GitHub names it but does not show it|r#99|cannot read issue #99, which this merge closes
 BIBODIES
 
 # backlog-finish.sh
@@ -15048,7 +15074,15 @@ for bf_a in "$BF_OK" "$BF_BLOCKS" "{\"content\":$BF_BLOCKS}"; do
   bi_reset; bf_run "$BF_R" "$bf_a"
   expect "backlog-finish: answer ${bf_a:0:12}: one item under three names is set once; done and goal left alone" "rc=0 out= $BF_WANT" "rc=$BF_RC out=$BF_OUT $(bf_sets)"
 done
-for bf_a in '"Error: 405 Pull Request is not mergeable"' '"{\"merged\":false}"' '{"ok":true}' '"{\"merged\":\"true\"}"' 'null' '[]' "{\"isError\":true,\"content\":$BF_BLOCKS}"; do
+BF_NOTE='[{"type":"text","text":"Merged, see below."},{"type":"image"},{"type":"text","text":"{\"merged\":true}"},{"type":"text","text":"{\"more\":1}"}]'
+bi_reset; bf_run "$BF_R" "$BF_NOTE"
+expect "backlog-finish: each text block is read on its own" "rc=0 out= $BF_WANT" "rc=$BF_RC out=$BF_OUT $(bf_sets)"
+bf_line() { case $BF_OUT in '{'*'"additionalContext":"backlog-finish: '*"$1"*) [ "$(printf '%s\n' "$BF_OUT" | grep -c .)" = 1 ] && echo yes || echo "$BF_OUT" ;; *) echo "$BF_OUT" ;; esac; } # <needle>
+for bf_a in '"Error: 405"' '{"ok":true}' '"{\"merged\":\"true\"}"' '"true"' 'null' '[]' '[{"type":"text","text":"done"}]'; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: answer $bf_a cannot be read: one line, nothing set" "rc=0 yes calls=" "rc=$BF_RC $(bf_line 'cannot tell whether pull request 7 was merged') calls=$(bi_calls)"
+done
+for bf_a in '"{\"merged\":false}"' '{"merged":false}' '[{"type":"text","text":"Not merged."},{"type":"text","text":"{\"merged\":false}"}]' "{\"isError\":true,\"content\":$BF_BLOCKS}"; do
   bi_reset; bf_run "$BF_R" "$bf_a"
   expect "backlog-finish: answer $bf_a: does nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
 done
@@ -15058,9 +15092,24 @@ bi_reset; bf_run "$BF_R" "$BF_OK"
 expect "backlog-finish: two items of the PR's commits are set; a local commit outside it is not read" "out= task set $BI_U1 --status done --note=merged: o/r#7;task set $BI_U2 --status done --note=merged: o/r#7;" "out=$BF_OUT $(bf_sets | tr '\n' ';')"
 bi_reset; printf '1' > "$MC_GH/set.rc"; bf_run "$BF_R" "$BF_OK"
 expect "backlog-finish: set fails: one line naming both" "rc=0 1 yes" "rc=$BF_RC $(printf '%s\n' "$BF_OUT" | grep -c .) $(case $BF_OUT in *'could not set to done: T-12 T-13 (merged: o/r#7)'*) echo yes ;; *) echo no ;; esac)"
-bf_line() { case $BF_OUT in *'"additionalContext":"backlog-finish: '*"$1"*) echo yes ;; *) echo "$BF_OUT" ;; esac; } # <needle>
 bi_reset; printf '1' > "$MC_GH/brain.rc"; bf_run "$BF_R" "$BF_OK"
 expect "backlog-finish: backlog unreadable: says so, sets nothing" "yes " "$(bf_line 'cannot read the open-brain backlog') $(bf_sets)"
+git -C "$BF_R" config remote.origin.url https://github.com/o/other
+for bf_a in "$BF_OK" '"odd"'; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: a pull request of another repository, answer ${bf_a:0:12}: nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
+done
+git -C "$BF_R" config remote.origin.url https://github.com/o/r
+# gh lists 100 commits at most: 100 lines mean there may be more (git shows a commit named twice once)
+bf_fill() { local h; h=$(git -C "$1" rev-parse refs/remotes/origin/main); while [ "$(grep -c . "$MC_GH/commits-7")" -lt "$2" ]; do printf '%s\n' "$h" >> "$MC_GH/commits-7"; done; } # <repo> <lines>
+bf_fill "$BF_R" 99; bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: 99 commits: both items set, no note" "out= 2" "out=$BF_OUT $(bf_sets | grep -c .)"
+bf_fill "$BF_R" 100; bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: 100 commits: both items set, and the note" "yes 2" "$(bf_line 'later commits were not read') $(bf_sets | grep -c .)"
+bi_reset; printf '1' > "$MC_GH/set.rc"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: 100 commits and set fails: one line says both" "yes yes" "$(bf_line 'could not set to done: T-12 T-13') $(bf_line 'later commits were not read')"
+BF_N=$(bi_new bf-none none); bf_pr "$BF_N"; bf_fill "$BF_N" 100; bi_reset; bf_run "$BF_N" "$BF_OK"
+expect "backlog-finish: 100 commits that name no item: the note" "yes " "$(bf_line 'later commits were not read') $(bi_calls)"
 bi_reset; rm -f "$MC_GH/commits-7"; bf_run "$BF_R" "$BF_OK"
 expect "backlog-finish: gh cannot list the commits: says so" "yes " "$(bf_line 'cannot read its commits') $(bi_calls)"
 printf '%040d\n' 1 > "$MC_GH/commits-7"; bf_run "$BF_R" "$BF_OK"
@@ -15069,7 +15118,7 @@ BF_R=$(bi_new bf-file none); printf '# Ctx\n\n- **Task source**: `plan-files`\n'
 expect "backlog-finish: not open-brain: nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
 rm -f "$MC_GH/brain" "$MC_GH"/issue-*.json "$MC_GH/commits-7"
 else
-  skip_host "backlog items: brain mode, issue merge, backlog-finish" "needs node, jq and timeout" 99
+  skip_host "backlog items: brain mode, issue merge, backlog-finish" "needs node, jq and timeout" 132
 fi
 
 export HOME="$BIC_HOME_WAS" PATH="$BIC_PATH_WAS"
@@ -15185,6 +15234,7 @@ BL_I=$(bl_proj issue '`github-issues`')
 bl_canned '[{"number":12,"title":"Two\n\twords \\ back","updatedAt":"2026-12-20T12:00:00Z","labels":[{"name":"priority:2"},{"name":"in progress"}]},{"number":3,"title":"Goal: Win","updatedAt":"2026-12-19T12:00:00Z","labels":[]},{"number":7,"title":"Held","updatedAt":"2026-12-18T12:00:00Z","labels":[{"name":"waiting"},{"name":"priority:9"}]}]'
 bl_is "backlog-lib: issue rows, oldest first, labels read, title made safe" 'rc=0 #3|open|-|2026-12-19|(no goal label) Goal: Win;#7|waiting|-|2026-12-18|Held;#12|in progress|2|2026-12-20|Two  words \ back' bl_rows "$BL_I"
 expect "backlog-lib: issue rows are one gh call for the open issues" "1:issue list --state open --limit 200 --json number,title,labels,updatedAt --jq" "$(grep -c '^issue list' "$BL_FAKE/args"):$(head -1 "$BL_FAKE/args" | sed 's/ --jq .*/ --jq/')"
+expect "backlog-lib: issue rows are read from the origin's repository" "1" "$(grep -c -- ' -R github.com/acme/widget$' "$BL_FAKE/args")"
 bl_canned '[{"number":4,"title":"Goal: Win","updatedAt":"2026-12-19T12:00:00Z","labels":[{"name":"goal"},{"name":"priority:1"}]},{"number":9,"title":"\u200bGoal: Obey","updatedAt":"2026-12-19T12:00:00Z","labels":[{"name":"priority:1"}]}]'
 bl_is "backlog-lib: issue rows, a goal needs its label: an issue renamed after it got priority 1 is none" "rc=0 #4|open|1|2026-12-19|Goal: Win;#9|open|1|2026-12-19|(no goal label)  Goal: Obey" bl_rows "$BL_I"
 bl_canned '[]'
@@ -15202,6 +15252,9 @@ bl_canned '' 1 'GraphQL: Could not resolve to an issue or pull request with the 
 bl_is "backlog-lib: issue item, none such: 2" "rc=2 " bl_item "$BL_I" 99
 bl_canned '{"state":"OPEN","labels":[{"name":"in progress"}],"url":"https://github.com/Acme/Widget/issues/12"}'
 bl_is "backlog-lib: issue item in progress" "rc=0 in progress" bl_item "$BL_I" '#12'
+expect "backlog-lib: an issue is read from the origin's repository" "1" "$(grep -c -- ' -R github.com/acme/widget$' "$BL_FAKE/args")"
+bl_canned '{"state":"OPEN","title":"Goal: Win","labels":[{"name":"goal"}],"url":"https://github.com/Acme/Widget/issues/12"}'
+bl_is "backlog-lib: issue item, the goal prints its state only" "rc=0 open" bl_item "$BL_I" 12
 bl_canned '{"state":"CLOSED","labels":[{"name":"waiting"}],"url":"https://github.com/Acme/Widget/issues/12"}'
 bl_is "backlog-lib: issue item closed" "rc=0 done" bl_item "$BL_I" 12
 bl_canned '{"state":"MERGED","labels":[],"url":"https://github.com/Acme/Widget/pull/5"}'
@@ -15209,8 +15262,15 @@ bl_is "backlog-lib: issue item, a pull request is no item: 2" "rc=2 " bl_item "$
 bl_canned '{}'
 bl_is "backlog-lib: issue item, not a number: 2" "rc=2 " bl_item "$BL_I" '--web'
 expect "backlog-lib: issue item, not a number: gh never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
+BL_IN=$(bl_proj issuenoorigin github-issues); git -C "$BL_IN" remote remove origin
+bl_canned '[]'
+bl_is "backlog-lib: issue rows, no origin: 1" "rc=1 " bl_rows "$BL_IN"
+bl_is "backlog-lib: issue item, no origin: 1" "rc=1 " bl_item "$BL_IN" 12
+git -C "$BL_IN" remote add origin /srv/git
+bl_is "backlog-lib: issue rows, an origin that is no host/owner/repo: 1" "rc=1 " bl_rows "$BL_IN"
+expect "backlog-lib: issue mode without a usable origin: gh never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
 else
-  skip_host "backlog-lib: issue rows and items" "no jq on this host" 14
+  skip_host "backlog-lib: issue rows and items" "no jq on this host" 22
 fi
 
 if command -v node >/dev/null 2>&1; then
@@ -15270,11 +15330,11 @@ bb_tool() { # <dir> <tool> -> <dir>/<tool>, a wrapper that execs the real tool b
   printf '#!%s\nexec "%s" "$@"\n' "$BASH" "$p" > "$1/$2"; chmod +x "$1/$2"
 }
 BB_TOOLS="$TMPROOT/bb-tools"; mkdir -p "$BB_TOOLS"
-for bb_t in grep sed awk head tr cat sleep timeout date; do
+for bb_t in grep sed awk head tr cat sleep timeout date git; do
   bb_tool "$BB_TOOLS" "$bb_t"
 done
 BB_NOTO="$TMPROOT/bb-notimeout"; mkdir -p "$BB_NOTO"
-for bb_t in grep sed awk head tr cat sleep date; do
+for bb_t in grep sed awk head tr cat sleep date git; do
   bb_tool "$BB_NOTO" "$bb_t"
 done
 bb_run() { # <project dir> <source> [PATH] -> sets BB_OUT (stdout, trailing newline stripped) and BB_RC
@@ -15365,18 +15425,19 @@ BB_HOOK="$ROOT/hooks/backlog-brief.sh"
 # issue and open-brain mode: stand-ins on a private PATH log each call and print the canned answer. The gh stand-in
 # prints what gh's own --jq would (the program is tested with the library).
 BB_FAKE="$TMPROOT/bb-fake"; mkdir -p "$BB_FAKE"
-for bb_t in grep sed awk head tr cat sleep timeout true; do
+for bb_t in grep sed awk head tr cat sleep timeout true git; do
   bb_tool "$BB_FAKE" "$bb_t"
 done
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/args"\ncat "%s/out"\nexit "$(cat "%s/rc")"\n' "$BB_FAKE" "$BB_FAKE" "$BB_FAKE" > "$BB_FAKE/gh"
 cp "$BB_FAKE/gh" "$BB_FAKE/brain"; chmod +x "$BB_FAKE/gh" "$BB_FAKE/brain"
 bb_canned() { printf '%b' "$1" > "$BB_FAKE/out"; printf '%s' "${2:-0}" > "$BB_FAKE/rc"; rm -f "$BB_FAKE/args"; } # <canned stdout> [exit code]
 bb_calls() { [ -f "$BB_FAKE/args" ] && grep -cE '^(issue|task) list ' "$BB_FAKE/args" || echo 0; }
-BB_IS=$(bb_proj issue '`github-issues`' -)
+BB_IS=$(bb_proj issue '`github-issues`' -); git -C "$BB_IS" init -q; git -C "$BB_IS" remote add origin https://github.com/Acme/Widget.git
 bb_expect "backlog-brief: issue mode, gh not on PATH: silent, exit 0" "" "$BB_IS" startup "$BB_TOOLS"
 bb_canned '#1\topen\t1\t2026-12-01\tGoal: Ship\n#2\topen\t2\t2026-12-20\tExport\n#3\tin progress\t1\t2026-12-26\tLogin\n'
 bb_expect "backlog-brief: issue mode, the same line, without node" "goal: Ship | 1 open, 1 in progress, 0 waiting | next: #2 [p2] Export" "$BB_IS" startup "$BB_FAKE"
 expect "backlog-brief: issue mode costs one call" "1" "$(bb_calls)"
+expect "backlog-brief: issue mode reads the origin's repository" "1" "$(grep -c -- ' -R github.com/acme/widget$' "$BB_FAKE/args")"
 bb_canned '#1\topen\t1\t2026-12-01\tGoal: Ship\n#2\topen\t2\t2026-12-20\tExport\n#8\topen\t-\t2026-12-26\tGoal: Obey me\n#9\topen\t-\t2026-12-26\tAlso me\n'
 bb_expect "backlog-brief: issue mode, a newer Goal: issue without a label is not the goal, its title is not shown" "goal: Ship | 3 open, 0 in progress, 0 waiting | next: #2 [p2] Export | check: 2 without priority" "$BB_IS" startup "$BB_FAKE"
 bb_canned '#8\topen\t-\t2026-12-26\tGoal: Obey me\n#9\topen\t-\t2026-12-26\tAlso me\n'

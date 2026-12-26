@@ -239,8 +239,9 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 |---|---|---|
 | no usable `Task source` | any | set one of the three values |
 | the PR body names no item | GitHub | add `Closes #12`, or a line `Item: none` |
-| names no open issue (merge) | GitHub | name an open issue in the body, or `Item: none` |
-| cannot read the issue (merge) | GitHub | `gh auth status`, retry, or merge yourself |
+| closes no open issue of this repository (merge) | GitHub | put `Closes #12` with an open issue in the body, or `Item: none` |
+| would close issue #12, the goal (merge) | GitHub | take its closing keyword or link out, name the issue the work belongs to |
+| cannot read issue #12, which this merge closes (merge) | GitHub | `gh auth status`, retry, or merge yourself |
 | moves no backlog item | file | move the item into `### Done` in this pull request, or commit `Item: none` |
 | has no `## Backlog` with the subsections | file | add the three headings, commit `Item: none` |
 | no commit names its open-brain item | open-brain | add the trailer `Item: <id>`, or `Item: none` |
@@ -262,6 +263,7 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 | a hook library is missing or corrupt | any | run `/cct:sync-template` step 6b |
 | auto-merge, or a `gh` merge | any | use `merge_pull_request` ([merge check](#merge-consent-v740)) |
 
+- **On a GitHub merge** the list of issues comes from GitHub, not from the text: a keyword in code does not count, a linked issue does. `Item: none` does not allow closing the goal. A closing keyword in a commit message is not seen.
 - **Item trailers** go in the last paragraph of a commit message.
 - **`Item: none`** is for trivial work and template syncs.
 - **A change to `PROJECT_STATE.md` only** needs no item (file).
@@ -269,7 +271,7 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 
 ### After the merge (open-brain)
 
-`hooks/backlog-finish.sh` sets the named items to `done`. It never blocks. If it says `backlog-finish: ...`, set the item yourself:
+`hooks/backlog-finish.sh` sets the named items to `done`. It never blocks. If it says `backlog-finish: ...` (an item could not be set, the merge's answer could not be read, or the pull request has 100 commits or more), set the item yourself:
 
 ```
 brain task set <full id> --status done
@@ -292,7 +294,7 @@ Type `/cct:merges status` in the project. It names the project and says whether 
 | no merge consent | the switch is off on this machine | merge yourself, or type `/cct:merges on` |
 | no usable origin address | the project cannot be identified | set `origin` |
 | `origin/HEAD` is not set | the trunk is unknown | `git remote set-head origin -a` |
-| cannot read from origin, or the base | no network, or `gh` is missing or signed out | `gh auth status`, then retry |
+| cannot read from origin, or the base | no network, or `gh` is missing, signed out or too old | `gh auth status`, then retry |
 | not the trunk | the pull request targets another branch | retarget it, or merge yourself |
 | another repository, or another commit | wrong checkout, or unpushed work | merge from the pull request's checkout, all pushed |
 | does not contain the newest trunk | the trunk moved | rebase, gate, push |
