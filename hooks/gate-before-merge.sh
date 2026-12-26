@@ -6,7 +6,8 @@
 # targets main/master (fast-forward merge by push) are gated too, because the
 # native git/gh CLI is allowed again. The MCP branch is unchanged -- those are
 # GitHub tools, not the retired git-tools server. Escape hatch:
-# <cwd>/.claude/git-guard-off.
+# <cwd>/.claude/git-guard-off -- for local merges and pushes. It never opens a
+# pull request merge (v7.4.0): the user can always merge.
 #
 # v2.4.0 (A6): a merge initiated while the checkout is on a PROTECTED branch is
 # refused outright, before the artifact is even read — on that topology the
@@ -225,7 +226,15 @@ JSON_PARSER=$_np_jp
 command -v gc_current_branch >/dev/null 2>&1 || { echo "BLOCKED: $lib is present but corrupt (gc_current_branch undefined) — this gate cannot evaluate the command, refusing" >&2; exit 2; }
 
 gc_read_stdin --preparsed
-gc_guard_off && exit 0
+# The kill switch opens everything but a pull request merge: a merge tool, or a `gh pr merge` in the command or in a
+# script it runs (read in a subshell: the walk below widens GC_CMD itself).
+if gc_guard_off; then
+  case "$GC_TOOL" in
+    mcp__*) ;;
+    *) ( gc_dir_rule gate-before-merge "$GC_CWD" 2>/dev/null
+         gc_has_ghpr_merge "$(printf '%s\n' "$GC_CMD" "${GC_BODIES[@]}")" ) || exit 0 ;;
+  esac
+fi
 
 CWD="$GC_CWD"
 
@@ -239,6 +248,13 @@ A6_MOVE_TARGET=""
 A6_MUT_SEG=""
 moved=0
 mutated=0
+
+# a6_last_resort -- the kill-switch line of a refusal; not for a pull request merge, which the switch does not open.
+a6_last_resort() {
+  case "$GC_TOOL" in mcp__*) return 0 ;; esac
+  [ -z "${ghp_seg:-}" ] || return 0
+  echo "(Last resort, and an admission of this guard's limits rather than a remedy: create '.claude/git-guard-off' under this cwd, make the one operation, then delete it.)"
+}
 
 # --- v3.0.1 (A6 fix) argument parsing, deliberately LOCAL to this hook -------
 #
@@ -724,7 +740,7 @@ a6_deny_unresolved_c() {
 # case below, because that case's `*)` arm is exactly the door an unreadable
 # tool_name walks through. See gc_cmd_unreadable in hooks/lib/git-cmd.sh.
 if gc_cmd_unreadable; then
-  echo "BLOCKED: gate-before-merge: the payload carries a command this gate could not read, so it cannot rule out a merge -- refusing. Re-run the command. (If it repeats: create '.claude/git-guard-off' under this cwd, make the one fix, then delete it.)" >&2
+  echo "BLOCKED: gate-before-merge: the payload carries a command this gate could not read, so it cannot rule out a merge -- refusing. Re-run the command. (If it repeats: create '.claude/git-guard-off' under this cwd, make the one fix, then delete it. It does not open a pull request merge.)" >&2
   exit 2
 fi
 
@@ -1311,7 +1327,7 @@ if [ "$A6_KIND" = "moved" ]; then
     echo "  discriminator:   the branch change comes FIRST, so every branch-derived input to this gate is the pre-change value. The change TARGET is read from the command instead, because that is an argument rather than state the command can move."
     echo "Could not determine: this hook runs before the command, and the command moves HEAD before the gated clause executes. Letting it through would not merely skip a check — the gate would compare its artifact against THIS checkout's HEAD and pass, emitting a green receipt for content it never examined."
     echo "ALLOWED without a gate run: run the two as SEPARATE calls — do the checkout, then issue the merge/pull/push on its own, where this gate can see the branch it lands on. A gated operation placed BEFORE the branch change is also fine ('gh pr merge …; git checkout main; git pull --ff-only'), and a push that NAMES its destination ('git push origin <branch>') never consults the current branch at all, so it is immune to this by construction."
-    echo "(Last resort, and an admission of this guard's limits rather than a remedy: create '.claude/git-guard-off' under this cwd, make the one operation, then delete it.)"
+    a6_last_resort
   } >&2
   exit 2
 fi
@@ -1396,7 +1412,7 @@ if gc_on_main "$CWD"; then
         echo "Do this instead: check out the merge target (the PR branch head), run '$(gc_gate_cmd)' there, and merge from that checkout — or gate on the branch before opening the PR."
         ;;
     esac
-    echo "(Last resort, and an admission of this guard's limits rather than a remedy: create '.claude/git-guard-off' under this cwd, make the one operation, then delete it.)"
+    a6_last_resort
   } >&2
   exit 2
 fi

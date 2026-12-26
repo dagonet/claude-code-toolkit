@@ -9,13 +9,14 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 ### Added
 - **`/cct:merges on`, `off`, `status`.** You type it, once per project and machine. `on` works only in a terminal session you are sitting at. [How it works](README.md#let-agents-merge).
 - **The merge check.** An agent merge needs consent, a gate pass on exactly this commit, the newest trunk, the trunk as target, a review approval and the backlog item.
-- **The review record.** `cct:code-reviewer` states `Approved: <commit>` or `Not approved: <commit>`. A rebase keeps the approval as long as it neither changes nor moves the changed lines.
-- **`**Always ask paths**`**, an optional line in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#always-ask-paths)). This repository sets `user-level-reference/ templates/`.
+- **The review record.** `cct:code-reviewer` states `Approved: <commit>` or `Not approved: <commit>`. A rebase keeps the approval as long as the changed lines, their position and the lines next to them stay the same. Edits to `PROJECT_STATE.md` do not count when other files change too.
+- **`**Always ask paths**`**, an optional line in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#always-ask-paths)). This repository sets `user-level-reference/ templates/ agents/`.
 - **Deny rule** `Edit(~/.claude/cct/**)` in the six template settings and the user-level reference.
 
 ### Changed
 - Agents merge only with the GitHub MCP tool `merge_pull_request`. The call names the commit (`expectedHeadSha`), so a push in the last second cannot slip in. Every `gh` merge, every auto-merge and `--admin` are refused.
-- `AGENT_TEAM.md`: the merge protocol says who merges. A merge by an agent needs a review, also for T1.
+- `.claude/git-guard-off` no longer opens a pull request merge. It still opens commits, local merges, pushes and new pull requests.
+- `AGENT_TEAM.md` and `CLAUDE.md`: the merge protocol says who merges. A merge by an agent needs a review, also for T1.
 - The report check reads hand-backs: a report sent with `SubagentHandback` is judged like a text report. Coders and reviewers may be prompted differently than before.
 - The self-review counter counts the new refusals.
 
@@ -27,6 +28,7 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 - The desktop app and VS Code cannot switch consent on.
 - The switch relies on an undocumented variable, `CLAUDE_CODE_SESSION_ATTENDED`. If Claude Code drops it, `on` is refused everywhere.
 - This is a guard rail, not a wall. A determined bypass is not covered.
+- No guard sees `gh api`, or the GitHub MCP tools `push_files` and `create_or_update_file`, which can write to the trunk directly (B-47).
 - The merge check runs only in projects set up from the templates.
 - Releases, irreversible deletion, spending and going live stay with you by rule, not by hook.
 - In this repository most fixes touch hooks, so many pull requests stay with you.
@@ -36,11 +38,12 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 **Agents that merge today stop until you type `/cct:merges on` once. `gh` merges by agents end for good.**
 1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.4.0`.
    Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
-2. Run `/cct:sync-template` in each project: `AGENT_TEAM.md` and `.claude/settings.json` changed. You merge that sync pull request yourself.
+2. Run `/cct:sync-template` in each project: `AGENT_TEAM.md`, `CLAUDE.md` and `.claude/settings.json` changed. You merge that sync pull request yourself.
 3. Add `Edit(~/.claude/cct/**)` to `permissions.deny` in `~/.claude/settings.json`, as in the reference.
 4. Sign in to `gh` (`gh auth status`). If `origin/HEAD` is missing, run `git remote set-head origin -a`.
-5. In a terminal session in the project, type `/cct:merges on`.
-6. Optional: add `**Always ask paths**` to the project's `PROJECT_CONTEXT.md`. A sync does not add it.
+5. Check that `PROJECT_CONTEXT.md` has a `**Gate**` command, on the trunk too. Without one agents cannot merge, and you merge until there is one.
+6. In a terminal session in the project, type `/cct:merges on`.
+7. Optional: add `**Always ask paths**` to the project's `PROJECT_CONTEXT.md`. A sync does not add it.
 
 ### Measured
 to be filled at release

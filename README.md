@@ -81,7 +81,7 @@ flowchart LR
 
 **Checked before each agent merge:**
 
-- the gate passed on exactly this commit;
+- the gate passed on exactly this commit. A project without a `**Gate**` command in `PROJECT_CONTEXT.md` has nothing to pass: you merge until there is one;
 - the branch contains the newest trunk, and the pull request targets the trunk;
 - `cct:code-reviewer` wrote `Approved: <commit>` for this change;
 - the backlog item check passes.
@@ -91,7 +91,7 @@ flowchart LR
 - Pull requests that change Claude settings, `.mcp.json`, hooks, `.claude-plugin`, `.github`, `PROJECT_CONTEXT.md`, `VERSION` or a path in `**Always ask paths**`.
 - Releases, irreversible deletion, spending money, going live. These are rules, not hooks.
 
-Agents merge only with the GitHub MCP tool `merge_pull_request`. Every `gh` merge and every auto-merge is refused. The check needs the `gh` CLI signed in. Codex has no such command, so agents there never merge. If a merge is refused, see [`docs/verification.md`](docs/verification.md#merge-consent-v740).
+Agents merge only with the GitHub MCP tool `merge_pull_request`. Every `gh` merge and every auto-merge is refused, also with `.claude/git-guard-off`. The check needs the `gh` CLI signed in. Codex has no such command, so agents there never merge. If a merge is refused, see [`docs/verification.md`](docs/verification.md#merge-consent-v740).
 
 ### Project templates
 

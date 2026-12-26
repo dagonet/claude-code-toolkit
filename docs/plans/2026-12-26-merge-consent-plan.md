@@ -10,7 +10,7 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent
 - `permissions.deny` with `Edit(~/dir/**)` refuses the Write tool in that folder, in auto mode too.
 
 ## Shared interface (done): `hooks/lib/merge-consent.sh`
-- `mc_key <dir>` sets `MC_KEY` (`host+owner+repo`), `MC_FILE`; `mc_on <dir>`; `mc_base <dir>`; `mc_change_id <dir> <base> <commit>`; `mc_ask_path <path> <extra>`; `mc_extra <top> <commit>` prints the project's own always-ask entries; `mc_judge <top> <pr number> <owner/repo>` sets `MC_MSG`.
+- `mc_key <dir>` sets `MC_KEY` (`host+owner+repo`), `MC_FILE`; `mc_base <dir>`; `mc_change_id <dir> <base> <commit>`; `mc_ask_path <path> <extra>`; `mc_extra <top> <commit>` prints the project's own always-ask entries; `mc_judge <top> <pr number> <owner/repo>` sets `MC_MSG`.
 - Consent: the file `$HOME/.claude/cct/merge-consent/$MC_KEY` exists.
 - Review record: the file `<gate dir>/review.<change id>` exists (`gc_gate_dir` in `hooks/lib/git-cmd.sh`).
 
@@ -22,7 +22,7 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent
 ## Task 1: the switch
 - `hooks/merge-consent.sh`, registered in `hooks/hooks.json` under `UserPromptExpansion`, matcher `cct:merges`, through `run-hook.sh`; class machine, polarity open in `hooks/lib/hook-class.sh`.
 - Accepts only: `command_source` `plugin` and no `agent_id`; `on` also needs `CLAUDE_CODE_ENTRYPOINT` `cli` together with `CLAUDE_CODE_SESSION_ATTENDED` `1`. Anything else answers "refused" with the reason and changes nothing. The desktop app and VS Code therefore cannot switch consent on: the user types the command in a terminal session. `off` and `status` work in any session.
-- `hooks/dispatch.sh` refuses, in every project, a Bash or PowerShell command that contains the store path `cct/merge-consent` or the command `cct:merges`, or that starts the hook with `sh`, `bash` or `run-hook.sh`. Text counts too: a commit message that names the command goes in a file (`git commit -F`).
+- `hooks/dispatch.sh` refuses, in every project, a Bash or PowerShell command that contains the store path `cct/merge-consent`, the command `cct:merges` with `on` as its next word, or that starts the hook with `sh`, `bash` or `run-hook.sh`. A search or a commit message that only names the command passes.
 - `on` writes the file (content: UTC time, origin address without credentials), `off` removes it, `status` or no argument reports. Every answer names the project and the state in one or two plain sentences. No origin: refuse.
 - `skills/merges/SKILL.md` with `disable-model-invocation: true` and `agents/openai.yaml`. Its body is only the fallback when the hook did not run: say so, change nothing.
 - `Edit(~/.claude/cct/**)` in `permissions.deny` of the six templates (byte-identical) and `user-level-reference/settings.json`. One line in `scripts/lib/codex-guards.txt`: not enforced in Codex yet.
@@ -43,5 +43,5 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent
 
 ## Task 4: documents and release
 - `AGENT_TEAM.md` merge protocol (six variants), `PROJECT_CONTEXT.md` optional field `**Always ask paths**` if the size cap allows, README, `docs/architecture.md`, `docs/verification.md`, CHANGELOG with the downstream note (projects whose agents merge today stop until the user types the command), version 7.4.0, Context Budget column.
-- This repository: `**Always ask paths**` with `user-level-reference/ templates/`.
+- This repository: `**Always ask paths**` with `user-level-reference/ templates/ agents/`.
 - Full tests, whole-branch review, live trial: an agent merges a small docs pull request here.

@@ -226,12 +226,13 @@ Type `/cct:merges status` in the project. It names the project and says whether 
 | another repository, or another commit | wrong checkout, or unpushed work | merge from the pull request's checkout, all pushed |
 | does not contain the newest trunk | the trunk moved | rebase, gate, push |
 | no passed gate | this exact commit was not tested | `cct-gate` |
-| no approving review | the reviewer has not approved this change | run `cct:code-reviewer` on it |
+| needs a `**Gate**` command | `PROJECT_CONTEXT.md` names none, on the trunk or here | merge yourself, or add one |
+| no approving review | the reviewer has not approved this change, or judged it against an old trunk | `git fetch`, then `cct:code-reviewer` on the pushed commit |
 | always goes to the user | an always-ask path changed | merge yourself |
 | `gh` merge, `--admin` or auto-merge | agents may not use these | use `merge_pull_request` |
 | name the commit you merge | the call lacks `expectedHeadSha` | repeat it with the commit the text names |
 
-The backlog item refusals are under [Backlog discipline](#backlog-discipline-v700).
+`.claude/git-guard-off` does not open a pull request merge. The backlog item refusals are under [Backlog discipline](#backlog-discipline-v700).
 
 ## Codex (v7.3.0)
 
