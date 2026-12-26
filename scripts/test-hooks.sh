@@ -14947,6 +14947,130 @@ https://h/a+b/c|none
 https://h/a/../b|none
 MCKEYS
 
+# ---- B-44: hooks/lib/backlog.sh -- one reader for the three places a backlog can live. gh and brain are stand-ins
+# on a private PATH; no row calls a real server. TZ=UTC keeps the day a timestamp falls on fixed.
+echo "=== hooks/lib/backlog.sh (backlog reader, three places) ==="
+BL_LIB="$ROOT/hooks/lib/backlog.sh"
+BL_FAKE="$TMPROOT/bl-fake"; mkdir -p "$BL_FAKE"
+# The gh stand-in applies the --jq program it receives to the canned JSON, with the host's jq, so the program is tested.
+printf '%s\n' '#!/bin/sh' "d='$BL_FAKE'" \
+  'printf "%s\n" "$*" >> "$d/args"' \
+  'rc=$(cat "$d/rc")' \
+  'if [ "$rc" != 0 ]; then cat "$d/err" >&2; exit "$rc"; fi' \
+  'q=' \
+  'while [ $# -gt 0 ]; do [ "$1" != --jq ] || q=$2; shift; done' \
+  'exec jq -r "$q" "$d/out"' > "$BL_FAKE/gh"
+printf '%s\n' '#!/bin/sh' "d='$BL_FAKE'" \
+  'printf "%s\n" "$*" >> "$d/args"' \
+  'cat "$d/out"' \
+  'exit "$(cat "$d/rc")"' > "$BL_FAKE/brain"
+chmod +x "$BL_FAKE/gh" "$BL_FAKE/brain"
+bl_canned() { printf '%s' "$1" > "$BL_FAKE/out"; printf '%s' "${2:-0}" > "$BL_FAKE/rc"; printf '%s\n' "${3:-}" > "$BL_FAKE/err"; rm -f "$BL_FAKE/args"; } # <stdout> [exit] [stderr]
+bl_call() { ( PATH="$BL_FAKE:$PATH"; export PATH TZ=UTC; . "$BL_LIB" 2>/dev/null || exit 99; "$@" ) 2>/dev/null; }
+bl_is() { # <label> <want: rc=N then the output, tabs shown as |, lines joined by ;> <function> <args...>
+  local l=$1 w=$2 o rc; shift 2
+  o=$(bl_call "$@"); rc=$?
+  o=$(printf '%s' "$o" | tr '\t\n' '|;')
+  expect "$l" "$w" "rc=$rc $o"
+}
+bl_proj() { # <name> <Task source|-> [state file text] [extra context line] -> project dir with an origin remote
+  local d="$TMPROOT/bl-$1"; mkdir -p "$d"
+  git -C "$d" init -q && git -C "$d" remote add origin "git@github.com:Acme/Widget.git"
+  if [ "$2" != "-" ]; then printf '# Ctx\n\n- **Task source**: %s\n%s\n' "$2" "${4:-}" > "$d/PROJECT_CONTEXT.md"; fi
+  if [ -n "${3:-}" ]; then printf '%b' "$3" > "$d/PROJECT_STATE.md"; fi
+  printf '%s\n' "$d"
+}
+bl_v() { "$1" "$2"; printf '%s' "${!3}"; } # <function> <top> <variable it sets>
+
+BL_F=$(bl_proj file '`plan-files`' '## Backlog\n\n### Untriaged\n\n- B-1 No tags\n- B-2 [2026-12-20] [waiting] [p2] Tags in any order\n- B-3 [odd] Unknown bracket stays\n\n### Ranked\n\n- B-12 [p1] [in progress] [2026-12-26] Pit stop rule\n- B-4 [in progress] Ranked without priority\n- B-8 (parked: with related work) Edge cases\n- B-9 Ranked plain\n\n### Done\n\n- B-5 [dropped] Gone\n- B-6 [p1] Old\n')
+BL_FW='B-1|open|-|-|No tags;B-2|waiting|2|2026-12-20|Tags in any order;B-3|open|-|-|[odd] Unknown bracket stays;B-12|in progress|1|2026-12-26|Pit stop rule;B-4|in progress|3|-|Ranked without priority;B-8|open|5|-|(parked: with related work) Edge cases;B-9|open|3|-|Ranked plain'
+bl_is "backlog-lib: mode file" "rc=0 file" bl_v bl_mode "$BL_F" BL_MODE
+bl_is "backlog-lib: mode issue, without backticks" "rc=0 issue" bl_v bl_mode "$(bl_proj mi github-issues)" BL_MODE
+bl_is "backlog-lib: mode brain" "rc=0 brain" bl_v bl_mode "$(bl_proj mb '`open-brain`')" BL_MODE
+bl_is "backlog-lib: mode, an unknown value: empty" "rc=0 " bl_v bl_mode "$(bl_proj mu '`jira`')" BL_MODE
+bl_is "backlog-lib: mode, no PROJECT_CONTEXT.md: empty" "rc=0 " bl_v bl_mode "$(bl_proj mn -)" BL_MODE
+bl_is "backlog-lib: project is the last part of the origin address" "rc=0 Widget" bl_v bl_project "$BL_F" BL_PROJECT
+bl_is "backlog-lib: project from the field" "rc=0 gadget" bl_v bl_project "$(bl_proj pf '`open-brain`' '' '- **Backlog project**: `gadget`')" BL_PROJECT
+bl_is "backlog-lib: project, an unfilled placeholder: the origin" "rc=0 Widget" bl_v bl_project "$(bl_proj pp '`open-brain`' '' '- **Backlog project**: `{{BACKLOG_PROJECT}}`')" BL_PROJECT
+bl_is "backlog-lib: file rows: every tag, ranked and parked lines, Done left out" "rc=0 $BL_FW" bl_rows "$BL_F"
+BL_FC=$(bl_proj crlf '`plan-files`')
+sed 's/$/\r/' "$BL_F/PROJECT_STATE.md" > "$BL_FC/PROJECT_STATE.md"
+bl_is "backlog-lib: file rows, CRLF" "rc=0 $BL_FW" bl_rows "$BL_FC"
+BL_T=$(bl_proj ctl '`plan-files`' "## Backlog\n\n### Untriaged\n\n- B-1 a\ttab \033[31mred\007\n- B-2 $(printf '%0200d' 0 | tr 0 x)\n\n### Ranked\n\n### Done\n")
+bl_is "backlog-lib: titles lose control characters and are cut to 80" "rc=0 B-1|open|-|-|a tab [31mred;B-2|open|-|-|$(printf '%077d' 0 | tr 0 x)..." bl_rows "$BL_T"
+bl_is "backlog-lib: file rows, no PROJECT_STATE.md: 1" "rc=1 " bl_rows "$(bl_proj nostate plan-files)"
+bl_is "backlog-lib: file rows, a subsection missing: 1" "rc=1 " bl_rows "$(bl_proj noshape plan-files '## Backlog\n\n### Untriaged\n\n- B-1 x\n')"
+bl_is "backlog-lib: rows, no Task source: 1" "rc=1 " bl_rows "$(bl_proj nomode -)"
+bl_is "backlog-lib: file item in progress" "rc=0 in progress" bl_item "$BL_F" B-12
+bl_is "backlog-lib: file item, B-1 is not B-12" "rc=0 open" bl_item "$BL_F" B-1
+bl_is "backlog-lib: file item waiting" "rc=0 waiting" bl_item "$BL_F" B-2
+bl_is "backlog-lib: file item, dropped counts as done" "rc=0 done" bl_item "$BL_F" B-5
+bl_is "backlog-lib: file item, none such: 2" "rc=2 " bl_item "$BL_F" B-99
+bl_is "backlog-lib: file item, unreadable: 1" "rc=1 " bl_item "$(bl_proj nostate2 plan-files)" B-1
+bl_is "backlog-lib: file item, open and Done at once is still open" "rc=0 open" bl_item "$(bl_proj stale plan-files '## Backlog\n\n### Untriaged\n\n### Ranked\n\n- B-1 x\n\n### Done\n\n- B-1 x\n')" B-1
+
+if command -v jq >/dev/null 2>&1; then
+BL_I=$(bl_proj issue '`github-issues`')
+bl_canned '[{"number":12,"title":"Two\n\twords \\ back","updatedAt":"2026-12-20T12:00:00Z","labels":[{"name":"priority:2"},{"name":"in progress"}]},{"number":3,"title":"Goal: Win","updatedAt":"2026-12-19T12:00:00Z","labels":[]},{"number":7,"title":"Held","updatedAt":"2026-12-18T12:00:00Z","labels":[{"name":"waiting"},{"name":"priority:9"}]}]'
+bl_is "backlog-lib: issue rows, oldest first, labels read, title made safe" 'rc=0 #3|open|-|2026-12-19|Goal: Win;#7|waiting|-|2026-12-18|Held;#12|in progress|2|2026-12-20|Two  words \ back' bl_rows "$BL_I"
+expect "backlog-lib: issue rows are one gh call for the open issues" "1:issue list --state open --limit 200 --json number,title,labels,updatedAt --jq" "$(grep -c '^issue list' "$BL_FAKE/args"):$(head -1 "$BL_FAKE/args" | sed 's/ --jq .*/ --jq/')"
+bl_canned '[]'
+bl_is "backlog-lib: issue rows, no open issue: nothing, 0" "rc=0 " bl_rows "$BL_I"
+bl_canned "$(jq -nc '[range(200) | {number:., title:"t", updatedAt:"2026-12-20T12:00:00Z", labels:[]}]')"
+bl_is "backlog-lib: issue rows, a full page is a capped count: 1" "rc=1 " bl_rows "$BL_I"
+bl_canned '[]' 1 'gh: not logged in'
+bl_is "backlog-lib: issue rows, gh fails: 1" "rc=1 " bl_rows "$BL_I"
+bl_is "backlog-lib: issue item, gh fails: 1" "rc=1 " bl_item "$BL_I" '#12'
+bl_canned '' 1 'GraphQL: Could not resolve to an issue or pull request with the number of 99. (repository.issue)'
+bl_is "backlog-lib: issue item, none such: 2" "rc=2 " bl_item "$BL_I" 99
+bl_canned '{"state":"OPEN","labels":[{"name":"in progress"}],"url":"https://github.com/Acme/Widget/issues/12"}'
+bl_is "backlog-lib: issue item in progress" "rc=0 in progress" bl_item "$BL_I" '#12'
+bl_canned '{"state":"CLOSED","labels":[{"name":"waiting"}],"url":"https://github.com/Acme/Widget/issues/12"}'
+bl_is "backlog-lib: issue item closed" "rc=0 done" bl_item "$BL_I" 12
+bl_canned '{"state":"MERGED","labels":[],"url":"https://github.com/Acme/Widget/pull/5"}'
+bl_is "backlog-lib: issue item, a pull request is no item: 2" "rc=2 " bl_item "$BL_I" 5
+bl_canned '{}'
+bl_is "backlog-lib: issue item, not a number: 2" "rc=2 " bl_item "$BL_I" '--web'
+expect "backlog-lib: issue item, not a number: gh never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
+else
+  skip_host "backlog-lib: issue rows and items" "no jq on this host" 13
+fi
+
+if command -v node >/dev/null 2>&1; then
+BL_B=$(bl_proj brain '`open-brain`')
+BL_U1=11111111-1111-1111-1111-111111111111
+BL_BJ='[{"id":"'$BL_U1'","number":12,"title":"New\tone\u0007","status":"blocked","priority":2,"created_at":"2026-12-20T00:00:00+00:00","updated_at":"2026-12-21T12:00:00.123456+00:00","extra":1},{"id":"u-old","title":"Goal: Win","status":"in_progress","priority":null,"created_at":"2026-12-01T00:00:00+00:00"},{"id":"u-done","number":3,"title":"Past","status":"done","created_at":"2026-11-01T00:00:00+00:00"}]'
+bl_canned "$BL_BJ"
+bl_is "backlog-lib: brain rows, oldest first, number else id, done left out" "rc=0 u-old|in progress|-|-|Goal: Win;T-12|waiting|2|2026-12-21|New one" bl_rows "$BL_B"
+expect "backlog-lib: brain rows are one call for this project's unfinished items" "task list --project Widget --status open,in_progress,blocked --limit 1000 --json" "$(cat "$BL_FAKE/args")"
+bl_is "backlog-lib: brain item by T-number" "rc=0 waiting" bl_item "$BL_B" T-12
+expect "backlog-lib: brain item asks for finished items too" "task list --project Widget --status open,in_progress,blocked,done --limit 1000 --json" "$(tail -1 "$BL_FAKE/args")"
+bl_is "backlog-lib: brain item by bare number" "rc=0 done" bl_item "$BL_B" 3
+bl_is "backlog-lib: brain item by full id, though it has a number" "rc=0 waiting" bl_item "$BL_B" "$BL_U1"
+bl_is "backlog-lib: brain item, none such: 2" "rc=2 " bl_item "$BL_B" T-99
+for bl_bad in '{}' 'no json' '[{"id":"x","title":"t","status":"odd"}]' '[{"title":"t","status":"open"}]'; do
+  bl_canned "$bl_bad"
+  bl_is "backlog-lib: brain rows, unusable answer $bl_bad: 1" "rc=1 " bl_rows "$BL_B"
+done
+bl_canned '[]' 1
+bl_is "backlog-lib: brain rows, exit 1: 1" "rc=1 " bl_rows "$BL_B"
+bl_canned '[]' 2
+bl_is "backlog-lib: brain item, exit 2: 1" "rc=1 " bl_item "$BL_B" T-1
+bl_canned "$(node -e 'console.log(JSON.stringify(Array.from({length:1000},(_,i)=>({id:"u"+i,number:i+1,title:"t",status:"open"}))))')"
+bl_is "backlog-lib: brain rows, a full page is a capped count: 1" "rc=1 " bl_rows "$BL_B"
+bl_is "backlog-lib: brain item found in a full page" "rc=0 open" bl_item "$BL_B" T-5
+bl_is "backlog-lib: brain item missing from a full page cannot be told: 1" "rc=1 " bl_item "$BL_B" T-5000
+bl_canned '[]'
+BL_BN=$(bl_proj brainnoorigin '`open-brain`'); git -C "$BL_BN" remote remove origin
+bl_is "backlog-lib: brain rows, no project name: 1" "rc=1 " bl_rows "$BL_BN"
+expect "backlog-lib: brain rows, no project name: brain never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
+printf '#!/bin/sh\nexec sleep 30\n' > "$BL_FAKE/brain"
+bl_is "backlog-lib: a brain that hangs is cut off: 1" "rc=1 " bl_rows "$BL_B"
+else
+  skip_host "backlog-lib: brain rows and items" "no node on this host" 20
+fi
+# ---- end B-44 backlog-lib
+
 # ---- v6.3 backlog discipline: hooks/backlog-brief.sh -- one line of backlog debt at every session start (advisory, exit 0).
 # File mode reads PROJECT_STATE.md; issue mode calls `gh issue list` under `timeout 3`, tested with a fake gh on a private PATH
 # (never a real network call). A PATH without gh is a directory of wrappers for just the tools the hook uses.

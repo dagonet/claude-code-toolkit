@@ -701,18 +701,18 @@ fi
 # run-gate.sh is standalone (it must run with no JSON parser on PATH, which
 # sourcing git-cmd.sh forbids), so it REPEATS the definition. lib/agent-model.sh
 # repeats it too (one sourced git call per Agent spawn is the cost it avoids), and so does hooks/backlog-brief.sh
-# (a session-start hook must not source the 1800-line git-cmd.sh for one grep).
-# Assert the four copies are the same literal — a duplicated constant that
+# (a session-start hook must not source the 1800-line git-cmd.sh for one grep), and so does hooks/lib/backlog.sh.
+# Assert the five copies are the same literal — a duplicated constant that
 # drifts is how the fixed instance and the unfixed one end up in the same release.
 GC_KEY_PRE_DEF='GC_KEY_PRE="^(${GC_BOM})?[-*[:space:]]*"'
 gkp_have=0
-for gkf in hooks/lib/git-cmd.sh hooks/run-gate.sh hooks/lib/agent-model.sh hooks/backlog-brief.sh; do
+for gkf in hooks/lib/git-cmd.sh hooks/run-gate.sh hooks/lib/agent-model.sh hooks/backlog-brief.sh hooks/lib/backlog.sh; do
   grep -qF "$GC_KEY_PRE_DEF" "$gkf" && gkp_have=$((gkp_have + 1))
 done
-if [ "$gkp_have" -eq 4 ]; then
-  ok "GC_KEY_PRE defined identically in git-cmd.sh, the standalone run-gate.sh, agent-model.sh and backlog-brief.sh"
+if [ "$gkp_have" -eq 5 ]; then
+  ok "GC_KEY_PRE defined identically in git-cmd.sh, the standalone run-gate.sh, agent-model.sh, backlog-brief.sh and lib/backlog.sh"
 else
-  ko "GC_KEY_PRE definition drifted: found in $gkp_have of 4 files (git-cmd.sh, run-gate.sh, agent-model.sh, backlog-brief.sh)"
+  ko "GC_KEY_PRE definition drifted: found in $gkp_have of 5 files (git-cmd.sh, run-gate.sh, agent-model.sh, backlog-brief.sh, lib/backlog.sh)"
 fi
 
 # 21c-2b. GC_TERMINAL_RC, same census for the same reason (v2.2.5).
