@@ -10,21 +10,21 @@ v2.0
 
 ## How to Use This Document
 
-Look-up reference, not a read-through — load on demand (`CLAUDE.md` -> *Session Bootstrap*). `PROJECT_CONTEXT.md` defines the tech stack, commands, and **task source mode** — read that first, then look up your mode in the **Mode Behavior Table** below.
+Load on demand, not as a read-through (`CLAUDE.md` -> *Session Bootstrap*). `PROJECT_CONTEXT.md` defines the tech stack, commands, and **task source mode** — read that first, then look up your mode in the **Mode Behavior Table** below.
 
 ---
 
 ## Session Initialization
 
 1. **Auto-assume PO role** — every session starts with the PO active.
-2. **Validate PROJECT_CONTEXT.md** — surface gaps to the user before proceeding; if it doesn't exist, create it per the Appendix pointer.
+2. **Validate PROJECT_CONTEXT.md** — surface gaps to the user before proceeding; if it doesn't exist, create it from the template `setup-project` ships.
 3. **Load context** — read MEMORY.md and the current task source to see where the project left off.
 
 ---
 
 ## CRITICAL: Sub-Agent Tool Limitations
 
-**A sub-agent only has the tools its `tools:` frontmatter lists** — a platform limitation, not a config error. Git needs `Bash`; GitHub writes need the matching `mcp__MCP_DOCKER__*` tool. **The agent file is the source of truth (`cct:<name>` = the cct plugin's `agents/<name>.md`; a project's own agents live in `.claude/agents/`) — read the target agent's `tools:` line before putting an operation in its spawn prompt.**
+**A sub-agent only has the tools its `tools:` frontmatter lists**. Git needs `Bash`; GitHub writes need the matching `mcp__MCP_DOCKER__*` tool. **The agent file is the source of truth (`cct:<name>` = the cct plugin's `agents/<name>.md`; a project's own agents live in `.claude/agents/`) — read the target agent's `tools:` line before putting an operation in its spawn prompt.**
 
 ### Agents that can do their own git + GitHub I/O:
 `cct:coder`/`<lang>-tools:<lang>-coder` if installed (`Bash` + PR tools); `cct:code-reviewer` (`Bash`, review-write); `cct:tester` (`Bash`, issue-comment).
@@ -48,7 +48,7 @@ Look-up reference, not a read-through — load on demand (`CLAUDE.md` -> *Sessio
 - **Never reviews code inline** — `cct:code-reviewer` is spawned T2+; T1 relies on the coder's gate run (an agent merge needs a review).
 - **Read discipline**: Read/Grep only for targeted verification (1-2 files) and orchestration files; open-ended exploration goes to **`cct:Explore`** (see Model & Effort Policy).
 - **Never runs builds or tests** — coders gate, tester verifies, `cct:ops` handles env/tool work; PO verifies via the gate artifact.
-- Closes tasks after merge; does **NOT** block the merge pipeline.
+- Finishes items after merge; does **NOT** block the merge pipeline.
 - **Open Brain context mediation**: search before spawning, include findings, capture insights after (*Open Brain Context for Agents*).
 - **Keep `PROJECT_STATE.md` → `## Now` current** in both modes: goal, current step, next step, ≤ 1 KB; update it when the step changes. The plugin's `now-brief` hook re-shows it after compaction.
 
@@ -62,40 +62,80 @@ Look-up reference, not a read-through — load on demand (`CLAUDE.md` -> *Sessio
 
 ## Workstream Model
 
-### What is a workstream?
-
 An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> merge`. Each is autonomous; no shared reviewer or tester.
 
 ## Mode Behavior Table
 
-The `task-source` field in `PROJECT_CONTEXT.md` determines which column applies.
+**Task source** in `PROJECT_CONTEXT.md` picks the column. Item states: `## Backlog`.
 
-| Action | `github-issues` | `plan-files` |
-|--------|-----------------|--------------|
+| Action | `github-issues` | `plan-files`, `open-brain` |
+|--------|-----------------|----------------------------|
 | **Task definition** | GitHub Issue with acceptance criteria | `docs/plans/sprint-N-*.md` with task sections |
 | **RE output** | Issue markdown for PO to post | Plan file markdown for PO to save |
 | **Architect guidance** | Comment on the GitHub Issue | Inline `## Architect Guidance` section in plan file |
 | **Dev discovers task** | Dev reads issue via `mcp__MCP_DOCKER__issue_read` | PO inlines task AC + files in dev prompt |
-| **Review findings** | PR review via `mcp__MCP_DOCKER__pull_request_review_write` | same |
-| **Test findings** | PR comment via `mcp__MCP_DOCKER__add_issue_comment` | same |
-| **Close task** | PO closes GitHub Issue via `mcp__MCP_DOCKER__issue_write` | Move the item into `### Done` in `PROJECT_STATE.md` |
 | **Branch naming** | `feature/issue-{number}` or `bugfix/issue-{number}` | PO specifies per task (e.g. `feature/calendar-tz-fix`) |
 | **Worktree naming** | `{base}/{project}-issue-{number}/` | `{base}/{project}-{branch-name}/` |
 | **Commit convention** | `issue-{number}: {description}` | `feat:`/`fix:`/`chore:`/`test:`/`docs:` prefixes |
-| **Tech debt tracking** | GitHub Issue with `tech-debt` label | Item under `## Backlog` in `PROJECT_STATE.md` |
-| **Sprint state** | `PROJECT_STATE.md` with issue/PR numbers | `PROJECT_STATE.md` `## Backlog` and `## Current Sprint` |
+
+In every mode: review findings go in a PR review, test findings in a PR comment, and `PROJECT_STATE.md` `## Current Sprint` lists the sprint's items and PRs.
 
 ---
 
 ## Backlog
 
-Issue mode: item = issue `#N`, done = closed, rank = label `priority:1`..`3`, untriaged = open without one. File mode: `PROJECT_STATE.md` `## Backlog` holds `### Untriaged`, `### Ranked` (top = next) and `### Done` (last 20) as `- B-<n> [in progress] <title>` (tag optional, none = open; numbers rise, never reused).
+One backlog per project, in the place **Task source** names:
+
+| | `open-brain` | `github-issues` | `plan-files` |
+|---|---|---|---|
+| open | `open` | open | a line |
+| in progress | `in_progress` | label `in progress` | `[in progress]` |
+| waiting | `blocked` | label `waiting` | `[waiting]` |
+| done | `done` | closed, completed | under `### Done` |
+| dropped | `cancelled` | closed, not planned | under `### Done`, `[dropped]` |
+| priority | field | label `priority:1` to `5` | `[p1]` to `[p5]` |
+| name | `T-12` | `#12` | `B-12` |
+
+- `plan-files`: `PROJECT_STATE.md` `## Backlog` has `### Untriaged`, `### Ranked` and `### Done` (last 20).
+- A line: `- B-<n> [p2] [in progress] [YYYY-MM-DD] <title>`. Tags are optional; the date is the last change; numbers are never reused.
+- A `### Ranked` line without `[p…]` counts as prioritised: its place is its rank.
+- `github-issues`: the PO creates a missing label when an item first needs it. Ask the user before you give a stranger's issue a priority.
+- `open-brain`: the PO creates and changes items (sub-agents cannot). Until short numbers ship, an item's name is its full id.
+
+**Priority:**
+
+- **1:** blocks the goal now, or is urgent whatever the goal (data loss, a security hole)
+- **2:** the next step towards the goal
+- **3:** supports the goal
+- **4:** nice to have
+- **5:** parked
+
+Priority 1 to 3 items say in one line how they help the goal. Start no 4 or 5 on your own.
+
+**Goal:**
+
+- The user sets it with `/goal`. Store it as one item `Goal: <their words>`; a new goal closes the old one.
+- Then derive its items and sort the open ones again.
+- No goal: ask. Goal reached: report, suggest what is next, stop.
+
+**Staying right:**
 
 - Before picking the next task, groom the backlog: close finished items, rank every untriaged item, re-check the top three.
-- Grooming lands on the trunk before any helper starts: a PR that touches only `PROJECT_STATE.md` needs no item.
-- One item = one pull request: an item that needs several PRs is split into several items when ranked.
-- Every PR names its item (issue mode: `Closes #N` in the body; file mode: the PR moves the item into `### Done`), or carries `Item: none` (issue mode: a PR-body line; file mode: a line in the commit's last trailer block; T1 and template sync only; counted).
-- Parallel PRs touching `PROJECT_STATE.md` rebase before merge, as every PR does.
+- Fix what the session-start backlog line reports.
+- An item exists before its work starts; its state changes in the same turn as the work.
+- Done needs evidence: a merge, a test result or a live result.
+- Close only your session's items; for another session's item, send it the evidence.
+- The user reports a merge made on the website: check it, then finish the item yourself.
+- The place cannot be reached: work continues, merges by agents wait.
+
+**Pull requests:**
+
+- One item = one pull request: split a larger item when you rank it.
+- `github-issues`: `Closes #N` in the PR body, or a body line `Item: none`.
+- `plan-files`: the PR moves the item into `### Done`, or a line `Item: none` is in the commit's last trailer block.
+- `open-brain`: a commit trailer `Item: <full id>` or `Item: none`. The merge sets the item `done`; if that step fails, set it yourself.
+- `Item: none` is for T1 and template sync only, and is counted.
+- Grooming lands on the trunk before any helper starts (`plan-files`): a PR that touches only `PROJECT_STATE.md` needs no item.
 
 ---
 
@@ -121,7 +161,7 @@ Not all changes need the full sprint ceremony. The PO selects the tier based on 
 
 ### Tiered Definition of Done
 
-Every tier: existing tests pass, build clean and formatted, no `TODO`/`FIXME`/`HACK` in changed files, post-rebase verification, PR squash-merged, worktree cleaned up, task closed by the PO (see Mode Table).
+Every tier: existing tests pass, build clean and formatted, no `TODO`/`FIXME`/`HACK` in changed files, post-rebase verification, PR squash-merged, worktree cleaned up, item finished (`## Backlog`).
 
 | Checkpoint | T1 | T2 | T3 | T4 |
 |---|---|---|---|---|
@@ -140,7 +180,7 @@ is a reference, never a substitute for the brief.
 
 ```
 Task #{n}: issue #{issue}. Worktree: {path}, branch: feature/issue-{issue}.
-Item: {B-<n> | #N | none}
+Item: {B-<n> | #N | open-brain id | none}
 
 ## Goal
 {1-2 sentences}
@@ -160,17 +200,11 @@ Item: {B-<n> | #N | none}
 Context: the GitHub issue (reference only). Workflow: implement -> commit -> gate -> push -> create PR (`--body-file`, with `Closes #N`) -> report the PR URL.
 ```
 
-**plan-files mode (T2-T3):** same shape as above, except the Task line reads `Task: {title}. Worktree: {path}, branch: {branch}.` (no issue number), the workflow gains "move the item into `### Done` in `PROJECT_STATE.md`" before commit, plus `Architect guidance: {summary or "none"}` and `Context: {plan_file_path} if one exists (reference only)`.
-
-**PO responsibility (plan-files mode):** inline the acceptance criteria and file list directly in the dev spawn prompt — the dev should not need to read the plan file. The path is additional context only.
+**plan-files and open-brain (T2-T3):** same shape, but the Task line is `Task: {title}. Worktree: {path}, branch: {branch}.` Add `Architect guidance: {summary or "none"}` and `Context: {plan_file_path}` (reference only). Before commit, `plan-files` moves the item into `### Done`; `open-brain` puts the `Item:` trailer on the commit.
 
 ---
 
 ## Parallel Development via Git Worktrees
-
-### Why worktrees?
-
-Each developer gets its own working directory and branch, backed by one shared `.git` database — no checkout conflicts, no stashing.
 
 ### Setup
 
@@ -180,7 +214,7 @@ Fallback only (a developer agent creating its own):
 
 ```
 git worktree add {worktree_base}/{project}-issue-{number} -b feature/issue-{number} main   # github-issues
-git worktree add {worktree_base}/{project}-{branch-name} -b {branch-name} main             # plan-files
+git worktree add {worktree_base}/{project}-{branch-name} -b {branch-name} main             # other modes
 ```
 
 See `PROJECT_CONTEXT.md` for the worktree base path; see Mode Behavior Table for naming.
@@ -189,7 +223,6 @@ See `PROJECT_CONTEXT.md` for the worktree base path; see Mode Behavior Table for
 
 - Each worktree is created from `main` at assignment time; each developer works **only** in its assigned worktree.
 - Max parallel workstreams as specified in `PROJECT_CONTEXT.md`. Architect **must** flag scope conflicts before parallel work begins.
-- Completion cleanup (remove worktree, delete branch) is Merge Protocol step 6.
 - `isolation: worktree` cuts from **`origin/main`**, not local `main` or the session branch — a worktree coder lags until an unlanded session PR lands. PO check: `git rev-list --count <base>..<session-branch>` = 0, and `git cat-file -e <base>:<path>` succeeds for every file the brief names. Untracked files are never in the worktree — hand the coder an absolute path.
 - A coder with `isolation: worktree` works where the harness puts it (`<repo>/.claude/worktrees/agent-<id>`), not in a folder the brief names. That worktree holds the coder's branch until it is removed: remove the worktree before checking that branch out elsewhere. The harness removes an unchanged one itself.
 
@@ -197,7 +230,7 @@ See `PROJECT_CONTEXT.md` for the worktree base path; see Mode Behavior Table for
 - never points `git -C` or `cd` at the shared checkout;
 - creates another worktree from its own worktree, `git worktree add <abs path> -b <branch>`, not via `-C`; to gate a worktree, pass its path to `cct-gate`.
 
-**Background jobs outlive the agent that spawned them:** A backgrounded job is not scoped to the agent that started it — a `sleep`-and-act cleanup deleted a live lock an hour after its agent handed back (MM-Agent, 2026-09-22), and a stopped gate's children outlived `TaskStop`, kill denied to the noticing agent (this toolkit, same day). Rules: cleanup belongs in the agent's OWN final turn or is handed to a NAMED successor; a successor that finds a resource already released SAYS so instead of claiming it; the noticing agent may be denied the kill, so report the pid and command line — never assume it stopped.
+**Background jobs outlive the agent that spawned them.** Clean up in the agent's OWN final turn, or hand it to a NAMED successor. A successor that finds a resource already released says so. If the kill is denied, report the pid and command line; never assume the job stopped.
 
 ---
 
@@ -246,16 +279,14 @@ T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T
 ## Rules
 
 1. **No direct pushes to main** — everything through PRs, including T1 (one coder: branch -> fix -> gate -> PR -> Merge Protocol). No exceptions.
-2. **One task per developer, one worktree** — see Git Worktrees → Rules.
-3. **Max parallel workstreams** — see Git Worktrees → Rules.
-4. **Architect reviews BEFORE development** (T4).
-5. **Developers own the merge (if consented) and its order** — wait for the PO's go-ahead. Template syncs are PO-run.
-6. **Post-rebase verification required** — rebuild + retest before merge.
-7. **Max 3 fix cycles per task** — then Escalation Protocol applies.
-8. **Workstream agents are ephemeral** — shut down after their phase.
-9. **Permission propagation** — requested once at sprint start; agents spawned with `mode: bypassPermissions`.
-10. **Mode consistency** — see Mode Behavior Table; T1/T2 hotfixes may bypass mode formalities but still run the gate.
-11. **Brief discipline** — see Task Brief Upfront.
+2. **One task per developer, one worktree**, within the workstream limit (Git Worktrees → Rules).
+3. **Architect reviews BEFORE development** (T4).
+4. **Developers own the merge (if consented) and its order** — wait for the PO's go-ahead. Template syncs are PO-run.
+5. **Post-rebase verification required** — rebuild + retest before merge.
+6. **Max 3 fix cycles per task** — then Escalation Protocol applies.
+7. **Workstream agents are ephemeral** — shut down after their phase.
+8. **Permission propagation** — requested once at sprint start; agents spawned with `mode: bypassPermissions`.
+9. **Mode consistency** — see Mode Behavior Table; T1/T2 hotfixes may bypass mode formalities but still run the gate.
 
 ---
 
@@ -279,13 +310,9 @@ T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T
 
 ## Skills on demand
 
-[superpowers](https://github.com/anthropics/claude-plugins-official/tree/main/superpowers) handles implementation mechanics; this file owns the quality gates. Each agent opens skills from the `## Skills` table in its own definition. The PO injects no skills block; to require a skill for one task, write it under **Constraints** in the brief (T3/T4: "TDD (`superpowers:test-driven-development`): failing test first"). Reference-only for the PO: `using-git-worktrees`, `finishing-a-development-branch`, `dispatching-parallel-agents`, `subagent-driven-development`.
+[superpowers](https://github.com/anthropics/claude-plugins-official/tree/main/superpowers) handles implementation mechanics; this file owns the quality gates. Each agent opens skills from its definition's `## Skills` table; the PO injects no skills block.
 
----
-
-## Appendix: PROJECT_CONTEXT.md Template
-
-The template is `PROJECT_CONTEXT.md` at the project root, shipped by `setup-project.{sh,ps1}` — no second copy here; it drifts from the real file.
+To require a skill for one task, write it under **Constraints** (T3/T4: "TDD (`superpowers:test-driven-development`): failing test first"). PO reference only: `using-git-worktrees`, `finishing-a-development-branch`, `dispatching-parallel-agents`, `subagent-driven-development`.
 
 ---
 
@@ -301,8 +328,6 @@ Spawned agents cannot access Open Brain directly — the PO searches for relevan
 | Code Reviewer | bug pattern / review history for the component |
 | Coder | implementation notes / pitfalls for the component |
 | Tester | failure mode / regression / edge case / test pattern for the feature |
-
-Include whatever the search returns: past decisions, rejected alternatives, known weak spots, flaky-test history.
 
 ### After Agent Returns
 

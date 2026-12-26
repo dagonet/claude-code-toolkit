@@ -15262,6 +15262,69 @@ grep -v '^disable-model-invocation' "$ROOT/skills/merges/SKILL.md" > "$TMPROOT/m
 expect "merge-consent: control: a copy without that line is found out" 0 "$(mcs_user_only "$TMPROOT/mcs-skill.md")"
 # ---- end v7.4.0 B-43 merge-consent
 
+# ---- v7.5.0 B-44: goal-note.sh, the note on a typed /goal (UserPromptSubmit) ----
+echo "=== hooks/goal-note.sh ==="
+GN_HOOK="$ROOT/hooks/goal-note.sh"
+gn_repo() { # <name> <Task source value, - = no PROJECT_CONTEXT.md> -> prints the path
+  local r; r=$(mkrepo "$1" main)
+  [ "$2" = - ] || printf -- '- **Task source**: `%s`\n' "$2" > "$r/PROJECT_CONTEXT.md"
+  printf '%s' "$r"
+}
+gn_payload() { # <cwd> <prompt>
+  printf '{"session_id":"t","transcript_path":"/t.jsonl","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"%s"}' "$(jesc "$1")" "$(jesc "$2")"
+}
+gn_run() { # <cwd> <prompt> [hook]; sets GN_OUT GN_RC
+  GN_OUT=$(gn_payload "$1" "$2" | env -u CLAUDE_PROJECT_DIR "$BASH" "${3:-$GN_HOOK}" 2>/dev/null); GN_RC=$?
+}
+gn_ctx() { jfield "$GN_OUT" hookSpecificOutput.additionalContext; }
+gn_silent() { # <label> <cwd> <prompt>
+  gn_run "$2" "$3"; expect "goal-note: $1: no output, exit 0" "0:" "$GN_RC:$GN_OUT"
+}
+GN_FILE=$(gn_repo gn-file plan-files)
+GN_ISSUE=$(gn_repo gn-issue github-issues)
+GN_BRAIN=$(gn_repo gn-brain open-brain)
+for gn_m in "$GN_FILE|PROJECT_STATE.md" "$GN_ISSUE|GitHub issues" "$GN_BRAIN|open-brain tasks"; do
+  gn_run "${gn_m%|*}" '/goal Win the "Zeppelin" title'
+  gn_c=$(gn_ctx)
+  expect "goal-note: a goal (${gn_m#*|}): context for the turn, naming the place" "0 UserPromptSubmit yes" \
+    "$GN_RC $(jfield "$GN_OUT" hookSpecificOutput.hookEventName) $(case $gn_c in *"${gn_m#*|}"*) echo yes ;; *) echo no ;; esac)"
+  expect "goal-note: (${gn_m#*|}) at most 900 characters, without the goal's text" "yes 0" \
+    "$([ "${#gn_c}" -gt 0 ] && [ "${#gn_c}" -le 900 ] && echo yes || echo no) $(printf '%s' "$GN_OUT" | grep -c Zeppelin)"
+done
+gn_run "$GN_FILE" '/goal clear the backlog before May'
+expect "goal-note: a goal that only begins with a subcommand word is a goal" yes "$([ -n "$(gn_ctx)" ] && echo yes || echo no)"
+for gn_p in clear stop off reset none cancel ' CLEAR  '; do
+  gn_silent "/goal $gn_p" "$GN_FILE" "/goal $gn_p"
+done
+gn_silent "a bare /goal" "$GN_FILE" '/goal'
+gn_silent "/goal followed by blanks" "$GN_FILE" '/goal    '
+gn_silent "another command (/goals)" "$GN_FILE" '/goals win'
+gn_silent "a prompt that mentions /goal" "$GN_FILE" 'what does /goal do?'
+gn_silent "a prompt that quotes a payload" "$GN_FILE" '{"prompt":"/goal win"}'
+gn_silent "no Task source" "$(gn_repo gn-none -)" '/goal win'
+gn_silent "an unknown Task source" "$(gn_repo gn-odd jira)" '/goal win'
+mkdir -p "$TMPROOT/gn-nolib"; cp -R "$ROOT/hooks/." "$TMPROOT/gn-nolib/"; rm -f "$TMPROOT/gn-nolib/lib/backlog.sh"
+gn_run "$GN_FILE" '/goal win' "$TMPROOT/gn-nolib/goal-note.sh"
+expect "goal-note: lib/backlog.sh missing: no output, exit 0" "0:" "$GN_RC:$GN_OUT"
+# The cost of an ordinary prompt, counted and not timed: PATH holds only stand-ins that log their own name.
+GN_BIN="$TMPROOT/gn-bin"; GN_LOG="$TMPROOT/gn-started"; mkdir -p "$GN_BIN"
+for gn_p in node python3 jq git cat grep sed awk tr head cut dirname basename date timeout; do
+  printf '#!%s\necho %s >> "%s"\n' "$BASH" "$gn_p" "$GN_LOG" > "$GN_BIN/$gn_p"; chmod +x "$GN_BIN/$gn_p"
+done
+gn_started() { # <prompt> -> how many programs the hook started
+  : > "$GN_LOG"
+  gn_payload "$GN_FILE" "$1" | env -u CLAUDE_PROJECT_DIR PATH="$GN_BIN" "$BASH" "$GN_HOOK" >/dev/null 2>&1
+  wc -l < "$GN_LOG" | tr -d ' '
+}
+expect "goal-note: an ordinary prompt starts no program" 0 "$(gn_started 'please fix the /goal handling')"
+expect "goal-note: control: a goal does start programs" yes "$([ "$(gn_started '/goal win')" -gt 0 ] && echo yes || echo no)"
+# Through the plugin's wrapper: a toolkit project gets the note, any other project nothing.
+gn_hooked() { gn_payload "$1" '/goal win' | env -u CCT_CODEX_LAUNCHER CLAUDE_PROJECT_DIR="$1" HOME="$TMPROOT/gn-home" "$BASH" "$ROOT/hooks/run-hook.sh" goal-note 2>/dev/null; }
+GN_KIT=$(gn_repo gn-kit plan-files); mkdir -p "$GN_KIT/.claude"; printf '{}\n' > "$GN_KIT/.claude/template-manifest.json"
+expect "goal-note: run-hook, toolkit project: the note" UserPromptSubmit "$(jfield "$(gn_hooked "$GN_KIT")" hookSpecificOutput.hookEventName)"
+expect "goal-note: run-hook, other project: nothing" "" "$(gn_hooked "$GN_FILE")"
+# ---- end v7.5.0 B-44 goal-note
+
 # ---- v7.0.0: sync-template's old-name warning (skills/sync-template/old-names.sh). It reports each pre-v7 part name that a
 # kept project file still carries, with the new name, and edits nothing. The expected map below is a SECOND, independent
 # copy of the script's own table, so a wrong or missing entry in the script reads red.
