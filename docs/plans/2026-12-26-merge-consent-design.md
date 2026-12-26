@@ -1,0 +1,54 @@
+# Merge consent per project: design (B-43, v7.4.0)
+
+Status: proposed, waits for the user's approval. Part 1 of `docs/plans/2026-12-26-order-and-goal-plan.md`.
+
+**Why.** Agents should land small pull requests without the user waiting for each one. The user gives that consent once per project, and an agent cannot give it to itself.
+
+```mermaid
+flowchart LR
+  U["User types /cct:merges on"] --> C["Consent, stored outside the project"]
+  C --> M{"Agent wants to merge"}
+  M -->|"no consent"| X["Refused: the user merges"]
+  M -->|"consent"| K{"Tested, reviewed,<br/>newest main, item named?"}
+  K -->|"no"| Y["Refused, with the reason"]
+  K -->|"yes"| P{"Touches an always-ask path?"}
+  P -->|"yes"| X
+  P -->|"no"| L["Merged, branch removed,<br/>one line to the user"]
+```
+
+## 1. The switch
+- `/cct:merges on`, `off` or `status`, typed by the user in the project. Off by default.
+- A hook on `UserPromptExpansion` stores the consent and answers itself, with no model call. Measured on 2026-12-26: the event carries the typed command and its argument, and a block shows the hook's text to the user.
+- An agent could start a headless Claude and pass the command there. The hook therefore refuses every session that is not interactive (`CLAUDE_CODE_ENTRYPOINT` was `sdk-cli` headless and `cli` here).
+- Stored in the user's home, keyed by the repository address: once per project **and machine**. A shared copy would have to live in the project, where agents can edit it.
+- The guards refuse agent writes to that file. This is a guard rail, not a wall: a determined bypass is not the threat model.
+
+## 2. What a merge needs
+The existing merge check gets four more conditions. All must hold:
+- consent for this project
+- the tests passed on exactly this commit (exists today) and the branch contains the newest main, so what was tested is what lands
+- a review record for this change (section 3)
+- the pull request names its backlog item (exists today)
+
+Agents merge through the GitHub MCP tool. Auto mode refused `gh pr merge` twice in the last weeks and that tool never.
+
+## 3. The review record
+- The code reviewer ends its report with `Reviewed: <commit>`. When it finishes with no critical finding and no warning, a hook stores the record next to the test result.
+- The record belongs to the change, not the commit number: it survives a rebase that changes nothing in the diff, and is void after any new change.
+
+## 4. What always stays with the user
+- Pull requests that touch an always-ask path: Claude settings, hooks, workflow files, `PROJECT_CONTEXT.md`, and the version file (a release). A project can add paths.
+- By rule, not by hook: publishing a release, irreversible deletion, spending money, going live.
+
+## 5. Consequences
+- Projects whose agents merge today are refused until the user types the command there once.
+- In this toolkit most fixes touch hooks, so many pull requests stay with the user. Docs, tests, skills and scripts do not.
+- Codex sessions have no such command: agents there never merge. Known gap.
+
+## Considered and dropped
+- **Consent in a project file:** an agent could change it, and auto mode ignores permissions in project files.
+- **GitHub's own protection and auto-merge:** not available for private repositories on the current plan.
+
+## Done when
+- In this toolkit an agent merges a small docs pull request alone.
+- Each missing condition refuses, with one test row each, and so does a headless session that tries to switch consent on.

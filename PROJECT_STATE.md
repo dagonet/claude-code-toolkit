@@ -2,7 +2,7 @@
 
 ## Now
 
-v7.3.0 (OpenAI Codex support) is released (PR #232, 2026-12-23) and installed: Claude Code on both machines, Codex on the Linux server only. Codex is deliberately not set up on the PC, so the drift probe exits 1 there although its Claude side is clean (B-37). The known gaps are in the CHANGELOG's v7.3.0 section, the follow-ups are B-37 to B-42. Next: the hook suite on Windows (B-33), then the items the user approves from the self-review reports `docs/self-review/2026-12-18.md` (ten) and `docs/self-review/2026-12-21.md` (eight).
+Goal (user, 2026-12-26): projects that stay in order and work towards the user's goal, in four small releases (B-43 to B-46; plan: `docs/plans/2026-12-26-order-and-goal-plan.md`). Each release gets a one-page design that the user approves before anything is built. Current step: B-43, the merge consent per project (v7.4.0; design `docs/plans/2026-12-26-merge-consent-design.md`, waits for approval). v7.3.0 (OpenAI Codex support) is released and installed; Codex is deliberately not set up on the PC (B-37). The self-review items of 2026-12-18 (ten) and 2026-12-21 (eight) still wait for the user.
 
 ## Backlog
 
@@ -20,11 +20,14 @@ v7.3.0 (OpenAI Codex support) is released (PR #232, 2026-12-23) and installed: C
 - B-38 Drift probe leaves a `cct-codex-hooks-*.json` in the temp folder on each run where the machine-level Codex hooks file is absent or differs (it calls `codex-setup.py --print-root-steps`, which writes the file for the printed copy command). The probe should compare without leaving a file and name the command that writes it (seen on the PC, 2026-12-26)
 - B-39 `now-brief` is not enforced in Codex: the SessionStart source after a compaction is unmeasured there (only `startup` was seen). Measure it in a live Codex session, then turn its line in `scripts/lib/codex-guards.txt` into `applies` with a same-verdict test row, or write down why it stays off
 - B-40 `enforce-delegation` compares a path with the repo root case-sensitively (only the drive letter of an `apply_patch` path is folded), so on a case-insensitive filesystem a path in another letter case counts as outside the repo and passes. Fold only where the filesystem does
-- B-41 `deny-claude-md-writes` resolves `.` and `..` in the path text only, not symlinks, so a write to the protected `CLAUDE.md` through a symlinked folder is not refused. Resolve the parent folder where it exists; keep the refusal when it cannot be determined
 - B-42 Moving the Codex plugins to a new release is not documented: `codex-setup.py` does not replace an existing `dagonet` marketplace entry, so a changed source needs `codex plugin marketplace remove dagonet` before the setup (done by hand on the Linux server, 2026-12-23; the cached plugins survived the removal). Measure whether `codex plugin marketplace add` accepts a `#v<version>` pin, then write the recipe or let the setup do it
 
 ### Ranked
 
+- B-43 [in progress] Merge consent per project (v7.4.0): off by default, only the user can switch it on, stored outside the project; an agent then merges when the tests passed on exactly that commit, a second agent approved it and it names its item; releases, safety rules and permissions, irreversible deletion and anything that costs money or goes live stay with the user
+- B-44 Backlog that follows the goal (v7.5.0): open-brain as a third place beside GitHub issues and the project file, one set of rules for all three (five states, five priorities), the items derived from the user's `/goal`
+- B-45 Order in the project (v7.6.0): one health line at session start, clean-up of merged branches and worktrees, a docs answer in every pull request
+- B-46 Data and short texts (v7.7.0): one data folder per project with an index, an inventory per machine, length limits for reports, pull requests and documents
 - B-8 (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
@@ -33,6 +36,7 @@ v7.3.0 (OpenAI Codex support) is released (PR #232, 2026-12-23) and installed: C
 
 ### Done
 
+- B-41 `deny-claude-md-writes` asks the filesystem whether the edited file is the root `CLAUDE.md`, so a write through a symlinked folder, from a session opened in one, or through a symlinked `AGENTS.md` is refused (for v7.4.0)
 - B-34 Self-review counter counted a resumed session's sub-agent records twice: a record counts once per project (the largest file of that name), and the 2026-12-11 report carries a dated correction block (v7.2.1)
 - B-35 Self-review counter batch: starts above the agent type's own model, `agent_calls` labels, hang shapes by reason, project-local agent names, cache writes, tokens by agent type, the machine-load refusal, typed user rows, more backlog-check reasons (v7.2.1)
 - B-28 Model floor in auto mode: `hooks/model-floor.sh` refuses a model-less spawn (exit 2, one stderr line naming the project default) instead of rewriting it, since auto mode refuses a changed call; the Jev router's same problem is B-31 (v7.2.0)

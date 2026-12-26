@@ -17,7 +17,8 @@
 #     read — the matcher already excludes other tools; this hook must never
 #     deny on a call shape it cannot inspect)
 #   path field absent/empty                          -> exit 0
-#   normalised path != <root>/CLAUDE.md               -> exit 0 (a nested
+#   neither the normalised path nor the file itself is <root>/CLAUDE.md
+#     (dcm_same_file)                                  -> exit 0 (a nested
 #     CLAUDE.md, e.g. docs/CLAUDE.md, is not this hook's business)
 #   no <root>/.claude/template-manifest.json          -> exit 0 (pre-v4
 #     consumer, or the toolkit's own checkout — no manifest, no rule)
@@ -93,7 +94,7 @@
 # separators at all. False positives here (a real file that merely ends in
 # "claude.md") just fall through to the precise check below, at the cost of
 # one wasted parse — never a correctness issue. A payload whose path does
-# not end in "claude.md" exits 0 here, before lib/json.sh's json_have ever
+# not end in "claude.md" and is no symlink (B-41) exits 0 here, before lib/json.sh's json_have ever
 # runs, with no node/python3/jq spawned.
 
 trap '[ "$?" = 127 ] && exit 2' EXIT   # v4.4.0 C2: the old registration wrapper's 127->2, now in-hook (exec/source forms cannot wrap)
@@ -135,7 +136,7 @@ DCM_PRE=$(dcm_pre_path "$DCM_JSON")
 if [ -n "$DCM_PRE" ]; then
   case "$(printf '%s' "$DCM_PRE" | tr 'A-Z' 'a-z')" in
     *claude.md) ;;                                  # might be CLAUDE.md -- fall through
-    *) exit 0 ;;                                     # positive determination: not CLAUDE.md
+    *) [ -L "${DCM_PRE//\\\\//}" ] || exit 0 ;;      # not CLAUDE.md, unless it is a symlink (B-41); \\ is JSON's backslash
   esac
 fi
 
@@ -218,6 +219,17 @@ DCM_FILE=${JF[1]}
 DCM_NBPATH=${JF[2]}
 DCM_CWD=${JF[3]}
 
+# dcm_same_file <path> <root> <normalised path> <normalised target> -- B-41: is <path> the root CLAUDE.md under
+# another name? The normaliser compares text and cannot see a symlink, so the filesystem is asked (-ef, a bash
+# builtin). First the same name in the same folder (the file need not exist), then a symlink to the file itself.
+# When CLAUDE.md is itself the link, the file behind it stays editable: a sync replaces the link, not that file.
+# Not seen: a hard link under another name, a symlink to a CLAUDE.md that does not exist yet, a relative symlink
+# when the hook runs outside the payload cwd, and under Codex `..` after a linked folder (its paths arrive collapsed).
+dcm_same_file() {
+  [ "${3##*/}" = "${4##*/}" ] && [ "${1%/*}" -ef "$2" ] && return 0
+  [ ! -L "$2/CLAUDE.md" ] && [ "$1" -ef "$2/CLAUDE.md" ]
+}
+
 # dcm_manifest_deny <normalised root> -- the manifest half of the rule, shared
 # by the Claude path below and the Codex apply_patch branch: no manifest or a
 # version other than 4 allows, an unreadable manifest or v4 refuses.
@@ -271,7 +283,7 @@ dcm_codex() {
   while IFS= read -r p; do
     got=$p
     [ "$fold" = 1 ] && got=$(printf '%s' "$p" | tr 'A-Z' 'a-z')
-    [ "$got" = "$want" ] && dcm_manifest_deny "$root"
+    { [ "$got" = "$want" ] || dcm_same_file "$p" "$root" "$got" "$want"; } && dcm_manifest_deny "$root"
   done <<< "$paths"
   exit 0
 }
@@ -313,6 +325,13 @@ DCM_NROOT=$(dcm_norm "$DCM_ROOT")
 DCM_NROOT="${DCM_NROOT%/}"
 DCM_TARGET=$(dcm_norm "$DCM_NROOT/CLAUDE.md")
 
-[ "$DCM_NPATH" = "$DCM_TARGET" ] || exit 0
+if [ "$DCM_NPATH" != "$DCM_TARGET" ]; then
+  DCM_OPEN="${DCM_RAW//\\//}"
+  case "$DCM_OPEN" in
+    /*|[A-Za-z]:/*) ;;
+    *) DCM_OPEN="${DCM_CWD//\\//}/$DCM_OPEN" ;;
+  esac
+  dcm_same_file "$DCM_OPEN" "$DCM_ROOT" "$DCM_NPATH" "$DCM_TARGET" || exit 0
+fi
 
 dcm_manifest_deny "$DCM_NROOT"

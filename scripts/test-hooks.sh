@@ -7085,6 +7085,55 @@ check "(#23) cwd=<root>/docs + CLAUDE.md resolves against cwd: allowed" "$DCM" 0
 check "(#23 RESIDUAL) CLAUDE.md. (trailing dot; decided at the pre-filter)" "$DCM" 0 \
   "$(mkjson_dcm_raw Edit file_path "CLAUDE.md." "$DCMREPO")"
 
+# --- B-41: another NAME for the root CLAUDE.md (a symlinked folder, or a symlinked file such as AGENTS.md) is the
+# same file. Two-sided: a link to a nested CLAUDE.md, to another file, or under a v3 manifest still passes.
+DCMLN=$(mkrepo dcm-link main)
+mkdir -p "$DCMLN/.claude" "$DCMLN/docs"
+printf '{"manifest_version":4}\n' > "$DCMLN/.claude/template-manifest.json"
+echo x > "$DCMLN/CLAUDE.md"; echo x > "$DCMLN/docs/CLAUDE.md"; echo x > "$DCMLN/docs/other.md"
+DCMLNK="$TMPROOT/dcm-links"; mkdir -p "$DCMLNK"
+ln -s "$DCMLN" "$DCMLNK/repo" 2>/dev/null
+if [ -L "$DCMLNK/repo" ]; then
+  ln -s "$DCMREPO" "$DCMLNK/nofile"; ln -s "$DCMREPO_V3" "$DCMLNK/v3"; ln -s "$DCMLN/docs" "$DCMLNK/docs"
+  ln -s CLAUDE.md "$DCMLN/AGENTS.md"; ln -s docs/other.md "$DCMLN/OTHER.md"
+  check "(B-41) deny: CLAUDE.md through a linked folder" "$DCM" 2 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMLNK/repo/CLAUDE.md" "$DCMLN")"
+  check "(B-41) deny: the session itself runs in the linked folder" "$DCM" 2 \
+    "$(mkjson_dcm_raw Write file_path "$DCMLNK/repo/CLAUDE.md" "$DCMLNK/repo")"
+  check "(B-41) deny: relative path from a linked cwd" "$DCM" 2 \
+    "$(mkjson_dcm_raw Edit file_path "CLAUDE.md" "$DCMLNK/repo")"
+  check "(B-41) deny: '..' after a linked folder is the link target's parent" "$DCM" 2 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMLNK/docs/../CLAUDE.md" "$DCMLN")"
+  check "(B-41) deny: creating a missing CLAUDE.md through a linked folder" "$DCM" 2 \
+    "$(mkjson_dcm_raw Write file_path "$DCMLNK/nofile/CLAUDE.md" "$DCMREPO")"
+  check "(B-41) deny: AGENTS.md is a link to CLAUDE.md" "$DCM" 2 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMLN/AGENTS.md" "$DCMLN")"
+  check "(B-41) allow: a linked folder's nested CLAUDE.md" "$DCM" 0 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMLNK/docs/CLAUDE.md" "$DCMLN")"
+  check "(B-41) allow: a linked file that is not CLAUDE.md" "$DCM" 0 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMLN/OTHER.md" "$DCMLN")"
+  check "(B-41) allow: through a linked folder under manifest v3" "$DCM" 0 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMLNK/v3/CLAUDE.md" "$DCMREPO_V3")"
+  check "codex: deny-claude-md-writes CLAUDE.md through a linked folder (as B-41 Edit)" "$DCM" 2 \
+    "$(mkjson_cxpatch "$DCMLN" "*** Update File: $(jesc "$(natpath "$DCMLNK/repo/CLAUDE.md")")\\n@@\\n-a\\n+b")"
+  check "codex: deny-claude-md-writes AGENTS.md linked to CLAUDE.md (as B-41 Edit)" "$DCM" 2 \
+    "$(mkjson_cxpatch "$DCMLN" '*** Update File: AGENTS.md\n@@\n-a\n+b')"
+  check "codex: deny-claude-md-writes allows a linked folder's nested CLAUDE.md (as B-41 Edit)" "$DCM" 0 \
+    "$(mkjson_cxpatch "$DCMLN" "*** Update File: $(jesc "$(natpath "$DCMLNK/docs/CLAUDE.md")")\\n@@\\n-a\\n+b")"
+  # the other way round: CLAUDE.md is the link and AGENTS.md the real file, which a sync never touches
+  DCMREV=$(mkrepo dcm-link-rev main); mkdir -p "$DCMREV/.claude"
+  printf '{"manifest_version":4}\n' > "$DCMREV/.claude/template-manifest.json"
+  echo x > "$DCMREV/AGENTS.md"; ln -s AGENTS.md "$DCMREV/CLAUDE.md"
+  check "(B-41) allow: AGENTS.md when CLAUDE.md is the link to it" "$DCM" 0 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMREV/AGENTS.md" "$DCMREV")"
+  check "codex: deny-claude-md-writes allows AGENTS.md when CLAUDE.md is the link to it (as B-41 Edit)" "$DCM" 0 \
+    "$(mkjson_cxpatch "$DCMREV" '*** Update File: AGENTS.md\n@@\n-a\n+b')"
+  check "(B-41) deny: CLAUDE.md that is itself a link" "$DCM" 2 \
+    "$(mkjson_dcm_raw Edit file_path "$DCMREV/CLAUDE.md" "$DCMREV")"
+else
+  skip_host "(B-41) linked folders" "ln -s makes no symlink on this host" 15
+fi
+
 # --- #24: a non-CLAUDE.md payload exits 0 with a PATH that has no
 # python3/node/jq at all -- proof the pre-filter runs, and returns, before
 # any JSON helper. Deliberately NOT mkpathdir's broad default tool set (which
