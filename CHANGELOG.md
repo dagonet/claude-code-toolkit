@@ -19,6 +19,7 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 - `AGENT_TEAM.md` and `CLAUDE.md`: the merge protocol says who merges. A merge by an agent needs a review, also for T1.
 - The report check reads hand-backs: a report sent with `SubagentHandback` is judged like a text report. Coders and reviewers may be prompted differently than before.
 - The self-review counter counts the new refusals.
+- `scripts/test-hooks.sh` runs in ten parts side by side with `TEST_HOOKS_JOBS=10`, and by default under the gate. Here: about 5 minutes instead of 29. Windows stays serial.
 
 ### Fixed
 - **B-41:** the rule that protects the root `CLAUDE.md` compared path text only. A write through a symlinked folder or file passed. It now asks the filesystem. `AGENTS.md` stays editable under Codex when `CLAUDE.md` links to it.
@@ -46,7 +47,13 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 7. Optional: add `**Always ask paths**` to the project's `PROJECT_CONTEXT.md`. A sync does not add it.
 
 ### Measured
-to be filled at release
+On a7cb5a4, on the Linux server; the commit after it changes only documents.
+- **`scripts/test-hooks-parser-matrix.sh`, 629 s:** node 8100 passed, 0 failed, 6 skipped; python3 7691, 0, 356; jq 7406, 0, 639.
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **`hooks/run-gate.sh`:** green in 338 s, with the suite in parts.
+- **Reviews:** each part, then the whole feature. The first versions of all three parts were sent back; the last verdict is `Approved`.
+- **Not run:** Windows. A live merge by an agent follows after the installation.
+- **Self-review:** one report for v7.4.0 to v7.7.0, with v7.7.0 (the user's decision of 2026-12-26).
 
 ## v7.3.0 — 2026-12-23
 

@@ -29,12 +29,10 @@ placeholder-bearing; this one is filled in, because it describes a real project.
 
 The Test/Gate split is the point of this file. **Test** runs on EVERY commit, so it
 has to stay fast; **Gate** is the merge-only artifact command and runs the full
-pair. Measured on the release host across several runs: Test **58-117s**, Gate
-**512-619s** — the difference is `test-hooks.sh`, which builds a throwaway git
-repo per fixture. Collapsing them into one command would put ten minutes on every
-commit in this repo, which is the exact trap a consumer is living in. The spread
-inside each range is filesystem-cache and concurrency noise on Windows, so treat
-the absolute numbers as host-local; the ~10x ratio is the part that travels.
+set. Measured: Test **58-117s**; Gate **338s** on the Linux server (v7.4.0), where
+`test-hooks.sh` runs in ten parts side by side. One after the other, as on
+Windows, that suite alone takes about half an hour. One command for both would put
+minutes on every commit in this repo.
 
 - **Build**: `bash scripts/verify-template-consistency.sh`
 - **Test**: `bash scripts/verify-template-consistency.sh`
