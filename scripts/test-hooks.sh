@@ -14144,7 +14144,7 @@ anr_run "empty payload: no output"         "" ''
 # at least one "- " line gets one fixed note (the item text is never quoted). Types: cct:code-reviewer|code-reviewer|cct:tester|tester.
 # The two rules are disjoint by type (step-up excludes code-reviewer and tester), so no payload makes both fire:
 # the single-space join of the two notes in one additionalContext cannot be pinned by a row.
-ANR_FU_NOTE='{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Add these follow-ups to the backlog as untriaged items."}}'
+ANR_FU_NOTE='{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Add these follow-ups to the backlog: priority 4, unless one brings the goal closer or is urgent."}}'
 anr_run "reviewer clean + Follow-ups block: the note (item text not quoted)" "$ANR_FU_NOTE" "$(anr_payload cct:code-reviewer sonnet completed - 'clean\nFollow-ups:\n- rename the helper (secret-token-xyz)\n- add a docs line')"
 anr_run "bare code-reviewer type: the note"             "$ANR_FU_NOTE" "$(anr_payload code-reviewer sonnet completed - 'clean\nFollow-ups:\n- one')"
 anr_run "cct:tester with a block: the note"             "$ANR_FU_NOTE" "$(anr_payload cct:tester sonnet completed - '**Verdict**: PASS\n\nFollow-ups:\n- flaky retry in suite B')"
@@ -15400,8 +15400,8 @@ gn_silent() { # <label> <cwd> <prompt>
 GN_FILE=$(gn_repo gn-file plan-files)
 GN_ISSUE=$(gn_repo gn-issue github-issues)
 GN_BRAIN=$(gn_repo gn-brain open-brain)
-gn_text() { case $1 in *'## Now'*) echo now ;; *task_create*body*) echo body+task_create ;; *body*) echo body ;; *) echo none ;; esac; }
-gn_run "$GN_FILE" '/goal win'; expect "goal-note: PROJECT_STATE.md: the user's text goes into ## Now" now "$(gn_text "$(gn_ctx)")"
+gn_text() { case $1 in *'under the item, starting Text:'*) echo line ;; *task_create*body*) echo body+task_create ;; *body*) echo body ;; *) echo none ;; esac; }
+gn_run "$GN_FILE" '/goal win'; expect "goal-note: PROJECT_STATE.md: the user's text goes into a line under the item" line "$(gn_text "$(gn_ctx)")"
 gn_run "$GN_ISSUE" '/goal win'; expect "goal-note: GitHub issues: the user's text goes into the body" body "$(gn_text "$(gn_ctx)")"
 gn_run "$GN_BRAIN" '/goal win'; expect "goal-note: open-brain: task_create, the user's text goes into the body" body+task_create "$(gn_text "$(gn_ctx)")"
 for gn_m in "$GN_FILE|PROJECT_STATE.md" "$GN_ISSUE|GitHub issues" "$GN_BRAIN|open-brain tasks"; do

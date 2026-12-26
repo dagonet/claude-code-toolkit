@@ -46,11 +46,11 @@ top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=$dir
 BL_MODE=
 bl_mode "$top" 2>/dev/null
 case $BL_MODE in
-  file) place='PROJECT_STATE.md'; text='in the Goal line of ## Now, line breaks as spaces' ;;
+  file) place='PROJECT_STATE.md'; text='in one indented line under the item, starting Text:, line breaks as spaces' ;;
   issue) place='GitHub issues'; text='in the body' ;;
   brain) place='open-brain tasks, created with the MCP tool task_create'; text='in the body' ;;
   *) exit 0 ;;
 esac
 
-note="The user set a goal with /goal. Bring the backlog ($place; rules: AGENT_TEAM.md, Backlog) in line with it, in this order: 1. Close the old goal item, if there is one, whoever made it. 2. Record the new goal as one item with priority 1. Title: 'Goal: ' plus a short title that you word, one line, at most 80 characters in all. The user's full text goes, unchanged, $text. 3. Add the items the goal needs and the backlog lacks. 4. Sort the other open items again (priority 1 to 5); in a public project, an outsider's item gets a priority only from the user. 5. Then give each item that now has priority 1 to 3 one line on how it helps the goal."
+note="The user set a goal with /goal. Bring the backlog ($place; rules: AGENT_TEAM.md, Backlog) in line with it, in this order: 1. Close the old goal item, if there is one, whoever made it: dropped, or done if it was reached. 2. Record the new goal as one item with priority 1. Title: 'Goal: ' plus a short title that you word, one line, at most 80 characters in all. The user's full text goes, unchanged, $text. 3. Add the items the goal needs and the backlog lacks. 4. Sort the other open items again (priority 1 to 5); in a public project, an outsider's item gets a priority only from the user. 5. Then give each item that now has priority 1 to 3 one line on how it helps the goal."
 printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$note"

@@ -81,7 +81,7 @@ Post findings directly via `mcp__MCP_DOCKER__add_issue_comment` (use the PR numb
 {any issues found, using severity format below}
 ```
 
-The report may end with one optional `Follow-ups:` block, for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. Omit it when there is nothing. The orchestrator adds each item to the backlog as untriaged.
+The report may end with one optional `Follow-ups:` block, for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. Omit it when there is nothing. The orchestrator adds each item to the backlog, with priority 4 unless it brings the goal closer or is urgent.
 
 For individual findings:
 ```

@@ -100,7 +100,7 @@ One backlog per project, in the place **Task source** names:
 - A line: `- B-<n> [p2] [in progress] [YYYY-MM-DD] <title>`. Tags are optional; the date is the last change; numbers are never reused.
 - A `### Ranked` line without `[p…]` counts as prioritised: its place is its rank.
 - `github-issues`: the PO creates a missing label when an item first needs it.
-- `open-brain`: the PO creates items with the MCP tool `task_create`; `brain task set <full id>` changes one. Until short numbers ship, an item's name is its full id.
+- `open-brain`: the PO creates items with the MCP tool `task_create`; `brain task set T-12` changes one.
 
 **Priority:**
 
@@ -121,8 +121,8 @@ Use:
 
 - The user sets it with `/goal`. Store it as one item with priority 1. It is never the next item; sorting and counting skip it.
 - Title: `Goal: <short title>`, worded by you, one line, at most 80 characters.
-- The user's full text goes, unchanged, into the item's body; in `plan-files` into the `Goal` line of `## Now`, line breaks as spaces.
-- New goal: its session closes the old goal item, whoever made it, adds the items the goal needs, sorts the open ones, then writes how they help.
+- The user's full text goes, unchanged, into the item's body; in `plan-files` into one indented line under it, `Text: ...`, line breaks as spaces.
+- New goal: its session closes the old goal item as dropped, whoever made it, adds the items the goal needs, sorts the open ones, then writes how they help.
 - Goal reached: the session that gets there closes the goal item as done with the evidence, reports, suggests what is next, stops.
 - No goal: ask.
 
