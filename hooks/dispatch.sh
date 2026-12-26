@@ -61,10 +61,12 @@ cctd_prepare() {
   fi
   # v7.4.0 B-43: only the user switches merge consent. A guard rail, not a wall: these patterns and no more analysis.
   # Here, before any class or step-aside decision, so it acts in every project. Naming the hook's file (git add, cat)
-  # stays allowed; a shell or run-hook.sh ahead of it in the same segment does not.
+  # stays allowed; a shell or run-hook.sh ahead of it in the same segment does not. The command is refused only with
+  # `on` as its next word: `off` and `status` give nothing, and a search or a commit text may name it.
   # The regex is anchored on purpose: unanchored it scans from every start (47 s on a 250 KB command).
   cctd_re='^(.*[^[:alnum:]_.-])?(sh|bash|run-hook\.sh)[^[:alnum:]_./;&|'$'\n''-][^;&|'$'\n'']*merge-consent'
-  if [[ $cctd_cmd = *cct:merges* || $cctd_cmd = *cct[/\\]merge-consent* || ( $cctd_cmd = *merge-consent* && $cctd_cmd =~ $cctd_re ) ]]; then
+  cctd_on='cct:merges["'\''\[:space:]]+on([^[:alnum:]_-]|$)'
+  if [[ ( $cctd_cmd = *cct:merges* && $cctd_cmd =~ $cctd_on ) || $cctd_cmd = *cct[/\\]merge-consent* || ( $cctd_cmd = *merge-consent* && $cctd_cmd =~ $cctd_re ) ]]; then
     echo "BLOCKED: only the user switches merge consent, by typing /cct:merges in a terminal session" >&2
     return 2
   fi

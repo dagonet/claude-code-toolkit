@@ -1323,8 +1323,23 @@ check "another server's merge_pull_request, fresh"       "$H" 0 "$(mkjson_mcp mc
 # --- graceful degradation + kill switch
 check "no Gate command configured"       "$H" 0 "$(mkjson Bash 'gh pr merge 5 --squash' "$NOGATE")"
 mkdir -p "$GATEREPO/.claude" && : > "$GATEREPO/.claude/git-guard-off"
-check "kill switch disables the gate"    "$H" 0 "$(mkjson Bash 'gh pr merge 5' "$GATEREPO")"
+check "kill switch: a git merge on main passes" "$H" 0 "$(mkjson Bash 'git merge feature/y' "$GATEREPO")"
+check "kill switch: a push to main passes"      "$H" 0 "$(mkjson Bash 'git push origin main' "$GATEREPO")"
+check "kill switch: a chained cd with a git merge passes" "$H" 0 "$(mkjson Bash 'cd sub; git merge feature/y' "$GATEREPO")"
+# v7.4.0: the switch never opens a pull request merge -- the user can always merge
+GATEKS="$TMPROOT/ghm.sh"; printf 'gh pr merge 5 --squash\n' > "$GATEKS"
+for gk_c in 'gh pr merge 5' 'gh pr "merge" 5' 'git status; gh pr merge 5' "bash $GATEKS" "cd sub; bash $GATEKS"; do
+  check "kill switch does not open: $gk_c" "$H" 2 "$(mkjson Bash "$gk_c" "$GATEREPO")"
+done
+for gk_t in mcp__MCP_DOCKER__merge_pull_request mcp__plugin_github_github__merge_pull_request "$S5_PF"; do
+  check "kill switch does not open: $gk_t" "$H" 2 "$(mkjson_mcp "$gk_t" "$GATEREPO")"
+done
 rm -f "$GATEREPO/.claude/git-guard-off"
+# ... and no refusal of a pull request merge suggests it; a refused local merge still does
+check_nomsg "protected branch, merge tool: the refusal names no kill switch" "$ROOT/$H" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$GATEREPO")" "git-guard-off"
+check_nomsg "protected branch, gh merge: the refusal names no kill switch" "$ROOT/$H" 2 "$(mkjson Bash 'gh pr merge 5' "$GATEREPO")" "git-guard-off"
+check_nomsg "gh merge after a checkout: the refusal names no kill switch" "$ROOT/$H" 2 "$(mkjson Bash 'git checkout main; gh pr merge 5' "$GATEFEAT")" "git-guard-off"
+check_msg "protected branch, git merge: the refusal still names the kill switch" "$ROOT/$H" 2 "$(mkjson Bash 'git merge feature/y' "$GATEREPO")" "git-guard-off"
 
 # --- review round 1: fail-open contract on an unusable payload.
 # This hook is registered on Bash|PowerShell, so a Bash call whose command we
@@ -13154,6 +13169,11 @@ else
 touch ~/.claude/cct/merge-consent/github.com+a+b
 Set-Content $HOME\.claude\cct\merge-consent\github.com+a+b x
 claude --bg "/cct:merges on"
+claude -p '/cct:merges   on'
+claude -p /cct:merges\ on
+claude -p "/cct:merges" "on"
+echo cct:merges; claude -p "/cct:merges on"
+printf '/cct:merges@NL@on' | claude -p
 bash hooks/merge-consent.sh < payload.json
 cat p.json | /bin/sh "$R/hooks/merge-consent.sh"
 bash "$R/hooks/run-hook.sh" merge-consent < p.json
@@ -13164,6 +13184,9 @@ V6D_MC
 git add hooks/merge-consent.sh
 cat hooks/merge-consent.sh
 grep merge-consent docs
+grep -rn cct:merges docs
+git commit -m "docs: what /cct:merges does, and on which machine"
+echo "/cct:merges only works in a terminal; /cct:merges off gives nothing"
 cat hooks/dispatch.sh hooks/merge-consent.sh
 bash scripts/x.sh; cat hooks/merge-consent.sh
 echo ls | bash; cat hooks/merge-consent.sh
@@ -14114,10 +14137,11 @@ echo "=== hooks/backlog-item-check.sh (backlog discipline, MCP create + merge) =
 BIC_HOOK="$ROOT/hooks/backlog-item-check.sh"
 bic_state_full() { printf '# State\n\n## Now\n\n- x\n\n## Backlog\n\n### Untriaged\n- B-14 untriaged item\n\n### Ranked\n- B-3 ranked item\n- B-5 other item\n\n### Done\n- B-1 old item\n%b' "${BIC_EXTRA_DONE:-}"; }
 bic_state_bare() { printf '# State\n\n## Now\n\n- x\n\n## Backlog\n\n_none_\n'; }
+BIC_GATE='- **Gate**: `true`'   # the Gate line of the next bic_mk repo's PROJECT_CONTEXT.md; empty = none
 bic_mk() { # <name> <Task source line value|-> <full|bare> <originhead|noorigin> -> repo on branch feat, base main, nothing pushed for feat
   local r; r=$(mkrepo "$1" main)
   if [ "$2" = "-" ]; then printf '# Ctx\n\n- **Max parallel workstreams**: 5\n' > "$r/PROJECT_CONTEXT.md"
-  else printf '# Ctx\n\n- **Task source**: %s\n' "$2" > "$r/PROJECT_CONTEXT.md"; fi
+  else printf '# Ctx\n\n- **Task source**: %s\n%s\n' "$2" "$BIC_GATE" > "$r/PROJECT_CONTEXT.md"; fi
   if [ "$3" = full ]; then bic_state_full > "$r/PROJECT_STATE.md"; else bic_state_bare > "$r/PROJECT_STATE.md"; fi
   git -C "$r" add -A >/dev/null 2>&1; git -C "$r" commit -q -m "base" >/dev/null 2>&1
   git -C "$r" update-ref refs/remotes/origin/main HEAD
@@ -14169,7 +14193,7 @@ mc_pr() { # <repo> [base] -- pull requests 1, 5 and 7 are at HEAD and target <ba
   local n
   for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s"}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" > "$MC_GH/$n.json"; done
 }
-mc_gate() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/last-pass.$(git -C "$1" rev-parse HEAD).json"; }
+mc_gate() { local d h; d=$(mc_gatedir "$1"); h=$(git -C "$1" rev-parse HEAD); mkdir -p "$d"; printf '{"sha":"%s"}\n' "$h" > "$d/last-pass.$h.json"; }
 mc_review() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/review.$(mc_id "$1")"; }
 mc_ready() { mc_consent; mc_origin "$1"; mc_pr "$1"; mc_gate "$1"; mc_review "$1"; } # <repo>
 
@@ -14197,7 +14221,7 @@ check_msg "backlog-item-check: file mode, base without subsections and no traile
 check_msg "backlog-item-check: that refusal names the trailer" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" 'Item: none'
 check_msg "backlog-item-check: that refusal says where the trailer must sit" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" 'last paragraph of the commit message'
 check_msg "backlog-item-check: that refusal starts BLOCKED: backlog-item-check:" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" 'BLOCKED: backlog-item-check:'
-BIC_R=$(bic_mk bic-nm "\`plan-files\`" full originhead)
+BIC_R=$(BIC_GATE="" bic_mk bic-nm "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
 check_msg "backlog-item-check: file mode, no move and no trailer: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" '### Done'
 check_msg "backlog-item-check: no Gate line in PROJECT_CONTEXT.md: a no-item PR is still refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" "backlog-item-check"
@@ -14294,6 +14318,38 @@ bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
 check_msg "backlog-item-check: control, the same no-item PR is refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" "backlog-item-check"
 mkdir -p "$BIC_R/.claude"; : > "$BIC_R/.claude/git-guard-off"
 check "backlog-item-check: kill switch (.claude/git-guard-off) allows" hooks/backlog-item-check.sh 0 "$(bic_create "$BIC_R" feat main -)"
+# v7.4.0: the switch never opens a pull request merge; creates, commits and local merges stay open
+printf 'gh "$@"\n' > "$TMPROOT/bic-ks-wrap.sh"
+printf 'x=$\x27a\x27; git status\n' > "$TMPROOT/bic-ks-dq.sh"; printf 'gh pr merge 5\n' > "$TMPROOT/bic-ks-m.sh"
+while IFS= read -r bic_c; do
+  check_nomsg "backlog-item-check: kill switch opens: $bic_c" "$BIC_HOOK" 0 "$(mkjson Bash "$bic_c" "$BIC_R")" "BLOCKED: backlog-item-check"
+done <<'BICKS'
+gh pr create --base main --fill
+gh pr create --base main --fill --title "merge the two lists"
+git add -A && gh pr create --base main --fill
+cd sub; git commit -m x
+git merge feature
+BICKS
+while IFS= read -r bic_c; do
+  check_msg "backlog-item-check: kill switch does not open: $bic_c" "$BIC_HOOK" 2 "$(mkjson Bash "$bic_c" "$BIC_R")" "BLOCKED: backlog-item-check:"
+done <<BICKS
+gh pr merge 5 --squash
+gh pr -R o/r merge 5
+gh pr create --base main --fill && gh pr merge 5
+cd sub; gh pr merge 5
+gh pr \$V 5
+gh pr \$'merge' 5
+bash $TMPROOT/bic-ks-wrap.sh pr merge 5
+bash $TMPROOT/bic-ks-dq.sh; bash $TMPROOT/bic-ks-m.sh
+BICKS
+mc_ready "$BIC_R"
+for bic_t in mcp__MCP_DOCKER__merge_pull_request mcp__plugin_github_github__merge_pull_request; do
+  check_msg "backlog-item-check: kill switch does not open: $bic_t" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" '### Done'
+done
+check_msg "backlog-item-check: kill switch does not open an auto-merge tool" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__github-tools__github_pr_auto_merge "$BIC_R")" 'an auto-merge lands'
+bic_bad() { ( cd "$BIC_R" && printf '%s' "$1" | bash "$BIC_HOOK" >/dev/null 2>&1; echo $? ); } # <raw payload> -> rc, in the project
+expect "backlog-item-check: kill switch, a payload that does not parse: open, unless it names a merge" "0 0 2 2 2" \
+  "$(bic_bad '{"tool_name":"mcp__MCP_DOCKER__create_pull_request",') $(bic_bad '{"tool_input":{"command":"git commit -m x"') $(bic_bad '{"tool_name":"mcp__MCP_DOCKER__merge_pull_request",') $(bic_bad '{"tool_name":"mcp__github-tools__github_pr_auto_merge",') $(bic_bad '{"tool_input":{"command":"gh pr merge 5"')"
 rm -f "$BIC_R/.claude/git-guard-off"
 check_msg "backlog-item-check: an unknown tool name is refused" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__x__other "$BIC_R")" "backlog-item-check"
 check "backlog-item-check: a Bash call without the gh pr words exits 0 (early exit, no git-cmd)" hooks/backlog-item-check.sh 0 "$(mkjson Bash 'ls -la' "$BIC_R")"
@@ -14579,6 +14635,16 @@ mc_gate "$TMPROOT/mc-wt"; mc_review "$TMPROOT/mc-wt"
 mc_yes "a linked worktree with its own gate and review" "$(mc_m "$TMPROOT/mc-wt")"
 mc_no "the main checkout cannot merge the worktree's pull request" "$(mc_m "$MC_R")" "merge from the pull request's own checkout"
 mc_pr "$MC_R"
+# at the pull request's commit the branch name does not matter for a merge (both merge guards); a create still needs it
+git -C "$MC_R" checkout -q --detach
+mc_yes "a detached HEAD at the pull request's commit" "$(mc_m "$MC_R")"
+check "mc: gate-before-merge passes there too" hooks/gate-before-merge.sh 0 "$(mc_m "$MC_R")"
+mc_no "a create from a detached HEAD: refused" "$(bic_create "$MC_R" feat main -)" "own checkout"
+git -C "$MC_R" checkout -q -b elsewhere
+mc_yes "another local branch, never pushed, at the pull request's commit" "$(mc_m "$MC_R")"
+check "mc: gate-before-merge passes there too (branch)" hooks/gate-before-merge.sh 0 "$(mc_m "$MC_R")"
+mc_no "a create from a branch that was never pushed: refused" "$(bic_create "$MC_R" - main -)" "push first"
+git -C "$MC_R" checkout -q feat
 
 # consent
 rm -f "$MC_CONSENT"
@@ -14646,6 +14712,21 @@ rm -f "$(mc_gatedir "$MC_R")"/last-pass.*
 mc_no "no passed gate: refused" "$(mc_m "$MC_R")" "no passed gate"
 : > "$(mc_gatedir "$MC_R")/last-pass.tree-$(git -C "$MC_R" rev-parse 'HEAD^{tree}').json"
 mc_yes "a gate file keyed on the tree counts" "$(mc_m "$MC_R")"
+# a project without a gate command: named as such, on the trunk and in the checkout
+MC_NG='needs a `**Gate**` command'
+MC_R=$(BIC_GATE="" mc_new mc-nogate)
+mc_no "no Gate command anywhere: refused, says so" "$(mc_m "$MC_R")" "$MC_NG"
+printf -- '- **Gate**: make\n' >> "$MC_R/PROJECT_CONTEXT.md"
+mc_no "a Gate command only in the checkout: refused" "$(mc_m "$MC_R")" "$MC_NG"
+MC_R=$(mc_new mc-gatewt); grep -v 'Gate' "$MC_R/PROJECT_CONTEXT.md" > "$MC_R/ctx.new"; mv "$MC_R/ctx.new" "$MC_R/PROJECT_CONTEXT.md"
+mc_no "a Gate command only on the trunk: refused" "$(mc_m "$MC_R")" "$MC_NG"
+MC_N=0
+for mc_p in '- **Gate**:' '- **Gate**: ``' '- **Gate**: `{{GATE_COMMAND}}`'; do
+  MC_N=$((MC_N + 1)); MC_R=$(BIC_GATE=$mc_p mc_new "mc-badgate-$MC_N")
+  mc_no "[$mc_p] is no gate command: refused" "$(mc_m "$MC_R")" "$MC_NG"
+done
+MC_R=$(BIC_GATE='* **Gate Command**: make check' mc_new mc-gatecmd)
+mc_yes "the Gate Command spelling counts" "$(mc_m "$MC_R")"
 
 # the review record
 MC_R=$(mc_new mc-rev)
@@ -14657,6 +14738,19 @@ mc_no "a new commit after the review: refused" "$(mc_m "$MC_R")" "no approving r
 MC_R=$(mc_new mc-ws)
 printf 'work \n' > "$MC_R/work.txt"; git -C "$MC_R" commit -q -a -m "$(printf 'space\n\nItem: none')"; mc_again "$MC_R"
 mc_no "a whitespace-only commit after the review: refused" "$(mc_m "$MC_R")" "no approving review"
+# PROJECT_STATE.md: every pull request of a plan-files project edits it, so it counts only when it is the whole change
+MC_R=$(mc_new mc-state)
+printf '\n- after the review\n' >> "$MC_R/PROJECT_STATE.md"; git -C "$MC_R" commit -q -a -m "$(printf 'state\n\nItem: none')"; mc_again "$MC_R"
+mc_yes "a PROJECT_STATE.md edit after the review, other files changed too: the record still counts" "$(mc_m "$MC_R")"
+mkdir -p "$MC_R/sub"
+expect "mc: the change id is the same from a subfolder" "$(mc_id "$MC_R")" "$(mc_id "$MC_R/sub")"
+printf 'x\n' > "$MC_R/sub/PROJECT_STATE.md"; git -C "$MC_R" add -A; git -C "$MC_R" commit -q -m "$(printf 'nested\n\nItem: none')"; mc_again "$MC_R"
+mc_no "a PROJECT_STATE.md in a folder is an ordinary file: refused" "$(mc_m "$MC_R")" "no approving review"
+MC_R=$(bic_mk mc-stateonly "\`plan-files\`" full originhead)
+printf '\n- groom\n' >> "$MC_R/PROJECT_STATE.md"; git -C "$MC_R" commit -q -a -m groom; bic_push "$MC_R"; mc_ready "$MC_R"
+mc_yes "a reviewed pull request that changes only PROJECT_STATE.md" "$(mc_m "$MC_R")"
+printf -- '- more\n' >> "$MC_R/PROJECT_STATE.md"; git -C "$MC_R" commit -q -a -m more; mc_again "$MC_R"
+mc_no "there a later edit needs a new review" "$(mc_m "$MC_R")" "fetch first, then have cct:code-reviewer review the pushed commit"
 mc_two() { # <name> <first|second> -> the change id of adding "x" to one of two identical blocks of a file
   local r; r=$(mkrepo "$1" main)
   awk 'BEGIN { for (b = 1; b <= 2; b++) for (i = 1; i <= 12; i++) print "line " i }' > "$r/two.txt"
@@ -14722,11 +14816,11 @@ mc_asks() { # <path> [the project's own entries] -> ask|free
 }
 for mc_p in .claude/settings.json .claude/settings.local.json templates/x/.claude/settings.json .mcp.json pkg/.mcp.json \
   .claude/hooks .claude/hooks/a.sh pkg/.claude/hooks pkg/.claude/hooks/a.sh hooks hooks/a.sh hooks/lib/a.sh plugins/p/hooks plugins/p/hooks/a.sh \
-  .claude-plugin/plugin.json .github/workflows/ci.yml .github/CODEOWNERS PROJECT_CONTEXT.md VERSION pkg/VERSION '"a\tb"'; do
+  .claude-plugin/plugin.json plugins/p/.claude-plugin plugins/p/.claude-plugin/plugin.json .github/workflows/ci.yml .github/CODEOWNERS PROJECT_CONTEXT.md VERSION pkg/VERSION '"a\tb"'; do
   expect "mc: always asks: $mc_p" ask "$(mc_asks "$mc_p")"
 done
 for mc_p in .claude/settings.md x.claude/settings.json .claude/skills/a.md my.mcp.json .mcp.json.md src/hooks/useTheme.ts src/hooks hooks.md \
-  hooksx/a plugins/p/src/hooks/a.ts plugins/p/hooks.md docs/.claude-plugin.md .githubx/a docs/.github/a docs/PROJECT_CONTEXT.md VERSION.md MYVERSION; do
+  hooksx/a plugins/p/src/.claude-plugin/a plugins/p/.claude-pluginx/a plugins/p/src/hooks/a.ts plugins/p/hooks.md docs/.claude-plugin.md .githubx/a docs/.github/a docs/PROJECT_CONTEXT.md VERSION.md MYVERSION; do
   expect "mc: does not ask: $mc_p" free "$(mc_asks "$mc_p")"
 done
 expect "mc: an entry x/ covers the folder and a file or symlink named x, not xy" "ask ask free" "$(mc_asks x/a 'y x/') $(mc_asks x 'y x/') $(mc_asks xy 'y x/')"

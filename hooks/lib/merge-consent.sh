@@ -30,17 +30,19 @@ mc_key() {
   MC_FILE="$HOME/.claude/cct/merge-consent/$MC_KEY"
 }
 
-# mc_on <dir>: 0 when the user gave consent for the project <dir> belongs to.
-mc_on() { mc_key "$1" && [ -f "$MC_FILE" ]; }
-
 # mc_change_id <dir> <base> <commit>: prints an id of the change <base>...<commit>. It survives a rebase that leaves
 # the diff alone (only blob ids are left out) and differs after any other edit, whitespace included. The line numbers
-# count, or the same lines added to another of two identical blocks would share the id: a rebase that moves a changed
-# block needs a new review.
+# and the unchanged lines around a change count, or the same lines added to another of two identical blocks would share
+# the id: a rebase that moves a changed block or changes a line next to it needs a new review.
+# The root PROJECT_STATE.md is left out unless it is the whole change: every pull request of a plan-files project edits
+# it, and a conflict there would void an approval.
 mc_change_id() {
-  local mb d
+  local mb d o='--binary --no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none'
   mb=$(git -C "$1" merge-base "$2" "$3" 2>/dev/null) && [ -n "$mb" ] || return 1
-  d=$(git -C "$1" diff --binary --no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$mb" "$3" 2>/dev/null) && [ -n "$d" ] || return 1
+  # shellcheck disable=SC2086
+  d=$(git -C "$1" diff $o "$mb" "$3" -- ':(top)' ':(top,exclude)PROJECT_STATE.md' 2>/dev/null) || return 1
+  # shellcheck disable=SC2086
+  [ -n "$d" ] || d=$(git -C "$1" diff $o "$mb" "$3" 2>/dev/null) && [ -n "$d" ] || return 1
   printf '%s\n' "$d" | sed '/^index [0-9a-f]/d' | git -C "$1" hash-object --stdin
 }
 
@@ -55,7 +57,7 @@ mc_base() {
 mc_ask_path() {
   local x
   local any='(^|/)(\.claude/settings[^/]*\.json|\.mcp\.json|VERSION)$|(^|/)\.claude/hooks(/|$)'
-  local top='^(hooks|plugins/[^/]+/hooks|\.claude-plugin|\.github)(/|$)|^PROJECT_CONTEXT\.md$'
+  local top='^(hooks|plugins/[^/]+/(hooks|\.claude-plugin)|\.claude-plugin|\.github)(/|$)|^PROJECT_CONTEXT\.md$'
   [[ $1 =~ $any || $1 =~ $top || $1 = \"* ]] && return 0   # a leading quote: a name git had to quote, not judged
   for x in $2; do case $1 in "${x%/}"|"${x%/}"/*) return 0 ;; esac; done
   return 1
@@ -77,9 +79,17 @@ mc_extra() {
   printf '%s\n' "$v"
 }
 
+# mc_has_gate: 0 when the PROJECT_CONTEXT.md on stdin holds a usable gate command, read as hooks/run-gate.sh reads it.
+mc_has_gate() {
+  local v
+  v=$(grep -E "${GC_KEY_PRE}\*\*Gate( Command)?\*\*:" | sed -E "s/${GC_KEY_PRE}\\*\\*Gate( Command)?\\*\\*:[[:space:]]*//;s/[[:space:]]*\$//;s/^\`//;s/\`\$//" | head -1)
+  case $v in ''|*\{\{*\}\}*) return 1 ;; esac
+}
+
 # mc_judge <top> <pr number> <owner/repo> <expected head>: 0 = an agent may merge this pull request now. 1 = refused, and MC_MSG says
 # why and what to do. The only guard that asks the remote: consent makes a merge unattended, so a stale local ref must
-# not decide. Order: consent, base and head as GitHub has them, the newest trunk, tests, review, always-ask paths.
+# not decide. Order: consent, base and head as GitHub has them, the newest trunk, a gate command, tests, review,
+# always-ask paths.
 mc_judge() {
   local top=$1 pr=$2 repo base new prj rc rhead head tree gate id files f extra t=""
   if ! mc_key "$top"; then MC_MSG="this project has no usable origin address, so it cannot have merge consent: the user merges."; return 1; fi
@@ -102,10 +112,12 @@ mc_judge() {
   head=$(git -C "$top" rev-parse --verify -q 'HEAD^{commit}') && tree=$(git -C "$top" rev-parse --verify -q 'HEAD^{tree}') || { MC_MSG="cannot read HEAD."; return 1; }
   [ "$rhead" = "$head" ] || { MC_MSG="pull request $pr is at ${rhead:0:12}, this checkout at ${head:0:12}: merge from the pull request's own checkout, with everything pushed."; return 1; }
   git -C "$top" merge-base --is-ancestor "$new" HEAD 2>/dev/null || { MC_MSG="the branch does not contain the newest $base (${new:0:12}): fetch, rebase, run the gate again and push."; return 1; }
+  git -C "$top" show "$new:PROJECT_CONTEXT.md" 2>/dev/null | mc_has_gate && mc_has_gate 2>/dev/null < "$top/PROJECT_CONTEXT.md" ||
+    { MC_MSG="merge consent needs a \`**Gate**\` command in PROJECT_CONTEXT.md, on $base and in this checkout: until there is one, the user merges."; return 1; }
   gate=$(gc_gate_dir "$top") && [ -n "$gate" ] || { MC_MSG="cannot find the gate folder."; return 1; }
   [ -f "$gate/last-pass.$head.json" ] || [ -f "$gate/last-pass.tree-$tree.json" ] || { MC_MSG="no passed gate for exactly this commit: run cct-gate on it, then merge."; return 1; }
   id=$(mc_change_id "$top" "$new" HEAD) && [ -n "$id" ] || { MC_MSG="cannot read the change of this branch against $base."; return 1; }
-  [ -f "$gate/review.$id" ] || { MC_MSG="no approving review for this change: have cct:code-reviewer review ${head:0:12} (its report must hold the line \`Approved: <full commit id>\`), then merge."; return 1; }
+  [ -f "$gate/review.$id" ] || { MC_MSG="no approving review for this change: fetch first, then have cct:code-reviewer review the pushed commit ${head:0:12} (its report must hold the line \`Approved: <full commit id>\`), then merge."; return 1; }
   files=$(git -C "$top" -c core.quotepath=off diff --no-renames --ignore-submodules=none --name-only "$new" HEAD 2>/dev/null) && [ -n "$files" ] || { MC_MSG="cannot read the changed files."; return 1; }
   # the trunk's own list: a pull request cannot shorten it
   extra=$(mc_extra "$top" "$new") || { MC_MSG="\`**Always ask paths**\` in PROJECT_CONTEXT.md on $base is empty or holds an entry that is not a plain relative path (letters, digits, . _ / -): the user corrects it (\`none\` = no extra paths), or merges."; return 1; }

@@ -8,7 +8,9 @@
 # bash and powershell tables, before pre-commit-test; the root .claude/settings.json registers it on Bash|PowerShell).
 #
 # Fail CLOSED, class project, independent of `**Gate**:` (no Gate line still means the check runs).
-# Escape hatch: <cwd>/.claude/git-guard-off, as for every git guard. A create uses no network and no state files.
+# Escape hatch: <cwd>/.claude/git-guard-off opens creates, never a pull request merge (the user can always merge): under
+# it a command is refused only when Step A sees the verb merge or a built one and it is no plain create.
+# A create uses no network and no state files.
 #
 # EVERY MERGE, both modes, before the item check: mc_judge (hooks/lib/merge-consent.sh) needs consent, the newest
 #   trunk, a passed gate, a review record and no always-ask path; it asks GitHub and the remote. The number and the
@@ -34,10 +36,10 @@
 #   assumed. A missing refs/remotes/origin/<base> refuses "fetch first".
 # HEAD is tool_input.head (an `owner:` prefix stripped), else the checkout's current branch. A checkout on any
 #   other branch refuses "run from the PR's own checkout"; HEAD not equal to refs/remotes/origin/<head> refuses
-#   "push first".
+#   "push first". A create only.
 #   Base and head must be plain branch names (git check-ref-format --branch, no `@{`), else refuse.
-# MERGE: the item check reads the cwd checkout's branch; mc_judge refuses unless the pull request's head on the
-#   remote is that checkout's HEAD, so merge from the PR's own checkout.
+# MERGE: the item check reads the cwd checkout's HEAD, whatever its branch; mc_judge refuses unless the pull request's
+#   head on the remote is that HEAD, so merge from the PR's own checkout.
 #
 # THE gh SHAPES (Bash/PowerShell).
 #   STRICT: a shape this hook cannot judge is refused with ONE fix text, never parsed.
@@ -112,15 +114,26 @@ bic_refuse() {
   exit 2
 }
 
+# bic_raw_merge: 0 when the raw payload names a pull request merge. Only for a call that could not be read: the kill
+# switch does not open a merge there either.
+bic_raw_merge() {
+  case $GC_PRE_JSON in *merge_pull_request*|*pr_auto_merge*) return 0 ;; esac
+  gc_has_ghpr_merge "$GC_PRE_JSON"
+}
+
 # A payload that did not parse (or no JSON parser) is refused here, with this hook's own prefix, before gc_read_stdin
 # would refuse it under the generic one. The kill switch is read from the process cwd, as gc_read_stdin does.
 if [ "$GC_PREPARSED" != 0 ]; then
   GC_CWD=$(pwd)
-  gc_guard_off && exit 0
+  gc_guard_off && ! bic_raw_merge && exit 0
   bic_refuse "the hook payload did not parse, or no JSON parser (node, python3 or jq) is on PATH, so this check cannot judge the call: re-run it, or install a parser."
 fi
 gc_read_stdin --preparsed
-gc_guard_off && exit 0
+BIC_OFF=0   # 1 = the kill switch is there: from here on only a pull request merge is judged
+if gc_guard_off; then
+  BIC_OFF=1
+  case $GC_TOOL in Bash|PowerShell|mcp__*__merge_pull_request|mcp__*__github_pr_auto_merge) ;; *) exit 0 ;; esac
+fi
 
 CWD="$GC_CWD"
 
@@ -144,10 +157,11 @@ bic_branch_name() {
   git check-ref-format --branch "$1" >/dev/null 2>&1
 }
 
-# bic_refs <base> <head>: sets BIC_BASE_REF (refs/remotes/origin/<base>) and BIC_HEAD, or refuses. Empty arguments
-# mean "not given": the base falls back to the local origin/HEAD, the head to the checkout's current branch.
+# bic_refs <create|merge> <base> <head>: sets BIC_BASE_REF (refs/remotes/origin/<base>) and, for a create, BIC_HEAD, or
+# refuses. Empty arguments mean "not given": the base falls back to the local origin/HEAD, the head to the checkout's
+# current branch. A merge needs no branch and no push check: mc_judge has proved that HEAD is the pull request's head.
 bic_refs() {
-  local base=$1 head=$2 cur sym bsha hsha
+  local base=$2 head=$3 cur sym bsha hsha
   if [ -z "$base" ]; then
     sym=$(git -C "$CWD" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)
     base=${sym#refs/remotes/origin/}
@@ -158,6 +172,7 @@ bic_refs() {
   BIC_BASE_REF="refs/remotes/origin/$base"
   bsha=$(git -C "$CWD" rev-parse --verify -q "$BIC_BASE_REF^{commit}" 2>/dev/null)
   [ -n "$bsha" ] || bic_refuse "$BIC_BASE_REF does not exist locally: fetch first (\`git fetch origin $base\`), this check uses no network."
+  [ "$1" != merge ] || return 0
   cur=$(gc_current_branch "$CWD")
   head=${head#*:}   # an owner:branch prefix
   if [ -z "$head" ]; then
@@ -263,7 +278,7 @@ bic_judge() {
     bic_body_ok "$4" || bic_refuse "$BIC_MSG"
     return 0
   fi
-  bic_refs "$2" "$3"
+  bic_refs "$1" "$2" "$3"
   bic_file_ok || bic_refuse "$BIC_MSG"
 }
 
@@ -345,6 +360,7 @@ bic_create_args() {
 # ---- the tool shapes -------------------------------------------------------
 # THE 14th FAIL-OPEN (as in the other git gates): a command key that is present but unreadable cannot be ruled out.
 if gc_cmd_unreadable; then
+  [ "$BIC_OFF" = 1 ] && ! bic_raw_merge && exit 0
   bic_refuse "the payload carries a command this guard could not read, so it cannot rule out a gh pr create or gh pr merge: re-run the command."
 fi
 
@@ -362,10 +378,11 @@ esac
 # verb; a closing backtick turned into `$`, as in `gh pr list`;, is not one); a `$` word before the word `pr` with a
 # verb after it (a built command word). In the last two, any number of -R/--repo <v> (BIC_A_RP: `-r v`, `-rv`,
 # `--repo v`, `--repo=v`; the text is lowercase) may sit between the words, as Step B accepts after `gh pr`.
+BIC_A_V='(create|new|merge)'; [ "$BIC_OFF" = 0 ] || BIC_A_V='merge'
 BIC_A_RP='((-r|--repo)([[:space:]]+|=)?[^[:space:]]+[[:space:]]+)*'
-BIC_A_RE='(^|[^a-z0-9_-])gh(\.exe)?([^a-z0-9_-].*)?[^a-z0-9_-]pr([^a-z0-9_-].*)?[^a-z0-9_-](create|new|merge)([^a-z0-9_-]|$)'
+BIC_A_RE='(^|[^a-z0-9_-])gh(\.exe)?([^a-z0-9_-].*)?[^a-z0-9_-]pr([^a-z0-9_-].*)?[^a-z0-9_-]'"$BIC_A_V"'([^a-z0-9_-]|$)'
 BIC_A_RE_V='(^|[^a-z0-9_-])gh(\.exe)?[[:space:]]+'"$BIC_A_RP"'pr[[:space:]]+'"$BIC_A_RP"'[^[:space:]]*\$[^[:space:];|&)<>]'
-BIC_A_RE_W='\$[^[:space:]]*[[:space:]]+'"$BIC_A_RP"'pr([^a-z0-9_-].*)?[^a-z0-9_-](create|new|merge)([^a-z0-9_-]|$)'
+BIC_A_RE_W='\$[^[:space:]]*[[:space:]]+'"$BIC_A_RP"'pr([^a-z0-9_-].*)?[^a-z0-9_-]'"$BIC_A_V"'([^a-z0-9_-]|$)'
 BIC_FIX="this command mentions gh pr together with create/new/merge; run gh pr create alone as one plain command (gh pr create --body-file F ...), merge with the GitHub MCP tool merge_pull_request, and split any other part or move text holding these words into a file; use --body-file for the PR body."
 
 if [ "$bic_op" = shell ]; then
@@ -373,7 +390,12 @@ if [ "$bic_op" = shell ]; then
   bic_typed=$GC_CMD
   # gate-before-merge's rule: ONE leading `cd <abs dir> &&` is allowed and sets GC_CWD_E; script bodies are read into
   # GC_CMD (after the typed text); another directory change next to a gated verb is refused there.
-  gc_dir_rule backlog-item-check "$CWD" || exit 2
+  # Under the kill switch its own refusals do not count: every script body is read, and only a merge is judged.
+  if [ "$BIC_OFF" = 0 ]; then gc_dir_rule backlog-item-check "$CWD" || exit 2
+  else
+    gc_dir_rule backlog-item-check "$CWD" 2>/dev/null
+    GC_CMD=$(printf '%s\n' "$bic_typed" "${GC_BODIES[@]}")
+  fi
   # STEP A, detection: the typed text plus the script bodies, normalized (quotes removed, newlines to spaces, lowercase;
   # `$` kept). Two texts, any match counts: backslashes and backticks deleted (`g\h`, PowerShell g`h), or backslashes
   # turned into spaces (a Windows path `cli\gh.exe`) and backticks into `$` (a built word mer`x`ge). Each holds the typed
@@ -391,6 +413,7 @@ if [ "$bic_op" = shell ]; then
   if [ "$GC_CWD_E" != "$CWD" ]; then bic_segs=$(printf '%s\n' "$bic_segs" | sed 1d); CWD=$GC_CWD_E; fi
   bic_plain "$bic_segs" || bic_refuse "$BIC_FIX"
   [ "$BIC_OP" != merge ] || bic_refuse "a pull request is never merged with the gh command: use the GitHub MCP tool merge_pull_request (owner, repo, pullNumber), or ask the user."
+  [ "$BIC_OFF" = 0 ] || exit 0
   bic_gseg=$bic_segs
 fi
 

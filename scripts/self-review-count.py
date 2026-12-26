@@ -79,7 +79,7 @@ BACKLOG_HOOK = 'backlog-item-check'
 BACKLOG_MODES = ('file', 'issue', OTHER)
 BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
                    'title', 'command-shape', 'payload', 'missing-lib', 'no-consent', 'auto-merge', 'origin-unread',
-                   'stale-branch', 'no-gate', 'no-review', 'ask-path', OTHER)
+                   'stale-branch', 'no-gate', 'no-review', 'ask-path', 'expected-head', OTHER)
 BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); the first one found wins
     # merge consent: the hook's own texts and mc_judge's (hooks/lib/merge-consent.sh). First, since
     # 'has no usable origin' would otherwise read as the 'has no usable' of the Task source refusal.
@@ -100,6 +100,7 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('does not contain the newest', OTHER, 'stale-branch'),
     ('cannot find the gate folder', OTHER, 'no-gate'),
     ('no passed gate', OTHER, 'no-gate'),
+    ('merge consent needs a', OTHER, 'no-gate'),
     ('cannot read the change of this branch', OTHER, 'wrong-checkout'),
     ('no approving review', OTHER, 'no-review'),
     ('cannot read the changed files', OTHER, 'wrong-checkout'),
@@ -1519,7 +1520,8 @@ def self_test():
             ('an auto-merge lands whatever is pushed later, unseen', 'other/auto-merge'),
             ('a pull request is never merged with the gh command: use the GitHub MCP tool', 'other/command-shape'),
             ('pull request 7 targets release, not main: only the user merges into another branch.', 'other/ask-path'),
-            ('no approving review for this change', 'other/no-review'),
+            ('no approving review for this change: fetch first, then have cct:code-reviewer review', 'other/no-review'),
+            ('merge consent needs a `**Gate**` command in PROJECT_CONTEXT.md, on main and in this checkout', 'other/no-gate'),
             ('this pull request changes hooks/x.sh, which always goes to the user', 'other/ask-path'),
             ('everything else is fine; name the commit you merge, so that a later push', 'other/expected-head'),
             ('hooks/lib/git-cmd.sh is present but corrupt (gc_current_branch undefined) -- refusing', 'other/missing-lib'),
@@ -1535,6 +1537,11 @@ def self_test():
             ('', 'other/other')):
         if backlog_refusal(text) != want:
             bad.append('/backlog_refusal(%r): want %s, got %s' % (text[:50], want, backlog_refusal(text)))
+    # merge() turns a reason outside BACKLOG_REASONS into `other`, a mode outside BACKLOG_MODES too
+    unlisted = sorted({r for _, _, r in BACKLOG_REFUSALS} - set(BACKLOG_REASONS)
+                      | {m for _, m, _ in BACKLOG_REFUSALS} - set(BACKLOG_MODES))
+    if unlisted:
+        bad.append('/BACKLOG_REFUSALS: not known to a merged report: %s' % ', '.join(unlisted))
     for text, want in (('BLOCKED: deny-hang-shapes: a heredoc written into a file can hang', 'heredoc'),
                        ("BLOCKED: deny-hang-shapes: don't poll: run the command", 'poll'),
                        ('BLOCKED: deny-hang-shapes: use absolute paths or git -C <dir>, instead of a leading cd before', 'cd'),

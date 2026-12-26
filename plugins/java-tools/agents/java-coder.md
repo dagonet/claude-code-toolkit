@@ -97,7 +97,7 @@ Prefer TDD (Red → Green → Refactor), but do not get stuck:
 - If an approach fails after a fair attempt, stop and rethink it instead of pushing on.
 - Docs change with the code, in the same commit; a commit message says why.
 - After a rebase or conflict, rebuild and rerun the tests; look for dropped imports and reverted lines.
-- Commit intermediate work on long tasks. Finish clean: merged, worktree and temp files gone, leftovers reported.
+- Commit intermediate work on long tasks. Finish clean: merged or handed over, worktree and temp files gone, leftovers reported.
 - In an isolated worktree, git runs only inside it: never point `git -C` or `cd` at the shared checkout, and create another worktree with `git worktree add <abs path> -b <branch>` from your own worktree.
 
 ## Skills (open one only when its trigger fires)
@@ -175,7 +175,7 @@ End with this short report. A SubagentStop hook checks it. Do not paste test or 
 
 One line per numbered item of the brief, in order; an item you did not do is `fail`, never omitted.
 
-**Merging:** commit first, then run `cct-gate` (on PATH from the plugin; in the toolkit checkout itself `bash hooks/run-gate.sh`; it gates the current directory, or the work tree given as its one argument, `cct-gate <absolute worktree path>`, so no wrapper script is needed) on that commit immediately before the merge call (the artifact must match the rebased HEAD; it expires after 60 min); a commit after the gate needs a new run. If you do not merge yourself, run it after your final commit, or say in your report that the merger must run it.
+**Merging:** commit first, then run `cct-gate` (on PATH from the plugin; in the toolkit checkout itself `bash hooks/run-gate.sh`; it gates the current directory, or the work tree given as its one argument, `cct-gate <absolute worktree path>`, so no wrapper script is needed) on that commit immediately before the merge call (the artifact must match the rebased HEAD; it expires after 60 min); a commit after the gate needs a new run. If you do not merge yourself, run it after your final commit, or say in your report that the merger must run it. You merge only with the user's consent for the project (`/cct:merges on`) and the reviewer's approval of this change: call `merge_pull_request` with `expectedHeadSha` = the gated commit; without consent, hand the pull request to the user.
 
 ## Liveness & Scope (HARD REQUIREMENT)
 
