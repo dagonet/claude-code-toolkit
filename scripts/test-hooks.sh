@@ -14674,6 +14674,10 @@ mc_yes "a reviewed submodule: passes" "$(mc_m "$MC_R")"
 git -C "$MC_R" update-index --cacheinfo "160000,$(git -C "$MC_R" rev-parse HEAD),s"
 git -C "$MC_R" commit -q -m "$(printf 'bump\n\nItem: none')"; mc_again "$MC_R"
 mc_no "a submodule bump after the review: refused" "$(mc_m "$MC_R")" "no approving review"
+git -C "$MC_R" mv .gitmodules .gitmodules.off; sed 's/path = s/path = hooks/' "$MC_R/.gitmodules.off" > "$MC_R/.gitmodules"
+git -C "$MC_R" add .gitmodules; git -C "$MC_R" update-index --add --cacheinfo "160000,$MC_SHA,hooks"
+git -C "$MC_R" commit -q -m "$(printf 'hooks\n\nItem: none')"; mc_again "$MC_R"; mc_review "$MC_R"
+mc_no "an ignored submodule at an always-ask path still goes to the user" "$(mc_m "$MC_R")" "changes hooks,"
 # rebase, twice: the trunk changes another file (nothing in the diff moves), then the SAME file far above the hunk (the
 # hunk's line numbers move, so it is reviewed again)
 MC_R=$(bic_mk mc-rb "\`plan-files\`" full originhead)
