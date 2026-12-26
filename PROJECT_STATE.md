@@ -3,8 +3,9 @@
 ## Now
 
 - **Goal:** projects that stay in order and follow the user's goal (B-48).
-- **Done:** v7.4.0, the merge consent (B-43), and v7.5.0, the backlog that follows the goal (B-44). Open there: the first live merge by an agent and the first live `/goal`, after the installation.
-- **Next step:** v7.6.0, order in the project (B-45). Its design waits for approval: `docs/plans/2026-12-26-order-design.md`.
+- **Done:** v7.4.0 (B-43) and v7.5.0 (B-44, B-47), released and installed on the Linux server. Open there: the first live merge by an agent and the first live `/goal`.
+- **Current step:** v7.6.0, order in the project (B-45). Plan: `docs/plans/2026-12-27-order-plan.md`.
+- **Next step:** v7.7.0, data and short texts (B-46).
 - **Waits for the user:** the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
 
 ## Backlog
@@ -15,7 +16,7 @@
 
 - B-48 [p1] [2026-12-26] Goal: projects that stay in order and follow the user's goal
   Text: projects that stay in order and work towards the user's goal, in four small releases: `docs/plans/2026-12-26-order-and-goal-plan.md`.
-- B-45 [p3] Order in the project (v7.6.0): one health line at session start, clean-up of merged branches and worktrees, a docs answer in every pull request
+- B-45 [p2] [in progress] [2026-12-27] Order in the project (v7.6.0): one health line at session start, clean-up of merged branches and worktrees, a docs answer in every pull request
   Helps: it keeps branches, worktrees and docs in order.
 - B-46 [p3] Data and short texts (v7.7.0): one data folder per project with an index, an inventory per machine, length limits for reports, pull requests and documents
   Helps: it keeps data and texts in order, and short.

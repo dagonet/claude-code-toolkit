@@ -1,6 +1,6 @@
 # Order in the project: design (B-45, v7.6.0)
 
-Status: proposed, waits for the user's approval. Part 3 of `docs/plans/2026-12-26-order-and-goal-plan.md`.
+Status: approved by the user on 2026-12-27, including the removal of the old plans. Part 3 of `docs/plans/2026-12-26-order-and-goal-plan.md`.
 
 **Why.** Finished branches, forgotten worktrees and outdated documents pile up quietly. The project should say so by itself, and clean up what is safe to remove.
 
