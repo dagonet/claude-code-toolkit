@@ -6,15 +6,20 @@
 #                       from `**Task source**` in <top>/PROJECT_CONTEXT.md
 #   bl_project <top>    sets BL_PROJECT: `**Backlog project**`, else the last part of the origin address
 #   bl_rows <top>       one line per unfinished item, oldest first (a file: in file order), tab-separated:
-#                       id, state (open, in progress, waiting), priority (1-5 or -), last change (YYYY-MM-DD or -),
-#                       title (no control characters, at most 80). Returns 1 when the place cannot be read.
+#                       id, state (open, in progress, waiting), priority (1-5, r or -), last change (YYYY-MM-DD or
+#                       -), title (made safe by bl_safe, at most 80). Returns 1 when the place cannot be read, 4
+#                       when it holds a full page (200 issues, 1000 tasks) or more: a count would be wrong.
 #   bl_item <top> <id>  the state of one item (open, in progress, waiting, done); returns 1 when it cannot be read,
 #                       2 when there is no such item. Ids: B-12; #12 or 12; T-12, 12 or the full id.
+#   bl_safe             stdin to stdout: | and every control, format, line-separator and direction character except
+#                       tab and newline becomes a space, so a title cannot forge a field, hide text or turn it.
+#
+# Titles are other people's text: anybody can open an issue in a public repository, only people with triage rights
+# can label it. So the goal is an item titled `Goal: ...` WITH priority 1, and a title without a priority is not shown.
 #
 # The file is read from the working tree: `- B-12 [p2] [in progress] [2026-12-26] title`, tags in any order. A line
-# under `### Ranked` with no [p..] counts as prioritised, its place is its rank: it prints 3. A line with no [p..]
-# whose title starts `(parked` prints 5 (parked).
-# Network places answer one page (200 issues, 1000 tasks); a full page would give a wrong count, so it is unreadable.
+# under `### Ranked` with no [p..] is prioritised, its place is its rank: it prints r, which comes after 1 and 2 and
+# before items that print -. A line with no [p..] whose title starts `(parked` prints 5 (parked).
 
 # GC_BOM / GC_KEY_PRE: the same text as hooks/lib/git-cmd.sh (the definition census, check 21c-2, pins the copies).
 GC_BOM=$(printf '\357\273\277')
@@ -49,7 +54,8 @@ bl_project() {
 # _bl_file <top>: every item of the file, finished ones with state `done`. 1 when the file or a subsection is missing.
 _bl_file() {
   [ -f "$1/PROJECT_STATE.md" ] && [ -r "$1/PROJECT_STATE.md" ] || return 1
-  tr -d '\r' < "$1/PROJECT_STATE.md" | awk '
+  awk '
+    { sub(/\r$/, "") }
     /^## / { inb = ($0 ~ /^## Backlog[[:space:]]*$/); sec = ""; next }
     inb && /^### / { sec = $0; sub(/^### /, "", sec); sub(/[[:space:]]+$/, "", sec); seen[sec] = 1; next }
     inb && (sec == "Untriaged" || sec == "Ranked" || sec == "Done") && /^[[:space:]]*[-*][[:space:]]+B-[0-9]+([^0-9]|$)/ {
@@ -66,29 +72,34 @@ _bl_file() {
       }
       sub(/^[[:space:]]+/, "", t)
       if (prio == "-" && t ~ /^\(parked/) prio = 5
-      else if (prio == "-" && sec == "Ranked") prio = 3
+      else if (prio == "-" && sec == "Ranked") prio = "r"
       if (sec == "Done") state = "done"
       printf "B-%s\t%s\t%s\t%s\t%s\n", id, state, prio, date, t
     }
-    END { if (!(seen["Untriaged"] && seen["Ranked"] && seen["Done"])) exit 1 }'
+    END { if (!(seen["Untriaged"] && seen["Ranked"] && seen["Done"])) exit 1 }' "$1/PROJECT_STATE.md"
 }
 
-# The jq programs gh runs itself. A day is the local one.
-_BL_JQ_ROWS='if length >= 200 then error("more than one page") else . end | sort_by(.number) | .[] | [.labels[].name] as $l
+# The jq programs gh runs itself. A day is the local one. A full page prints the one word `full`.
+_BL_JQ_ROWS='if length >= 200 then "full" else sort_by(.number) | .[] | [.labels[].name] as $l
   | ["#\(.number)",
      (if $l | index("waiting") then "waiting" elif $l | index("in progress") then "in progress" else "open" end),
      ([$l[] | select(test("^priority:[1-5]$")) | .[9:]] | sort | first // "-"),
      (.updatedAt | fromdateiso8601 | strflocaltime("%Y-%m-%d")),
      (.title | gsub("[[:cntrl:]]"; " "))]
-  | join("\t")'
+  | join("\t") end'
 _BL_JQ_ITEM='if (.url | test("/pull/")) then "none" elif .state == "CLOSED" then "done" elif .state != "OPEN" then "?"
   else [.labels[].name] as $l
   | if $l | index("waiting") then "waiting" elif $l | index("in progress") then "in progress" else "open" end end'
 
+# _bl_timed <command...>: 3 seconds at most; one second later the hard kill, where this timeout knows -k.
+_bl_timed() {
+  if timeout -k 1 1 true >/dev/null 2>&1; then timeout -k 1 3 "$@"; else timeout 3 "$@"; fi
+}
+
 # _bl_gh <top> <gh arguments>: one gh call in the project, 3 seconds at most.
 _bl_gh() {
   command -v timeout >/dev/null 2>&1 && command -v gh >/dev/null 2>&1 || return 1
-  ( cd "$1" 2>/dev/null || exit 1; shift; GH_PROMPT_DISABLED=1 timeout 3 gh "$@" </dev/null )
+  ( cd "$1" 2>/dev/null || exit 1; shift; GH_PROMPT_DISABLED=1 _bl_timed gh "$@" </dev/null )
 }
 
 # node turns brain's JSON into rows (6th column: the full id). Exit 1: unusable. Exit 4: a full page.
@@ -118,15 +129,30 @@ _bl_brain() {
   bl_project "$1"
   [ -n "$BL_PROJECT" ] || return 1
   command -v timeout >/dev/null 2>&1 && command -v brain >/dev/null 2>&1 && command -v node >/dev/null 2>&1 || return 1
-  json=$(cd "$1" 2>/dev/null && timeout 3 brain task list --project "$BL_PROJECT" --status "$2" --limit 1000 --json </dev/null 2>/dev/null) || return 1
+  json=$(cd "$1" 2>/dev/null && _bl_timed brain task list --project "$BL_PROJECT" --status "$2" --limit 1000 --json </dev/null 2>/dev/null) || return 1
   printf '%s' "$json" | node -e "$_BL_JS" 2>/dev/null
 }
 
-# _bl_clean: the five public columns of unfinished items; titles lose control characters and are cut to 80.
+# Bytes, not characters, so the answer is the same in every locale. In order: | with the ASCII controls; U+0080-9F and
+# U+00AD; Arabic and Syriac marks; U+180E; U+200B-200F and U+2028-202E; U+2060-206F; U+FEFF; U+FFF9-FFFB; Kaithi,
+# hieroglyph, shorthand and music marks; the tag characters U+E0000-E007F.
+_BL_SED=$(printf 's/[|\001-\010\013-\037\177]/ /g
+s/\302[\200-\237\255]/ /g
+s/\330[\200-\205\234]/ /g;s/\333\235/ /g;s/\334\217/ /g;s/\340\242[\220\221]/ /g;s/\340\243\242/ /g
+s/\341\240\216/ /g
+s/\342\200[\213-\217\250-\256]/ /g
+s/\342\201[\240-\257]/ /g
+s/\357\273\277/ /g
+s/\357\277[\271-\273]/ /g
+s/\360\221\202\275/ /g;s/\360\221\203\215/ /g;s/\360\223\220[\260-\277]/ /g;s/\360\233\262[\240-\243]/ /g;s/\360\235\205[\263-\272]/ /g
+s/\363\240[\200\201][\200-\277]/ /g')
+bl_safe() { LC_ALL=C sed "$_BL_SED"; }
+
+# _bl_clean: the five public columns of unfinished items; titles are made safe, then cut to 80.
 _bl_clean() {
-  awk -F'\t' '
+  bl_safe | awk -F'\t' '
     $2 == "done" { next }
-    { t = $5; gsub(/[\001-\037\177]/, "", t); sub(/^ +/, "", t); sub(/ +$/, "", t)
+    { t = $5; sub(/^ +/, "", t); sub(/ +$/, "", t)
       if (length(t) > 80) t = substr(t, 1, 77) "..."
       printf "%s\t%s\t%s\t%s\t%s\n", $1, $2, $3, $4, t }'
 }
@@ -136,8 +162,9 @@ bl_rows() {
   bl_mode "$1"
   case $BL_MODE in
     file) r=$(_bl_file "$1") || return 1 ;;
-    issue) r=$(_bl_gh "$1" issue list --state open --limit 200 --json number,title,labels,updatedAt --jq "$_BL_JQ_ROWS" 2>/dev/null) || return 1 ;;
-    brain) r=$(_bl_brain "$1" open,in_progress,blocked) || return 1 ;;
+    issue) r=$(_bl_gh "$1" issue list --state open --limit 200 --json number,title,labels,updatedAt --jq "$_BL_JQ_ROWS" 2>/dev/null) || return 1
+      [ "$r" != full ] || return 4 ;;
+    brain) r=$(_bl_brain "$1" open,in_progress,blocked) || { [ $? != 4 ] || return 4; return 1; } ;;
     *) return 1 ;;
   esac
   [ -z "$r" ] || printf '%s\n' "$r" | _bl_clean
