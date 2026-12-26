@@ -4794,6 +4794,9 @@ PreToolUse;mcp__MCP_DOCKER__create_pull_request;backlog-item-check
 PreToolUse;mcp__MCP_DOCKER__merge_pull_request;backlog-item-check
 PreToolUse;mcp__.*__merge_pull_request;gate-before-merge
 PreToolUse;mcp__.*__merge_pull_request;backlog-item-check
+PreToolUse;mcp__.*__push_files;no-push-main
+PreToolUse;mcp__.*__create_or_update_file;no-push-main
+PreToolUse;mcp__.*__delete_file;no-push-main
 PreToolUse;mcp__github-tools__github_pr_auto_merge;backlog-item-check
 PreToolUse;mcp__plugin_github-tools_github-tools__github_pr_auto_merge;backlog-item-check
 SessionStart;;backlog-brief
@@ -5601,7 +5604,7 @@ if ! command -v node >/dev/null 2>&1; then
   ko "check 83: node is not available -- the onFailure scan cannot run"
 else
   c83_fail=0
-  for c83_pair in "hooks/hooks.json 7" ".claude/settings.json 7" "templates/general/.claude/settings.json 1"; do
+  for c83_pair in "hooks/hooks.json 8" ".claude/settings.json 8" "templates/general/.claude/settings.json 1"; do
     c83_f=${c83_pair% *}; c83_want=${c83_pair#* }
     c83_res=$(c83_scan "$c83_f" 2>&1)
     c83_n=$(printf '%s\n' "$c83_res" | head -1)
@@ -5625,7 +5628,7 @@ else
     ko "check 83 control: a template copy without onFailure on the plugin-off guard was NOT flagged -- the predicate is vacuous"; c83_fail=1
   fi
   if [ "$c83_fail" -eq 0 ]; then
-    ok "check 83: the 7 plugin, the 7 repo and the template plugin-off fail-closed guard handlers carry onFailure block, no other handler does; all three controls fire"
+    ok "check 83: the 8 plugin, the 8 repo and the template plugin-off fail-closed guard handlers carry onFailure block, no other handler does; all three controls fire"
   fi
 fi
 rm -rf "${c83_tmp:?}"
