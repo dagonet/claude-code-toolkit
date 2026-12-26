@@ -12832,7 +12832,7 @@ fi
 # hooks/ (so a stand-in guard can replace a real one) next to a project dir; the manifest makes the project a toolkit
 # project (the project-class guards run). Marker stand-ins append their own name to <tree>/ran.
 if ! have_backend node && ! have_backend python3 && ! have_backend jq; then
-  skip "v6 dispatch: rows" "no working node, python3 or jq on this host" 92
+  skip "v6 dispatch: rows" "no working node, python3 or jq on this host" 122
 else
   V6D="$TMPROOT/v6d"; mkdir -p "$V6D/home"
   v6d_mk() { # <tree> [m] -- a scratch tree; m = the project carries a template manifest
@@ -12944,6 +12944,40 @@ else
   expect "S4 no grep: ls passes (rc 0)" "rc=0" "rc=$V6D_RC"
   s4_run_nogrep "$(v6d_s4_calls 129)"
   expect "S4 no grep: 129 git calls are refused (exit 2)" "rc=2" "rc=$V6D_RC"
+
+  # v7.4.0 B-43: only the user switches merge consent. Refused before any class or step-aside decision, so in a project
+  # that is not a toolkit project too (tree base has no manifest), in both tables; naming the hook's file stays allowed.
+  V6D_MC_NEEDLE='only the user switches merge consent, by typing /cct:merges in a terminal session'
+  v6d_mc_rows() { # <table> <refused|allowed> -- one command per line on stdin, @NL@ = a line break
+    local c want got
+    while IFS= read -r c; do
+      v6d_run base "$1" "$(mkjson Bash "${c//@NL@/$'\n'}" "$V6D_FEAT")"
+      if [ "$2" = refused ]; then want="rc=2 needle=yes"; got="rc=$V6D_RC needle=$(v6d_has "$V6D_ERR" "$V6D_MC_NEEDLE")"
+      else want="rc=0 err="; got="rc=$V6D_RC err=$V6D_ERR"; fi
+      expect "v7.4 merge consent ($1): $2: $c" "$want" "$got"
+    done
+  }
+  for v6d_t in bash powershell; do
+    v6d_mc_rows "$v6d_t" refused <<'V6D_MC'
+touch ~/.claude/cct/merge-consent/github.com__a__b
+Set-Content $HOME\.claude\cct\merge-consent\github.com__a__b x
+claude --bg "/cct:merges on"
+bash hooks/merge-consent.sh < payload.json
+cat p.json | /bin/sh "$R/hooks/merge-consent.sh"
+bash "$R/hooks/run-hook.sh" merge-consent < p.json
+hooks/run-hook.sh merge-consent < p.json
+ls@NL@bash hooks/merge-consent.sh
+V6D_MC
+    v6d_mc_rows "$v6d_t" allowed <<'V6D_MC'
+git add hooks/merge-consent.sh
+cat hooks/merge-consent.sh
+grep merge-consent docs
+cat hooks/dispatch.sh hooks/merge-consent.sh
+bash scripts/x.sh; cat hooks/merge-consent.sh
+echo ls | bash; cat hooks/merge-consent.sh
+bash scripts/x.sh@NL@cat hooks/merge-consent.sh
+V6D_MC
+  done
 
   # (d) a crash (any rc but 2) does not skip a later closed guard
   v6d_mk d m
@@ -14421,11 +14455,15 @@ mcs_payload() { # <cwd> <args> <source> <agent_id or empty> [command_name]
   printf '{"session_id":"t","hook_event_name":"UserPromptExpansion","cwd":"%s","expansion_type":"slash_command","command_name":"%s","command_args":"%s","command_source":"%s"%s}' \
     "$(jesc "$1")" "$(jesc "${5:-cct:merges}")" "$(jesc "$2")" "$(jesc "$3")" "$a"
 }
+# The switch acts in one state only: entry point cli AND attended marker 1. Both are set or removed in every run, so the
+# session that runs the suite cannot leak its own in. MCS_ATT: the marker's value, - = unset. MCS_PATH: a PATH prefix.
+MCS_ATT=1; MCS_PATH=""
 mcs_run() { # <cwd> <args> [entry point, - = unset] [source] [agent_id] [command_name]; sets MCS_OUT MCS_RC
-  local e="CLAUDE_CODE_ENTRYPOINT=${3:-cli}"
+  local e="CLAUDE_CODE_ENTRYPOINT=${3:-cli}" m="CLAUDE_CODE_SESSION_ATTENDED=$MCS_ATT"
   [ "${3:-}" = - ] && e="MCS_NO_ENTRY=1"
+  [ "$MCS_ATT" = - ] && m="MCS_NO_MARKER=1"
   MCS_OUT=$(mcs_payload "$1" "$2" "${4-plugin}" "${5:-}" "${6:-}" \
-    | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_PROJECT_DIR HOME="$MCS_HOME" "$e" bash "$MCS_HOOK" 2>/dev/null)
+    | env -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_PROJECT_DIR HOME="$MCS_HOME" PATH="$MCS_PATH$PATH" "$e" "$m" bash "$MCS_HOOK" 2>/dev/null)
   MCS_RC=$?
 }
 mcs_state() { [ -f "$MCS_FILE" ] && echo on || echo off; }
@@ -14455,35 +14493,47 @@ mcs_run "$MCS_REPO" "off now"; mcs_say "two words are unknown: consent stays" "o
 mcs_run "$MCS_REPO" off;     mcs_say "off removes the consent" "is off for github.com/acme/widget" off
 
 # Who may switch: each refusal is tried from off (on) and from on (off); the state never moves.
-for mcs_e in claude-desktop claude-vscode; do
-  mcs_run "$MCS_REPO" on "$mcs_e"; mcs_say "on from $mcs_e is accepted" "is on for" on
-  mcs_run "$MCS_REPO" off "$mcs_e"; mcs_say "off from $mcs_e is accepted" "is off for" off
-done
-mcs_refused() { # <label> <reason substring> <entry> <source> <agent_id>
-  mcs_run "$MCS_REPO" on "$3" "$4" "$5"; mcs_say "$1: on is refused" "$2" off
-  mcs_run "$MCS_REPO" on
+mcs_refused() { # <label> <reason substring> <entry> <source> <agent_id> [attended marker, - = unset; default 1]
+  local att=${6:-1}
+  MCS_ATT=$att; mcs_run "$MCS_REPO" on "$3" "$4" "$5"; mcs_say "$1: on is refused" "$2" off
+  MCS_ATT=1; mcs_run "$MCS_REPO" on; MCS_ATT=$att
   mcs_run "$MCS_REPO" off "$3" "$4" "$5"; mcs_say "$1: off is refused" "$2" on
   mcs_run "$MCS_REPO" status "$3" "$4" "$5"; mcs_say "$1: status is refused" "Refused" on
-  mcs_run "$MCS_REPO" off
+  MCS_ATT=1; mcs_run "$MCS_REPO" off
 }
-mcs_refused "a headless session (sdk-cli)" "not an interactive session" sdk-cli plugin ""
-mcs_refused "no entry point" "not an interactive session" - plugin ""
+MCS_TERM="type /cct:merges yourself in a terminal session"
+mcs_refused "a background session (cli without the attended marker)" "$MCS_TERM" cli plugin "" -
+mcs_refused "cli with the attended marker 0" "$MCS_TERM" cli plugin "" 0
+for mcs_e in sdk-cli claude-desktop claude-vscode; do
+  mcs_refused "$mcs_e with an inherited attended marker" "$MCS_TERM" "$mcs_e" plugin ""
+done
+mcs_refused "claude-desktop without the attended marker" "$MCS_TERM" claude-desktop plugin "" -
+mcs_refused "no entry point" "$MCS_TERM" - plugin ""
 mcs_refused "a sub-agent" "sub-agent" cli plugin agent-1
 mcs_refused "a command that is not the plugin's" "not the plugin's command" cli projectSettings ""
 mcs_run "$MCS_REPO" on cli plugin "" cct:sprint
 expect "merge-consent: another command is left alone (no output, nothing stored)" "0::off" "$MCS_RC:$MCS_OUT:$(mcs_state)"
-MCS_OUT=$(printf 'not json' | env -u CLAUDE_PROJECT_DIR HOME="$MCS_HOME" CLAUDE_CODE_ENTRYPOINT=cli bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
+MCS_OUT=$(printf 'not json' | env -u CLAUDE_PROJECT_DIR HOME="$MCS_HOME" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
 mcs_say "an unreadable payload is refused" "nothing changed" off
 
 # The project: the session's project folder decides, not a drifted cwd.
 MCS_OTHER=$(mkrepo mcs-other main)
 git -C "$MCS_OTHER" remote add origin git@github.com:acme/other.git
-MCS_OUT=$(mcs_payload "$MCS_OTHER" on plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
+MCS_OUT=$(mcs_payload "$MCS_OTHER" on plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
 mcs_say "CLAUDE_PROJECT_DIR wins over the payload cwd" "is on for github.com/acme/widget" on
 mcs_run "$MCS_REPO" off
 mcs_run "$MCS_OTHER" on
 expect "merge-consent: an scp-style origin is stored without the user" "github.com:acme/other.git" "$(sed -n 2p "$MCS_DIR/github.com__acme__other" 2>/dev/null)"
 mcs_run "$MCS_OTHER" off
+
+# A linked worktree is the same project: one consent, seen and removed from either side.
+MCS_WT="$TMPROOT/mcs-wt"; git -C "$MCS_REPO" worktree add -q -b mcs-wt "$MCS_WT" >/dev/null 2>&1
+mcs_run "$MCS_REPO" on
+mcs_run "$MCS_WT" status;   mcs_say "a linked worktree sees the consent of its project" "is on for github.com/acme/widget" on
+mcs_run "$MCS_WT" off;      mcs_say "off in a linked worktree removes it for the project" "is off for github.com/acme/widget" off
+mcs_run "$MCS_WT" on
+mcs_run "$MCS_REPO" status; mcs_say "on in a linked worktree counts in the main checkout" "is on for github.com/acme/widget" on
+mcs_run "$MCS_REPO" off
 
 # No origin, no git, odd folder names: refused, and the answer stays valid JSON.
 if [ "$T_MSYS" = 1 ]; then mcs_n='mcs-od d(name'; else mcs_n='mcs-od"d\name'; fi   # Windows names hold no quote or backslash
@@ -14505,6 +14555,34 @@ rm -f "$MCS_DIR"; mkdir -p "$MCS_FILE"
 mcs_run "$MCS_REPO" on; mcs_say "a directory in the consent file's place: refused, not reported on" "Refused" off
 expect "merge-consent: ... and no temp file stays behind" "" "$(ls -A "$MCS_FILE"; ls -A "$MCS_DIR" | grep -v '^github.com__acme__widget$')"
 rmdir "$MCS_FILE"
+# (failing stand-ins on PATH, not file modes: the hook repairs the folder's mode, and root ignores modes)
+MCS_FAIL="$TMPROOT/mcs-fail"; mkdir -p "$MCS_FAIL/mktemp" "$MCS_FAIL/rm"
+for mcs_t in mktemp rm; do printf '#!/bin/sh\nexit 1\n' > "$MCS_FAIL/$mcs_t/$mcs_t"; chmod +x "$MCS_FAIL/$mcs_t/$mcs_t"; done
+MCS_PATH="$MCS_FAIL/mktemp:"; mcs_run "$MCS_REPO" on
+mcs_say "a failed on without earlier consent: refused" "cannot write the consent file" off
+expect "merge-consent: ... and does not claim that consent is on" no "$(mcs_has "still on")"
+MCS_PATH=""; mcs_run "$MCS_REPO" on
+MCS_PATH="$MCS_FAIL/mktemp:"; mcs_run "$MCS_REPO" on
+mcs_say "a failed on with earlier consent says that it is still on" "merge consent is still on for github.com/acme/widget" on
+MCS_PATH="$MCS_FAIL/rm:"; mcs_run "$MCS_REPO" off
+mcs_say "off that cannot remove the file says that consent is still on" "merge consent is still on for github.com/acme/widget" on
+MCS_PATH=""; mcs_run "$MCS_REPO" off
+
+# HOME unset or empty: the answer names HOME, not the origin address.
+for mcs_h in -uHOME HOME=; do
+  MCS_OUT=$(mcs_payload "$MCS_REPO" on plugin "" | env "$mcs_h" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$MCS_HOOK" 2>/dev/null); MCS_RC=$?
+  mcs_say "no home folder ($mcs_h): refused, and HOME is named" "HOME is not set" off
+  expect "merge-consent: ... ($mcs_h) the origin is not blamed" no "$(mcs_has origin)"
+done
+
+# A missing library file: refused with that reason, nothing stored.
+for mcs_l in json merge-consent; do
+  mkdir -p "$TMPROOT/mcs-no-$mcs_l"; cp -R "$ROOT/hooks/lib" "$ROOT/hooks/merge-consent.sh" "$TMPROOT/mcs-no-$mcs_l/"
+  rm -f "$TMPROOT/mcs-no-$mcs_l/lib/$mcs_l.sh"
+  MCS_HOOK="$TMPROOT/mcs-no-$mcs_l/merge-consent.sh"; mcs_run "$MCS_REPO" on
+  mcs_say "lib/$mcs_l.sh missing: refused" "library files are missing" off
+done
+MCS_HOOK="$ROOT/hooks/merge-consent.sh"
 
 # No JSON parser: the prompt is still blocked and nothing changes.
 MCS_BIN="$TMPROOT/mcs-bin"; mkdir -p "$MCS_BIN"
@@ -14513,13 +14591,13 @@ for mcs_t in bash git cat dirname sed awk tr head grep date mkdir chmod mktemp m
 done
 mcs_run "$MCS_REPO" on
 for mcs_a in on off; do
-  MCS_OUT=$(mcs_payload "$MCS_REPO" "$mcs_a" plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli PATH="$MCS_BIN" "$MCS_BIN/bash" "$ROOT/hooks/run-hook.sh" merge-consent 2>/dev/null); MCS_RC=$?
+  MCS_OUT=$(mcs_payload "$MCS_REPO" "$mcs_a" plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 PATH="$MCS_BIN" "$MCS_BIN/bash" "$ROOT/hooks/run-hook.sh" merge-consent 2>/dev/null); MCS_RC=$?
   mcs_say "no JSON parser ($mcs_a): refused, nothing changed, prompt blocked" "Refused, nothing changed" on
 done
 mcs_run "$MCS_REPO" off
 
 # Through the plugin's wrapper, in a project that is not a toolkit project (class machine).
-MCS_OUT=$(mcs_payload "$MCS_REPO" on plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli bash "$ROOT/hooks/run-hook.sh" merge-consent 2>/dev/null); MCS_RC=$?
+MCS_OUT=$(mcs_payload "$MCS_REPO" on plugin "" | env HOME="$MCS_HOME" CLAUDE_PROJECT_DIR="$MCS_REPO" CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_SESSION_ATTENDED=1 bash "$ROOT/hooks/run-hook.sh" merge-consent 2>/dev/null); MCS_RC=$?
 mcs_say "run-hook.sh runs it outside a toolkit project" "is on for" on
 mcs_run "$MCS_REPO" off
 
@@ -14528,6 +14606,11 @@ for mcs_s in templates/*/.claude/settings.json user-level-reference/settings.jso
   expect "merge-consent: $mcs_s denies Edit(~/.claude/cct/**)" 1 \
     "$(awk '/"deny"[[:space:]]*:/ {d=1; next} d && /\]/ {d=0} d && index($0, "\"Edit(~/.claude/cct/**)\"") {n++} END {print n+0}' "$ROOT/$mcs_s")"
 done
+# Only the user starts the command: the skill's front matter keeps the model from invoking it.
+mcs_user_only() { awk 'NR == 1 && $0 == "---" {f=1; next} f && $0 == "---" {exit} f && $0 == "disable-model-invocation: true" {n++} END {print n+0}' "$1"; }
+expect "merge-consent: skills/merges/SKILL.md keeps disable-model-invocation: true" 1 "$(mcs_user_only "$ROOT/skills/merges/SKILL.md")"
+grep -v '^disable-model-invocation' "$ROOT/skills/merges/SKILL.md" > "$TMPROOT/mcs-skill.md"
+expect "merge-consent: control: a copy without that line is found out" 0 "$(mcs_user_only "$TMPROOT/mcs-skill.md")"
 # ---- end v7.4.0 B-43 merge-consent
 
 # ---- v7.0.0: sync-template's old-name warning (skills/sync-template/old-names.sh). It reports each pre-v7 part name that a

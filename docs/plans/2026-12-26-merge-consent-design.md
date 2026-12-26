@@ -17,11 +17,12 @@ flowchart LR
 ```
 
 ## 1. The switch
-- `/cct:merges on`, `off` or `status`, typed by the user in the project. Off by default.
+- `/cct:merges on`, `off` or `status`, typed by the user in a terminal session in the project. Off by default.
 - A hook on `UserPromptExpansion` stores the consent and answers itself, with no model call. Measured on 2026-12-26: the event carries the typed command and its argument, and a block shows the hook's text to the user.
-- An agent could start a headless Claude and pass the command there. The hook therefore refuses every session that is not interactive (`CLAUDE_CODE_ENTRYPOINT` was `sdk-cli` headless and `cli` here).
+- An agent could start a headless or background Claude and pass the command there. The hook therefore accepts one state only: `CLAUDE_CODE_ENTRYPOINT` is `cli` and `CLAUDE_CODE_SESSION_ATTENDED` is `1`. Neither is enough alone: a background session reports `cli` too, and a headless one inherits the marker. The marker is undocumented; without it the hook refuses.
+- The desktop app and VS Code cannot switch consent. The user types the command once in a terminal session.
 - Stored in the user's home, keyed by the repository address: once per project **and machine**. A shared copy would have to live in the project, where agents can edit it.
-- The guards refuse agent writes to that file. This is a guard rail, not a wall: a determined bypass is not the threat model.
+- The guards refuse agent writes to that file, and shell commands that name its folder, name the command or start the hook. This is a guard rail, not a wall: a determined bypass is not the threat model.
 
 ## 2. What a merge needs
 The existing merge check gets four more conditions. All must hold:

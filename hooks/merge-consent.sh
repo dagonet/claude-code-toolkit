@@ -2,8 +2,8 @@
 # merge-consent.sh -- the switch behind `/cct:merges on|off|status` (v7.4.0, B-43; design:
 # docs/plans/2026-12-26-merge-consent-design.md section 1). UserPromptExpansion hook, matcher cct:merges.
 # It answers the typed command itself (decision block: shown to the user, no model call) and is the only writer of
-# the consent file (hooks/lib/merge-consent.sh). Only a command typed in an interactive session switches; anything
-# else, or anything that cannot be determined, is refused and changes nothing.
+# the consent file (hooks/lib/merge-consent.sh). Only a command typed in an attended terminal session switches;
+# anything else, or anything that cannot be determined, is refused and changes nothing.
 #
 # No answer may carry raw input (argument, path, origin address): every text put into the JSON is fixed, or a name
 # holding no quote, backslash or control character.
@@ -26,10 +26,9 @@ cwd=${JF[0]}; name=${JF[1]}; args=${JF[2]}; source=${JF[3]}; agent=${JF[4]}
 
 [ "$source" = plugin ] || refuse "this is not the plugin's command /cct:merges."
 [ -z "$agent" ] || refuse "a sub-agent cannot switch merge consent; only you can."
-case ${CLAUDE_CODE_ENTRYPOINT:-} in
-  cli|claude-desktop|claude-vscode) ;;
-  *) refuse "this is not an interactive session; type /cct:merges yourself in a terminal, desktop or VS Code session." ;;
-esac
+# Both are needed: a background session (claude --bg) reports cli too, and claude -p inherits the attended marker.
+[ "${CLAUDE_CODE_ENTRYPOINT:-}:${CLAUDE_CODE_SESSION_ATTENDED:-}" = cli:1 ] \
+  || refuse "only you can switch merge consent: type /cct:merges yourself in a terminal session."
 
 arg=${args#"${args%%[![:space:]]*}"}
 arg=${arg%"${arg##*[![:space:]]}"}
@@ -37,6 +36,8 @@ case $arg in
   on|off|status|'') ;;
   *) refuse "/cct:merges takes on, off or status." ;;
 esac
+
+[ -n "${HOME:-}" ] || refuse "HOME is not set, so there is no place for merge consent."
 
 # the session's project folder; the cwd may have moved into another repository
 dir=${CLAUDE_PROJECT_DIR:-$cwd}
@@ -67,7 +68,10 @@ store_consent() {
 
 case $arg in
   on)
-    store_consent && [ -f "$MC_FILE" ] || refuse "cannot write the consent file for $project under ~/.claude/cct/merge-consent."
+    if ! store_consent || [ ! -f "$MC_FILE" ]; then
+      still=""; [ -f "$MC_FILE" ] && still=" It was given earlier, so merge consent is still on for $project."
+      refuse "cannot write the consent file for $project under ~/.claude/cct/merge-consent.$still"
+    fi
     say "Merge consent is on for $project on this machine: agents may merge its pull requests when the merge checks pass." ;;
   off)
     [ -f "$MC_FILE" ] || say "Merge consent was not on for $project on this machine; nothing to remove."
