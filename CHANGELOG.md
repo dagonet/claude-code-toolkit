@@ -42,7 +42,12 @@ Minor. The backlog follows your goal: type `/goal`, and the next task is the one
 3. Delete them in the old place.
 
 ### Measured
-to be filled at release
+On d2b89b1, on the Linux server; the commit after it changes only documents and one comment.
+- **`scripts/test-hooks-parser-matrix.sh`, 688 s:** node 8361, 0, 6; python3 7791, 0, 517; jq 7506, 0, 800 (passed, failed, skipped).
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **Reviews:** three parts, then the whole. Each part was sent back once; the last verdict is `Approved`.
+- **Not run:** Windows, and a live session with `/goal`. Both follow after the installation.
+- **Self-review:** one report for v7.4.0 to v7.7.0, with v7.7.0.
 
 ## v7.4.0 — 2026-12-26
 

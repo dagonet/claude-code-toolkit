@@ -113,7 +113,8 @@ EXP_NODE_SKIP=0
 # v7.4.0 (B-43): +77 in both, the enforce-agent-contract rows (they need node) grew from 12 to 89: hand-backs and the
 # review record. Measured on 2026-12-26 before the constants were raised: 356 and 638.
 # v7.5.0 (B-44): +161 in both, rows of the backlog's open-brain mode, which need node: 132 (item check, merge, finish),
-# 21 (library), 8 (session line). Measured on 2026-12-26 before the constants were raised: 517 and 800.
+# 21 (library), 8 (session line). Measured on 2026-12-26 before the constants were raised: 517 and 800
+# (jq had been measured at 639, one over its constant).
 EXP_PY_SKIP=517
 EXP_JQ_SKIP=800
 BAND=20
