@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
-# PreToolUse hook: refuse a pull request that names no backlog item (v6.3, backlog discipline).
+# PreToolUse hook: refuse a pull request that names no backlog item (v6.3, backlog discipline), and a merge without
+# the user's consent and the state that goes with it (v7.4.0, merge consent).
 # Matcher: mcp__MCP_DOCKER__create_pull_request (PR creation) and the three MCP merge tools
 # mcp__MCP_DOCKER__merge_pull_request|mcp__github-tools__github_pr_auto_merge|mcp__plugin_github-tools_github-tools__github_pr_auto_merge
 # (the merge second line), and `gh pr create` / `gh pr merge` in a Bash or PowerShell command (the dispatcher's
 # bash and powershell tables, before pre-commit-test; the root .claude/settings.json registers it on Bash|PowerShell).
 #
 # Fail CLOSED, class project, independent of `**Gate**:` (no Gate line still means the check runs).
-# Escape hatch: <cwd>/.claude/git-guard-off, as for every git guard. No network, no state files.
+# Escape hatch: <cwd>/.claude/git-guard-off, as for every git guard. A create uses no network and no state files.
+#
+# EVERY MERGE, both modes, before the item check: mc_judge (hooks/lib/merge-consent.sh) needs consent, the newest
+#   trunk, a passed gate, a review record and no always-ask path; it asks the remote (ls-remote). The number and the
+#   repository come from tool_input.pullNumber/owner/repo, or from the gh words (a number or a github.com pull URL,
+#   -R/--repo). The auto-merge tools, --auto and --admin are refused. A gh pr merge takes only these words: one number
+#   or URL, --squash/--merge/--rebase/--delete-branch (-s -m -r -d, one at a time) and -R/--repo.
 #
 # MODE is `Task source` in the repo root's PROJECT_CONTEXT.md (backticks and spaces trimmed):
 #   exactly `plan-files` = file mode, exactly `github-issues` = issue mode, anything else or missing = refuse.
-# ISSUE MODE (create only): the PR body holds a closing keyword plus `#<n>` (close/closes/closed,
+# ISSUE MODE (item check on create only): the PR body holds a closing keyword plus `#<n>` (close/closes/closed,
 #   fix/fixes/fixed, resolve/resolves/resolved; a cross-repo owner/repo#n does not count), or a line that is
-#   exactly `Item: none`. Issue mode has no local view of a PR body at merge time, so a MERGE passes in issue
-#   mode: the merge second line covers file mode only (documented, not a gap to fix here).
+#   exactly `Item: none`. Issue mode has no local view of a PR body at merge time, so the ITEM check passes a MERGE
+#   in issue mode: the merge second line covers file mode only (documented, not a gap to fix here).
 # FILE MODE (create and merge): the checkout's HEAD against refs/remotes/origin/<base>, in this order:
 #   1. the diff touches only PROJECT_STATE.md (grooming): allowed;
 #   2. a commit in <base>..HEAD carries the trailer `Item: none`: allowed;
@@ -29,8 +36,8 @@
 #   other branch refuses "run from the PR's own checkout"; HEAD not equal to refs/remotes/origin/<head> refuses
 #   "push first".
 #   Base and head must be plain branch names (git check-ref-format --branch, no `@{`), else refuse.
-# MERGE LIMIT: an MCP merge carries only the PR number, with no network there is no mapping to the PR's branch, so
-#   the merge line checks the cwd checkout's branch; merge from the PR's own checkout.
+# MERGE: the item check reads the cwd checkout's branch; mc_judge refuses unless the pull request's head on the
+#   remote is that checkout's HEAD, so merge from the PR's own checkout.
 #
 # THE gh SHAPES (Bash/PowerShell).
 #   STRICT: a shape this hook cannot judge is refused with ONE fix text, never parsed.
@@ -62,7 +69,7 @@
 #   --fill-verbose, --template, --editor, --web, or no body file at all: refused, "use --body-file"; the file must
 #   exist and be readable. The quote-stripping segment split cannot read a literal body safely. The file's CONTENT is
 #   judged in issue mode only; file mode judges the diff.
-#   Issue-mode `gh pr merge` passes, as the MCP merge does.
+#   Issue-mode `gh pr merge` passes the item check, as the MCP merge does.
 
 trap '[ "$?" = 127 ] && exit 2' EXIT   # the registration wrapper's 127->2, in-hook (same as gate-before-merge.sh)
 
@@ -233,10 +240,25 @@ bic_body_ok() {
 }
 
 
+# bic_auto: an auto-merge is never consented.
+bic_auto() {
+  bic_refuse "an auto-merge lands whatever is pushed later, unseen: once the pull request is ready, merge it with mcp__MCP_DOCKER__merge_pull_request (or a plain gh pr merge <number>), or ask the user."
+}
+
+# bic_consent: mc_judge for one merge (BIC_TOP, BIC_PR and BIC_REPO are set). The library is loaded for a merge only.
+bic_consent() {
+  local mclib="$cctg_dir/lib/merge-consent.sh"
+  [ -f "$mclib" ] || bic_refuse "$mclib missing -- run /cct:sync-template step 6b (hooks/lib/merge-consent.sh)"
+  . "$mclib"
+  command -v mc_judge >/dev/null 2>&1 || bic_refuse "$mclib is present but corrupt (mc_judge undefined) -- refusing"
+  mc_judge "$BIC_TOP" "$BIC_PR" "$BIC_REPO" || bic_refuse "$MC_MSG"
+}
+
 # bic_judge <create|merge> <base> <head> <body>: the verdict for one PR operation (BIC_MODE and BIC_TOP are set).
-# Issue mode: a create needs the body to name an item, a merge passes (no local view of the PR body at merge time,
-# documented). File mode: the diff check; <body> is not read.
+# A merge needs bic_consent first. Issue mode: a create needs the body to name an item, a merge passes the item check
+# (no local view of the PR body at merge time, documented). File mode: the diff check; <body> is not read.
 bic_judge() {
+  [ "$1" != merge ] || bic_consent
   if [ "$BIC_MODE" = issue ]; then
     [ "$1" = merge ] && return 0
     bic_body_ok "$4" || bic_refuse "$BIC_MSG"
@@ -248,7 +270,8 @@ bic_judge() {
 
 # bic_plain <segments>: Step B. Succeeds only for the ONE plain shape: exactly one segment, the literal words
 # `gh pr`, optionally `-R <v>`, `-R<v>`, `--repo <v>` or `--repo=<v>`, then create, new (gh's alias) or merge as a plain
-# unquoted word, then flags. Sets BIC_OP and BIC_ARGS (the words after the verb). Anything else fails: no analysis.
+# unquoted word, then flags. Sets BIC_OP, BIC_ARGS (the words after the verb) and BIC_REPO (the -R value before the
+# verb). Anything else fails: no analysis.
 bic_plain() {
   local s=$1
   [ "$(printf '%s\n' "$s" | grep -c .)" = 1 ] || return 1
@@ -262,9 +285,11 @@ bic_plain() {
   case ${1-} in gh|gh.exe) ;; *) return 1 ;; esac
   [ "${2-}" = pr ] || return 1
   shift 2
+  BIC_REPO=""
   case ${1-} in
-    -R|--repo) shift 2 ;;
-    -R?*|--repo=*) shift ;;
+    -R|--repo) BIC_REPO=${2-}; shift 2 ;;
+    -R?*) BIC_REPO=${1#-R}; BIC_REPO=${BIC_REPO#=}; shift ;;
+    --repo=*) BIC_REPO=${1#--repo=}; shift ;;
   esac
   case ${1-} in
     create|new) BIC_OP=create ;;
@@ -321,6 +346,56 @@ bic_create_args() {
     bic_refuse "the body of this gh pr create cannot be read from the command (--body, -b, --fill, --fill-first, --fill-verbose, --template, --editor, --web, or no body file): use --body-file <file> (issue mode: with a closing keyword and #<n> in the file, \`Closes #<n>\`, or a line that is exactly \`Item: none\`, T1 only). If the words gh pr create sit in another command's text or in a title, move that text into a file."
 }
 
+# bic_repo <value>: one repository of a gh pr merge, from -R/--repo or the pull URL. Sets BIC_REPO to OWNER/REPO.
+bic_repo() {
+  local r=${1#https://}
+  r=${r#github.com/}
+  case $r in */*/*|/*|*/) r="" ;; */*) ;; *) r="" ;; esac
+  [ -n "$r" ] || bic_refuse "this gh pr merge cannot be judged: -R/--repo takes OWNER/REPO."
+  r=$(printf '%s' "$r" | LC_ALL=C tr 'A-Z' 'a-z')
+  [ -z "$BIC_REPO" ] || [ "$BIC_REPO" = "$r" ] || bic_refuse "this gh pr merge cannot be judged: it names two repositories."
+  BIC_REPO=$r
+}
+
+# bic_unread: the refusal of a merge command that is not in the listed form.
+bic_unread() {
+  bic_refuse "this gh pr merge cannot be judged: write only one pull request number, --squash, --merge, --rebase, --delete-branch and -R OWNER/REPO, with no quotes, variables or other flags."
+}
+
+# bic_merge_args: reads BIC_ARGS and BIC_REPO of a gh pr merge and sets BIC_PR and BIC_REPO. The words are split with no
+# view of quoting, so only the listed forms are read; anything else is refused. A word that is no number and no pull
+# URL leaves BIC_PR empty, which mc_judge refuses.
+bic_merge_args() {
+  local pre=$BIC_REPO pos="" npos=0 w
+  local url='^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)/?$'
+  BIC_REPO=""; BIC_PR=""
+  set -- "${BIC_ARGS[@]}"
+  for w in "$pre" "$@"; do
+    case $w in *[\"\'\\\$\`\*\?\[\{]*) bic_unread ;; esac
+  done
+  [ -z "$pre" ] || bic_repo "$pre"
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --auto|--auto=*) bic_auto ;;
+      --admin|--admin=*) bic_refuse "--admin bypasses the repository's own rules: merge without it, or ask the user." ;;
+      -R|--repo) bic_repo "${2-}"; [ $# -gt 1 ] && shift ;;
+      -R?*) w=${1#-R}; bic_repo "${w#=}" ;;
+      --repo=*) bic_repo "${1#--repo=}" ;;
+      --squash|--merge|--rebase|--delete-branch|-s|-m|-r|-d) ;;
+      -*) bic_unread ;;
+      *) npos=$((npos + 1)); pos=$1 ;;
+    esac
+    shift
+  done
+  [ "$npos" -le 1 ] || bic_unread
+  if [[ $pos =~ $url ]]; then
+    w=${BASH_REMATCH[2]}
+    bic_repo "${BASH_REMATCH[1]}"
+    pos=$w
+  fi
+  case $pos in *[!0-9]*) ;; *) BIC_PR=$pos ;; esac
+}
+
 # ---- the tool shapes -------------------------------------------------------
 # THE 14th FAIL-OPEN (as in the other git gates): a command key that is present but unreadable cannot be ruled out.
 if gc_cmd_unreadable; then
@@ -331,7 +406,8 @@ case "$GC_TOOL" in
   Bash|PowerShell) bic_op=shell ;;
   mcp__MCP_DOCKER__create_pull_request) bic_op=create ;;
   # mcp__github_tools (underscore): how Codex spells the github-tools server in its hook payloads (measured: M16)
-  mcp__MCP_DOCKER__merge_pull_request|mcp__github-tools__github_pr_auto_merge|mcp__github_tools__github_pr_auto_merge|mcp__plugin_github-tools_github-tools__github_pr_auto_merge) bic_op=merge ;;
+  mcp__MCP_DOCKER__merge_pull_request) bic_op=merge ;;
+  mcp__github-tools__github_pr_auto_merge|mcp__github_tools__github_pr_auto_merge|mcp__plugin_github-tools_github-tools__github_pr_auto_merge) bic_auto ;;
   *) bic_refuse "tool '${GC_TOOL:-<none>}' is not one this guard knows (a Bash or PowerShell command, create_pull_request or an MCP merge): refusing, since it cannot judge the call." ;;
 esac
 
@@ -389,11 +465,22 @@ if [ "$bic_op" = shell ]; then
     case $bic_bfile in /*|[A-Za-z]:[/\\]*) ;; *) bic_bfile="$CWD/$bic_bfile" ;; esac
     [ -f "$bic_bfile" ] && [ -r "$bic_bfile" ] || bic_refuse "cannot read the body file '$bic_bfile': write the PR body to a file and pass its path to --body-file."
     [ "$BIC_MODE" = issue ] && bic_body=$(head -c 65536 "$bic_bfile")
+  else
+    BIC_BASE=""; BIC_HEAD=""
+    bic_merge_args
   fi
   bic_judge "$bic_gop" "$BIC_BASE" "$BIC_HEAD" "$bic_body"
   exit 0
 fi
 
+if [ "$bic_op" = merge ]; then
+  json_fields "$GC_JSON" tool_input.pullNumber tool_input.owner tool_input.repo
+  [ "$?" = 0 ] || bic_refuse "the tool input did not parse: cannot read the pull request's number and repository."
+  [ -n "${JF[1]}" ] && [ -n "${JF[2]}" ] || bic_refuse "the call names no repository: give owner and repo."
+  BIC_PR=${JF[0]}; BIC_REPO="${JF[1]}/${JF[2]}"
+  bic_judge merge "" "" ""
+  exit 0
+fi
 json_fields "$GC_JSON" tool_input.head tool_input.base tool_input.body
 [ "$?" = 0 ] || bic_refuse "the tool input did not parse: cannot read the PR's head, base and body."
 bic_judge "$bic_op" "${JF[1]}" "${JF[0]}" "${JF[2]}"
