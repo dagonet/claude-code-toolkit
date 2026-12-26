@@ -14094,6 +14094,32 @@ bic_create() { # <cwd> <head|-> <base|-> <body|-> -> mcp create_pull_request pay
 }
 BIC_TRAILER='feat: work\n\nbody line\n\nItem: none\nCo-Authored-By: T <t@t.t>\n'
 
+# v7.4.0 merge consent: a merge asks for consent, an origin that holds the pull request, a passed gate and a review
+# record. The consent lives in a throwaway HOME (restored after the mc_judge section). origin reads as
+# https://github.com/o/r (the key and the owner/repo of every payload) and insteadOf sends git to a local bare one.
+BIC_HOME_WAS=${HOME:-}
+export HOME="$TMPROOT/mc-home"; mkdir -p "$HOME"
+MC_CONSENT="$HOME/.claude/cct/merge-consent/github.com__o__r"
+mc_consent() { mkdir -p "${MC_CONSENT%/*}"; : > "$MC_CONSENT"; }
+mc_gatedir() { ( . "$ROOT/hooks/lib/git-cmd.sh"; gc_gate_dir "$1" ); } # <repo>
+mc_id() { ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$1" refs/remotes/origin/main HEAD ); } # <repo>
+mc_origin() { # <repo> -- a bare origin holding main
+  local o="$1.origin.git"
+  if command -v cygpath >/dev/null 2>&1; then o=$(cygpath -m "$o"); fi   # git reads the url key itself: no MSYS path there
+  [ -d "$o" ] || git init -q --bare "$o"
+  git -C "$1" config remote.origin.url https://github.com/o/r
+  git -C "$1" config "url.$o.insteadOf" https://github.com/o/r
+  git -C "$o" fetch -q "$1" +refs/remotes/origin/main:refs/heads/main
+}
+mc_pr() { # <repo> -- pull requests 1, 5 and 7 on origin are at HEAD
+  local n
+  git -C "$1.origin.git" fetch -q "$1" HEAD
+  for n in 1 5 7; do git -C "$1.origin.git" update-ref "refs/pull/$n/head" FETCH_HEAD; done
+}
+mc_gate() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/last-pass.$(git -C "$1" rev-parse HEAD).json"; }
+mc_review() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/review.$(mc_id "$1")"; }
+mc_ready() { mc_consent; mc_origin "$1"; mc_pr "$1"; mc_gate "$1"; mc_review "$1"; } # <repo>
+
 # file mode, allow
 BIC_R=$(bic_mk bic-mv "\`plan-files\`" full originhead)
 printf '# State\n\n## Now\n\n- x\n\n## Backlog\n\n### Untriaged\n- B-14 untriaged item\n\n### Ranked\n- B-5 other item\n\n### Done\n- B-3 ranked item\n- B-1 old item\n' > "$BIC_R/PROJECT_STATE.md"
@@ -14130,6 +14156,7 @@ check_msg "backlog-item-check: file mode, B-9 only in HEAD's Done is not a move:
 BIC_R=$(BIC_EXTRA_DONE='- B-3 stale copy\n' bic_mk bic-sd "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: unrelated work\n'; bic_push "$BIC_R"
 check_msg "backlog-item-check: stale duplicate in base (B-3 Ranked and Done), unrelated PR: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" '### Done'
+mc_ready "$BIC_R"
 check_msg "backlog-item-check: stale duplicate in base, merge of an unrelated PR: refused" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" '### Done'
 # C1: B-3 added to Done but kept in Ranked creates exactly that stale state: not a move
 BIC_R=$(bic_mk bic-kr "\`plan-files\`" full originhead)
@@ -14167,15 +14194,17 @@ check_msg "backlog-item-check: Item: none outside the last paragraph is not a tr
 # merge second line (file mode only)
 BIC_R=$(bic_mk bic-mg "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
-for bic_t in mcp__MCP_DOCKER__merge_pull_request mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge mcp__plugin_github-tools_github-tools__github_pr_auto_merge; do
-  check_msg "backlog-item-check: file mode merge, no item ($bic_t): refused" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" '### Done'
+mc_ready "$BIC_R"
+check_msg "backlog-item-check: file mode merge, no item (mcp__MCP_DOCKER__merge_pull_request): refused" "$BIC_HOOK" 2 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" '### Done'
+for bic_t in mcp__github-tools__github_pr_auto_merge mcp__github_tools__github_pr_auto_merge mcp__plugin_github-tools_github-tools__github_pr_auto_merge; do
+  check_msg "backlog-item-check: an auto-merge tool is refused ($bic_t)" "$BIC_HOOK" 2 "$(mkjson_mcp "$bic_t" "$BIC_R")" 'an auto-merge lands'
 done
 check_msg "codex: backlog-item-check merge_pull_request without an item refused" "$BIC_HOOK" 2 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" '### Done'
 BIC_R=$(bic_mk bic-mt "\`plan-files\`" full originhead)
-bic_commit "$BIC_R" "$BIC_TRAILER"; bic_push "$BIC_R"
+bic_commit "$BIC_R" "$BIC_TRAILER"; bic_push "$BIC_R"; mc_ready "$BIC_R"
 check_nomsg "backlog-item-check: file mode merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" "BLOCKED"
 check_nomsg "codex: backlog-item-check merge_pull_request with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(cxj "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")")" "BLOCKED"
-check_nomsg "codex: backlog-item-check mcp__github_tools (Codex's spelling) merge with an Item: none trailer: allowed" "$BIC_HOOK" 0 "$(cxj "$(mkjson_mcp mcp__github_tools__github_pr_auto_merge "$BIC_R")")" "BLOCKED"
+check_msg "codex: backlog-item-check mcp__github_tools (Codex's spelling) auto-merge is refused even with all state" "$BIC_HOOK" 2 "$(cxj "$(mkjson_mcp mcp__github_tools__github_pr_auto_merge "$BIC_R")")" 'an auto-merge lands'
 
 # issue mode
 BIC_R=$(bic_mk bic-is "github-issues" bare originhead)
@@ -14190,6 +14219,7 @@ check_msg "backlog-item-check: issue mode, see #12: refused" "$BIC_HOOK" 2 "$(bi
 check_msg "backlog-item-check: issue mode, Closes other/repo#12 (cross-repo): refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Closes other/repo#12')" "backlog-item-check"
 check_msg "backlog-item-check: issue mode, Item: none inside a sentence: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'this is Item: none really')" "backlog-item-check"
 check_msg "backlog-item-check: issue mode, no body at all: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" "backlog-item-check"
+bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"; mc_ready "$BIC_R"
 check_nomsg "backlog-item-check: issue mode merge passes (no local view of the body; documented)" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_R")" "BLOCKED"
 
 # mode
@@ -14229,6 +14259,7 @@ BIC_TR=$(bic_mk bic-gtr "\`plan-files\`" full originhead)
 bic_commit "$BIC_TR" "$BIC_TRAILER"; bic_push "$BIC_TR"
 BIC_NO=$(bic_mk bic-gno "\`plan-files\`" full noorigin)
 bic_commit "$BIC_NO" "$BIC_TRAILER"; bic_push "$BIC_NO"
+mc_ready "$BIC_MV"; mc_ready "$BIC_NM"; mc_ready "$BIC_NO"
 printf 'Closes #4\n' > "$TMPROOT/bic-body-ok.md"
 printf 'sync\nItem: none\n' > "$TMPROOT/bic-body-none.md"
 printf 'see #4\n' > "$TMPROOT/bic-body-bad.md"
@@ -14445,11 +14476,167 @@ check_msg "backlog-item-check: issue mode, --body-file - (stdin): refused" "$BIC
 check_msg "backlog-item-check: issue mode, --body-file ~/x: refused, cannot tell which file" "$BIC_HOOK" 2 "$(bic_sh "$BIC_IS" 'gh pr create --body-file ~/x.md')" "cannot tell which file"
 check_msg "backlog-item-check: issue mode, --body-file with a glob: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_IS" "gh pr create --body-file $TMPROOT/bic-body-*.md")" "cannot tell which file"
 check_msg "backlog-item-check: issue mode, --body-file \$VAR: refused" "$BIC_HOOK" 2 "$(bic_sh "$BIC_IS" 'gh pr create --body-file $F')" "cannot tell which file"
+bic_commit "$BIC_IS" 'feat: work\n'; bic_push "$BIC_IS"; mc_ready "$BIC_IS"
 check_nomsg "backlog-item-check: issue mode, gh pr merge passes (no local view of the body; documented)" "$BIC_HOOK" 0 "$(bic_sh "$BIC_IS" 'gh pr merge 5 --squash')" "BLOCKED"
 check_nomsg "backlog-item-check: issue mode, a non-create gh pr command is not read" "$BIC_HOOK" 0 "$(bic_sh "$BIC_IS" 'gh pr list --state open')" "BLOCKED"
 check_msg "backlog-item-check: an unparseable payload is refused" "$BIC_HOOK" 2 'this is not json' "BLOCKED"
 check_msg "backlog-item-check: a cwd that is not a git checkout is refused" "$BIC_HOOK" 2 "$(bic_create "$TMPROOT/tmp" feat main -)" "backlog-item-check"
 # ---- end v6.3 backlog-item-check
+
+# ---- v7.4.0 merge consent: mc_judge (hooks/lib/merge-consent.sh), every merge through hooks/backlog-item-check.sh.
+# Each refusal starts from a passing state, breaks ONE thing and asserts that reason's own text.
+echo "=== hooks/lib/merge-consent.sh mc_judge (merge consent) ==="
+mc_new() { # <name> [Task source] [Always ask paths of the trunk] -> a repo that may merge
+  local r
+  r=$(bic_mk "$1" "${2:-\`plan-files\`}" full originhead)
+  if [ -n "${3:-}" ]; then
+    printf -- '- **Always ask paths**: %s\n' "$3" >> "$r/PROJECT_CONTEXT.md"
+    git -C "$r" commit -q -a -m "ask paths" >/dev/null 2>&1; git -C "$r" update-ref refs/remotes/origin/main HEAD
+  fi
+  bic_commit "$r" "$BIC_TRAILER"; bic_push "$r"; mc_ready "$r"
+  printf '%s\n' "$r"
+}
+mc_file() { mkdir -p "$1/${2%/*}"; printf 'x\n' > "$1/$2"; bic_commit "$1" "$BIC_TRAILER"; bic_push "$1"; mc_ready "$1"; } # <repo> <dir/file>
+mc_again() { bic_push "$1"; mc_pr "$1"; mc_gate "$1"; } # <repo> -- after a new commit: pushed and gated, not reviewed
+mc_m() { mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$1"; } # <cwd>
+mc_in() { # <cwd> <tool_input json> -> MCP merge payload
+  printf '{"session_id":"t","hook_event_name":"PreToolUse","tool_name":"mcp__MCP_DOCKER__merge_pull_request","tool_input":%s,"cwd":"%s"}\n' "$2" "$(jesc "$1")"
+}
+mc_no() { check_msg "mc: $1" "$BIC_HOOK" 2 "$2" "$3"; }   # <label> <payload> <needle>
+mc_yes() { check_nomsg "mc: $1" "$BIC_HOOK" 0 "$2" "BLOCKED"; } # <label> <payload>
+
+MC_R=$(mc_new mc-ok)
+mc_yes "consent, newest trunk, gate, review, harmless paths: the merge passes" "$(mc_m "$MC_R")"
+mc_yes "the same as a Codex payload" "$(cxj "$(mc_m "$MC_R")")"
+mc_yes "gh pr merge with a number" "$(bic_sh "$MC_R" 'gh pr merge 7 --squash --delete-branch')"
+mc_yes "gh pr merge with short flags" "$(bic_sh "$MC_R" 'gh pr merge 7 -s -d')"
+mc_yes "gh pr merge with a pull request URL" "$(bic_sh "$MC_R" 'gh pr merge https://github.com/o/r/pull/7 --merge')"
+mc_yes "gh pr merge -R o/r" "$(bic_sh "$MC_R" 'gh pr merge 7 -R o/r')"
+mc_yes "gh pr merge --repo=O/R (case does not count)" "$(bic_sh "$MC_R" 'gh pr merge --repo=O/R 7')"
+mc_yes "gh pr -Ro/r merge" "$(bic_ps "$MC_R" 'gh pr -Ro/r merge 7 --rebase')"
+
+# consent
+rm -f "$MC_CONSENT"
+mc_no "no consent: refused" "$(mc_m "$MC_R")" "has not given merge consent"
+mc_no "no consent, gh: refused" "$(bic_sh "$MC_R" 'gh pr merge 7')" "has not given merge consent"
+mc_yes "no consent does not touch a create" "$(bic_create "$MC_R" feat main -)"
+MC_I=$(mc_new mc-issue "github-issues"); rm -f "$MC_CONSENT"
+mc_no "no consent, issue mode: the merge is refused too" "$(mc_m "$MC_I")" "has not given merge consent"
+mc_consent
+mc_yes "consent back, issue mode: passes" "$(mc_m "$MC_I")"
+git -C "$MC_R" config --unset remote.origin.url
+mc_no "no origin address: refused" "$(mc_m "$MC_R")" "no usable origin address"
+mc_origin "$MC_R"
+
+# number and repository
+mc_no "MCP without pullNumber: refused" "$(mc_in "$MC_R" '{"owner":"o","repo":"r"}')" "no pull request number"
+mc_no "gh pr merge without a number: refused" "$(bic_sh "$MC_R" 'gh pr merge --squash')" "no pull request number"
+mc_no "gh pr merge <branch>: refused" "$(bic_sh "$MC_R" 'gh pr merge feat')" "no pull request number"
+mc_no "MCP without owner: refused" "$(mc_in "$MC_R" '{"repo":"r","pullNumber":7}')" "names no repository"
+mc_no "MCP, another repository: refused" "$(mc_in "$MC_R" '{"owner":"x","repo":"r","pullNumber":7}')" "belongs to another repository"
+mc_no "gh -R another repository: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 -R x/y')" "belongs to another repository"
+mc_no "gh pr -R another repository merge: refused" "$(bic_sh "$MC_R" 'gh pr -R x/y merge 7')" "belongs to another repository"
+mc_no "gh URL of another repository: refused" "$(bic_sh "$MC_R" 'gh pr merge https://github.com/x/r/pull/7')" "belongs to another repository"
+mc_no "-R and the URL disagree: refused" "$(bic_sh "$MC_R" 'gh pr merge https://github.com/x/r/pull/7 -R o/r')" "names two repositories"
+mc_no "-R before and after the verb disagree: refused" "$(bic_sh "$MC_R" 'gh pr -R o/r merge 7 -R x/y')" "names two repositories"
+mc_no "-R without an owner: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 -R r')" "takes OWNER/REPO"
+mc_no "-R as the last word: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 -R')" "takes OWNER/REPO"
+mc_no "two numbers: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 5')" "cannot be judged"
+mc_no "a quoted body that holds a number: refused" "$(bic_sh "$MC_R" 'gh pr merge --body "see 7"')" "cannot be judged"
+mc_no "a flag outside the list: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 --subject x')" "cannot be judged"
+mc_no "a variable as the number: refused" "$(bic_sh "$MC_R" 'gh pr merge $N')" "cannot be judged"
+
+# auto-merge, --auto, --admin
+mc_no "gh --auto: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 --auto --squash')" "an auto-merge lands"
+mc_no "gh --auto=true: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 --auto=true')" "an auto-merge lands"
+mc_no "gh --admin: refused" "$(bic_sh "$MC_R" 'gh pr merge 7 --admin')" "admin bypasses the repository"
+
+# the remote
+git -C "$MC_R" symbolic-ref --delete refs/remotes/origin/HEAD
+mc_no "no origin/HEAD: refused, names the fix" "$(mc_m "$MC_R")" "set-head"
+git -C "$MC_R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+mc_no "origin has no such pull request: refused" "$(bic_sh "$MC_R" 'gh pr merge 9')" "from origin: try again"
+mv "$MC_R.origin.git" "$MC_R.origin.gone"
+mc_no "origin cannot be reached: refused" "$(mc_m "$MC_R")" "from origin: try again"
+mv "$MC_R.origin.gone" "$MC_R.origin.git"
+mc_yes "control: the state is whole again" "$(mc_m "$MC_R")"
+
+MC_R=$(mc_new mc-head)
+bic_commit "$MC_R" "$BIC_TRAILER"; mc_gate "$MC_R"; mc_review "$MC_R"
+mc_no "a commit that is not in the pull request: refused" "$(mc_m "$MC_R")" "merge from the pull request's own checkout"
+git -C "$MC_R" checkout -q --orphan unborn >/dev/null 2>&1
+mc_no "HEAD without a commit: refused" "$(mc_m "$MC_R")" "cannot read HEAD"
+
+MC_R=$(mc_new mc-stale)
+git -C "$MC_R.origin.git" update-ref refs/heads/main "$(git -C "$MC_R.origin.git" -c user.name=t -c user.email=t@t.t commit-tree 'main^{tree}' -p main -m moved)"
+mc_no "the trunk on origin moved on (the local ref is stale): refused" "$(mc_m "$MC_R")" "does not contain the newest main"
+
+MC_R=$(mc_new mc-gate)
+rm -f "$(mc_gatedir "$MC_R")"/last-pass.*
+mc_no "no passed gate: refused" "$(mc_m "$MC_R")" "no passed gate"
+: > "$(mc_gatedir "$MC_R")/last-pass.tree-$(git -C "$MC_R" rev-parse 'HEAD^{tree}').json"
+mc_yes "a gate file keyed on the tree counts" "$(mc_m "$MC_R")"
+
+# the review record
+MC_R=$(mc_new mc-rev)
+rm -f "$(mc_gatedir "$MC_R")"/review.*
+mc_no "no review record: refused" "$(mc_m "$MC_R")" "no approving review"
+MC_R=$(mc_new mc-newc)
+printf 'more\n' >> "$MC_R/work.txt"; git -C "$MC_R" commit -q -a -m "$(printf 'more\n\nItem: none')"; mc_again "$MC_R"
+mc_no "a new commit after the review: refused" "$(mc_m "$MC_R")" "no approving review"
+MC_R=$(mc_new mc-ws)
+printf 'work \n' > "$MC_R/work.txt"; git -C "$MC_R" commit -q -a -m "$(printf 'space\n\nItem: none')"; mc_again "$MC_R"
+mc_no "a whitespace-only commit after the review: refused" "$(mc_m "$MC_R")" "no approving review"
+# rebase: the trunk changes the SAME file far above the hunk, so blob ids and line numbers move, the diff does not
+MC_R=$(bic_mk mc-rb "\`plan-files\`" full originhead)
+git -C "$MC_R" checkout -q -B trunk refs/remotes/origin/main
+awk 'BEGIN { for (i = 1; i <= 20; i++) print "line " i }' > "$MC_R/long.txt"
+git -C "$MC_R" add long.txt; git -C "$MC_R" commit -q -m long; git -C "$MC_R" update-ref refs/remotes/origin/main HEAD
+git -C "$MC_R" checkout -q -B feat
+printf 'feature\n' >> "$MC_R/long.txt"; git -C "$MC_R" commit -q -a -m "$(printf 'feat\n\nItem: none')"; bic_push "$MC_R"; mc_ready "$MC_R"
+git -C "$MC_R" checkout -q trunk
+{ printf 'new 1\nnew 2\n'; cat "$MC_R/long.txt" | grep -v '^feature'; } > "$MC_R/long.new"; mv "$MC_R/long.new" "$MC_R/long.txt"
+git -C "$MC_R" commit -q -a -m above; git -C "$MC_R" update-ref refs/remotes/origin/main HEAD
+git -C "$MC_R" checkout -q feat; git -C "$MC_R" rebase -q trunk >/dev/null 2>&1
+mc_origin "$MC_R"; mc_again "$MC_R"
+expect "mc: the rebase fixture did rebase onto the new trunk, with one review record" "yes 1" \
+  "$(git -C "$MC_R" merge-base --is-ancestor trunk HEAD && echo yes) $(find "$(mc_gatedir "$MC_R")" -name 'review.*' | wc -l | tr -d ' ')"
+mc_yes "a rebase that keeps the diff: the review record still counts" "$(mc_m "$MC_R")"
+
+# always-ask paths
+MC_R=$(mc_new mc-ask)
+mc_file "$MC_R" hooks/x.sh
+mc_no "a changed hook always goes to the user" "$(mc_m "$MC_R")" "changes hooks/x.sh"
+MC_R=$(mc_new mc-own "" '`secret/`, other/  <!-- the project list -->')
+mc_file "$MC_R" open/a
+mc_yes "a path outside the project's list passes" "$(mc_m "$MC_R")"
+mc_file "$MC_R" secret/a
+mc_no "a path on the project's list goes to the user" "$(mc_m "$MC_R")" "changes secret/a"
+sed 's/^- \*\*Always ask paths.*$//' "$MC_R/PROJECT_CONTEXT.md" > "$MC_R/ctx.new"; mv "$MC_R/ctx.new" "$MC_R/PROJECT_CONTEXT.md"
+bic_commit "$MC_R" "$BIC_TRAILER"; bic_push "$MC_R"; mc_ready "$MC_R"
+mc_no "a pull request cannot shorten the list: PROJECT_CONTEXT.md itself goes to the user" "$(mc_m "$MC_R")" "changes PROJECT_CONTEXT.md"
+
+# nothing to judge, and the reasons only a broken git can give (mc_judge called directly, one helper stubbed)
+MC_R=$(bic_mk mc-empty "\`plan-files\`" full originhead)
+mc_consent; mc_origin "$MC_R"; mc_pr "$MC_R"; mc_gate "$MC_R"
+mc_no "a pull request with no change: refused" "$(mc_m "$MC_R")" "cannot read the change of this branch"
+MC_R=$(mc_new mc-direct)
+mc_direct() { # <stub definitions> -> "<rc> <MC_MSG>"
+  ( . "$ROOT/hooks/lib/git-cmd.sh"; . "$ROOT/hooks/lib/merge-consent.sh"; eval "$1"
+    MC_MSG=""; mc_judge "$MC_R" 7 o/r; printf '%s %s\n' "$?" "$MC_MSG" )
+}
+expect "mc: mc_judge called directly passes the whole state" "0 " "$(mc_direct ':')"
+expect "mc: no gate folder: refused" "1 cannot find the gate folder." "$(mc_direct 'gc_gate_dir() { return 1; }')"
+expect "mc: the changed files cannot be read: refused" "1 cannot read the changed files." \
+  "$(mc_direct 'git() { case "$*" in *--name-only*) return 1 ;; esac; command git "$@"; }')"
+
+# the library: loaded for a merge only, and its absence refuses
+MC_NL="$TMPROOT/mc-nolib"; mkdir -p "$MC_NL"; cp -r "$ROOT/hooks" "$MC_NL/hooks"; rm -f "$MC_NL/hooks/lib/merge-consent.sh"
+check_msg "mc: missing library: a merge is refused" "$MC_NL/hooks/backlog-item-check.sh" 2 "$(mc_m "$MC_R")" "merge-consent.sh missing"
+check_nomsg "mc: missing library: a create does not need it" "$MC_NL/hooks/backlog-item-check.sh" 0 "$(bic_create "$MC_R" feat main -)" "BLOCKED"
+printf 'mc_broken() { :; }\n' > "$MC_NL/hooks/lib/merge-consent.sh"
+check_msg "mc: corrupt library: a merge is refused" "$MC_NL/hooks/backlog-item-check.sh" 2 "$(mc_m "$MC_R")" "present but corrupt"
+export HOME="$BIC_HOME_WAS"
 
 # ---- v6.3 backlog discipline: hooks/backlog-brief.sh -- one line of backlog debt at every session start (advisory, exit 0).
 # File mode reads PROJECT_STATE.md; issue mode calls `gh issue list` under `timeout 3`, tested with a fake gh on a private PATH

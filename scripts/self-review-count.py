@@ -78,8 +78,30 @@ NOTE_KINDS = ('helped', 'recurring_failure', 'rule_unused')
 BACKLOG_HOOK = 'backlog-item-check'
 BACKLOG_MODES = ('file', 'issue', OTHER)
 BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
-                   'title', 'command-shape', 'payload', 'missing-lib', OTHER)
+                   'title', 'command-shape', 'payload', 'missing-lib', 'no-consent', 'auto-merge', 'admin', 'origin-unread',
+                   'stale-branch', 'no-gate', 'no-review', 'ask-path', OTHER)
 BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); the first one found wins
+    # merge consent: the hook's own texts and mc_judge's (hooks/lib/merge-consent.sh). First, since
+    # 'has no usable origin' would otherwise read as the 'has no usable' of the Task source refusal.
+    ('has no usable origin address', OTHER, 'no-consent'),
+    ('has not given merge consent', OTHER, 'no-consent'),
+    ('an auto-merge lands', OTHER, 'auto-merge'),
+    ('admin bypasses the repository', OTHER, 'admin'),
+    ('this gh pr merge cannot be judged', OTHER, 'command-shape'),
+    ('no pull request number', OTHER, 'command-shape'),
+    ('the call names no repository', OTHER, 'payload'),
+    ('belongs to another repository', OTHER, 'wrong-checkout'),
+    ('refs/remotes/origin/HEAD is not set: run', OTHER, 'no-base'),
+    ('from origin: try again', OTHER, 'origin-unread'),
+    ('cannot read HEAD.', OTHER, 'wrong-checkout'),
+    ('with everything pushed', OTHER, 'not-pushed'),
+    ('does not contain the newest', OTHER, 'stale-branch'),
+    ('cannot find the gate folder', OTHER, 'no-gate'),
+    ('no passed gate', OTHER, 'no-gate'),
+    ('cannot read the change of this branch', OTHER, 'wrong-checkout'),
+    ('no approving review', OTHER, 'no-review'),
+    ('cannot read the changed files', OTHER, 'wrong-checkout'),
+    ('always goes to the user', OTHER, 'ask-path'),
     ('this PR moves no backlog item', 'file', 'no-item'),
     ('the PR body names no item', 'issue', 'no-item'),
     ('with the subsections ### Untriaged', 'file', 'no-subsections'),
@@ -127,6 +149,7 @@ DH_REFUSE_RE = re.compile(r'\bdh_refuse "((?:[^"\\]|\\.)*)"')
 BIC_REFUSE_RE = re.compile(r'\bbic_refuse "(?!\$\w+")((?:[^"\\]|\\.)*)"|\bBIC_(?:MSG|FIX)="((?:[^"\\]|\\.)*)"'
                            r'|echo "BLOCKED: backlog-item-check: ((?:[^"\\]|\\.)*)"')
 BIC_REFUSE_VAR_RE = re.compile(r'\bbic_refuse "\$(\w+)"')  # a whole-variable argument, which BIC_REFUSE_RE skips
+MC_MSG_RE = re.compile(r'\bMC_MSG="((?:[^"\\]|\\.)+)"')  # mc_judge's texts: the hook refuses with "$MC_MSG"
 # hooks/lib/git-cmd.sh prints these under the CALLING hook's name (gc_dir_rule, called by backlog-item-check). Its
 # other BLOCKED texts carry no hook name: the missing-json.sh, no-parser and payload texts cannot be reached from the
 # backlog hook (it checks the library and the payload first, under its own prefix); the $'...' quoting text of
@@ -1487,6 +1510,11 @@ def self_test():
             ('the payload carries a command this guard could not read, so it cannot rule out a gh pr create', 'other/payload'),
             ("tool 'x' is not one this guard knows (a Bash or PowerShell command)", 'other/payload'),
             ('hooks/lib/git-cmd.sh missing -- run /cct:sync-template step 6b', 'other/missing-lib'),
+            ('this project has no usable origin address, so it cannot have merge consent', 'other/no-consent'),
+            ('the user has not given merge consent for this project on this machine', 'other/no-consent'),
+            ('an auto-merge lands whatever is pushed later, unseen', 'other/auto-merge'),
+            ('no approving review for this change', 'other/no-review'),
+            ('this pull request changes hooks/x.sh, which always goes to the user', 'other/ask-path'),
             ('hooks/lib/git-cmd.sh is present but corrupt (gc_current_branch undefined) -- refusing', 'other/missing-lib'),
             ("the git gates cannot check $'...' or $\"...\" quoting -- use plain quotes, and printf for escapes.",
              'other/command-shape'),
@@ -1511,7 +1539,8 @@ def self_test():
     real_hooks = os.path.join(os.path.dirname(HERE), 'hooks')
     for name, call, table_needles in (('deny-hang-shapes.sh', DH_REFUSE_RE, [n for n, _ in HANG_REFUSALS]),
                                       ('backlog-item-check.sh', BIC_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS]),
-                                      ('lib/git-cmd.sh', GC_GATE_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS])):
+                                      ('lib/git-cmd.sh', GC_GATE_REFUSE_RE, [n for n, _, _ in BACKLOG_REFUSALS]),
+                                      ('lib/merge-consent.sh', MC_MSG_RE, [n for n, _, _ in BACKLOG_REFUSALS])):
         try:
             with open(os.path.join(real_hooks, name), encoding='utf-8') as fh:
                 texts = [t for hit in call.finditer(fh.read()) for t in hit.groups() if t]
@@ -1527,9 +1556,9 @@ def self_test():
         if name == 'backlog-item-check.sh':
             with open(os.path.join(real_hooks, name), encoding='utf-8') as fh:
                 skipped = set(BIC_REFUSE_VAR_RE.findall(fh.read()))
-            if not skipped <= {'BIC_MSG', 'BIC_FIX'}:
+            if not skipped <= {'BIC_MSG', 'BIC_FIX', 'MC_MSG'}:
                 bad.append('/real hook %s: bic_refuse is given a variable the self-test does not read: %s'
-                           % (name, sorted(skipped - {'BIC_MSG', 'BIC_FIX'})))
+                           % (name, sorted(skipped - {'BIC_MSG', 'BIC_FIX', 'MC_MSG'})))
     for command, want in (('git commit -m "feat: x" -m "Item: none\nCo-Authored-By: A <a@b>"', True),
                           ('git commit -m "feat: x" -m "Item: none"', True),
                           ('git commit -m "$(cat <<\'EOF\'\nfeat: x\n\nItem: none\nCo-Authored-By: A <a@b>\nEOF\n)"', True),
