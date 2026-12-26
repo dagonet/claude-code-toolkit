@@ -23,6 +23,7 @@ codex-context applies
 cct-session applies
 verify-hooks applies
 backlog-brief applies
+merge-consent n/a: not enforced in Codex yet: Codex has no UserPromptExpansion event, so there is no /cct:merges and agents there never merge
 now-brief n/a: not enforced in Codex yet: Codex's SessionStart source after a compaction is unmeasured (M4 saw only startup)
 retro-brief applies
 retro-ledger n/a: not enforced in Codex yet: reads the sub-agent transcript in Claude's format; Codex writes its own rollout-*.jsonl (M3)

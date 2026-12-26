@@ -120,6 +120,8 @@ The fix keys on **the checkout's target**, which is an argument in the payload, 
 
 **Testing a hook's WARN behaviour by hand: use a fresh `TMPDIR` per case.** `json_warn_once` drops a marker at `${TMPDIR:-/tmp}/claude-hook-warn-<hook>[-<session>]` and suppresses the warning while it is there — keyed on the session id, or for an hour when the payload carries none. That is correct in a session and confusing at a prompt: the second and every later invocation of the same hook prints nothing, which reads like the warning regressed. Run each case with its own `TMPDIR=$(mktemp -d)`, exactly as `check_env` in `scripts/test-hooks.sh` does.
 
+**`test-hooks.sh` in parts.** `TEST_HOOKS_JOBS=10 bash scripts/test-hooks.sh` runs the ranges between the `#@part` lines side by side (`scripts/lib/test-hooks-parallel.sh`) and prints one summed summary line. The default is serial; under `run-gate.sh` it is the processor count, at most 10; on Windows it is always serial. A part sees only the preamble (everything before `#@part 1`) and its own range, so a fixture that two parts use belongs in the preamble, and a section variable such as `H` is set again at the start of a part. A part without a tally, or with `unbound variable` or `command not found` on stderr, fails the run; a row that merely reads a file an earlier part wrote, or calls its function behind `2>/dev/null`, is not caught, so compare the sorted result rows with a `TEST_HOOKS_JOBS=1` run after moving rows across a part.
+
 **`verify-user-level-drift.sh` polarity: the reference leads, the live copy follows.** The script compares the released user level (since v5.0: `CLAUDE.md`, the plugin at `VERSION`, no leftovers) against your `~/.claude/` and **exits 1 whenever they differ**, without judging which side is newer. Immediately after a release that changed `user-level-reference/`, a red run is the *expected* state and simply means the migration steps in `CHANGELOG.md` have not been applied yet — perform them, then re-run and expect green. It is red-by-design in that window; it is not a build failure of the toolkit, and CI does not gate on it. (A `--expect-drift` / WARN mode that would let the two cases be told apart mechanically is a known follow-up, not shipped.)
 
 ### Running these unattended
@@ -207,10 +209,32 @@ exit — is expressible with the variable that was already there.
 Three hooks, one rule: every pull request names a backlog item. See the three rows at the end of the Hooks table in `docs/architecture.md`.
 
 - **`hooks/backlog-item-check.sh`** refuses a PR that names no item, with a message starting `BLOCKED: backlog-item-check:` that names the fix. It reads `**Task source**` in the repo root's `PROJECT_CONTEXT.md` and fails closed on a missing or unknown value. To probe it, feed it a payload on stdin as `scripts/test-hooks.sh` does; never create a real PR to see whether it fires. The exempt shapes are a diff that touches only `PROJECT_STATE.md` (grooming), a commit in `<base>..HEAD` with the trailer `Item: none` in file mode, or a line exactly `Item: none` in the PR body in issue mode (the first PR after the update, sync PRs), and a `B-<n>` moved into `### Done`.
-- **Known limit: merge from the PR's own checkout.** An MCP merge call carries only the PR number and the hook uses no network, so the merge line checks the branch of the checkout it runs in, not the PR's branch. A merge started from another branch's checkout is judged against that branch, and may be refused (or passed) for the wrong diff. In issue mode a merge always passes, because the PR body is not available locally.
+- **Merge from the pull request's own checkout.** The merge check refuses any other commit. In issue mode the item check passes a merge, because the body is not available locally.
 - **`hooks/backlog-brief.sh`** prints one line at every session start: `backlog: <u> untriaged, <p> in progress, top: B-<n> <title>` in file mode, `backlog: <u> untriaged, <o> open` in issue mode. It is advisory, and it is silent (not broken) in a repo without `.claude/template-manifest.json` (the hook is project-class), with no `PROJECT_STATE.md` backlog or no `Task source`, and in issue mode when `gh` is missing, fails or times out.
 - **The follow-ups note** (`hooks/agent-result-notes.sh`) fires on a reviewer or tester report with a `Follow-ups:` block followed at once by a `- ` line; a blank line between the two breaks the block.
 - **Counters.** `scripts/self-review-count.py` counts `backlog_item_none` (commit and PR texts that carry an `Item: none` line; a lower bound, since `-F`/`--body-file` texts are not visible), `backlog_refusals` (`<mode>/<reason>`: the mode is read from the code path that prints the refusal, `file` or `issue`, and is `other` where a text can come from either mode or before the mode is known) and `followups` (reviewer or tester results with a non-empty block). Counts only; no refusal, commit or report text is stored.
+
+## Merge consent (v7.4.0)
+
+Type `/cct:merges status` in the project. It names the project and says whether consent is on. A refused agent merge says why:
+
+| Refusal says | It means | Do this |
+|---|---|---|
+| no merge consent | the switch is off on this machine | merge yourself, or type `/cct:merges on` |
+| no usable origin address | the project cannot be identified | set `origin` |
+| `origin/HEAD` is not set | the trunk is unknown | `git remote set-head origin -a` |
+| cannot read from origin, or the base | no network, or `gh` is missing or signed out | `gh auth status`, then retry |
+| not the trunk | the pull request targets another branch | retarget it, or merge yourself |
+| another repository, or another commit | wrong checkout, or unpushed work | merge from the pull request's checkout, all pushed |
+| does not contain the newest trunk | the trunk moved | rebase, gate, push |
+| no passed gate | this exact commit was not tested | `cct-gate` |
+| needs a `**Gate**` command | `PROJECT_CONTEXT.md` names none, on the trunk or here | merge yourself, or add one |
+| no approving review | the reviewer has not approved this change, or judged it against an old trunk | `git fetch`, then `cct:code-reviewer` on the pushed commit |
+| always goes to the user | an always-ask path changed | merge yourself |
+| `gh` merge, `--admin` or auto-merge | agents may not use these | use `merge_pull_request` |
+| name the commit you merge | the call lacks `expectedHeadSha` | repeat it with the commit the text names |
+
+`.claude/git-guard-off` does not open a pull request merge. The backlog item refusals are under [Backlog discipline](#backlog-discipline-v700).
 
 ## Codex (v7.3.0)
 

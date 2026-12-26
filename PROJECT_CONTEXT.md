@@ -29,12 +29,10 @@ placeholder-bearing; this one is filled in, because it describes a real project.
 
 The Test/Gate split is the point of this file. **Test** runs on EVERY commit, so it
 has to stay fast; **Gate** is the merge-only artifact command and runs the full
-pair. Measured on the release host across several runs: Test **58-117s**, Gate
-**512-619s** — the difference is `test-hooks.sh`, which builds a throwaway git
-repo per fixture. Collapsing them into one command would put ten minutes on every
-commit in this repo, which is the exact trap a consumer is living in. The spread
-inside each range is filesystem-cache and concurrency noise on Windows, so treat
-the absolute numbers as host-local; the ~10x ratio is the part that travels.
+set. Measured: Test **58-117s**; Gate **338s** on the Linux server (v7.4.0), where
+`test-hooks.sh` runs in ten parts side by side. One after the other, as on
+Windows, that suite alone takes about half an hour. One command for both would put
+minutes on every commit in this repo.
 
 - **Build**: `bash scripts/verify-template-consistency.sh`
 - **Test**: `bash scripts/verify-template-consistency.sh`
@@ -47,6 +45,8 @@ the absolute numbers as host-local; the ~10x ratio is the part that travels.
 <!-- Opts this repo in: Gate == Test && Gate extra (R-A holds), so hooks/run-gate.sh may reuse a passing commit-time **Test** run instead of re-running verify-template-consistency.sh at merge time. The comment MUST sit on its own line -- GC_KEY_PRE anchors the **Gate extra** field's own line at column 0 (after an optional BOM/list-marker), and a trailing comment on the SAME line would leave the field's own sed-stripped value carrying a stray `<!--...-->` tail, silently breaking R-A's equality check. -->
 - **Post-edit build**: none
 <!-- Post-edit build runs after every Edit/Write via plugins/cct-guards/hooks/post-edit-build.sh; `none` is a real no-op here (unlike Gate), and an unfilled {{...}} is reported to stderr rather than run. -->
+- **Always ask paths**: user-level-reference/ templates/ agents/ plugins/
+<!-- Read from the trunk: an agent never merges a pull request that touches these (/cct:merges). -->
 - **PO write surface**: none
 <!-- extra path prefixes the PO may write directly, space-separated; `none` = the template default -->
 <!-- Join Gate command steps with `&&`, never `;` — `;` discards an earlier step's failure status, so `<real gate> ; <anything>` exits 0 and the gate mints a pass artifact on a failing suite. -->

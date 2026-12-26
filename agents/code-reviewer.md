@@ -105,12 +105,18 @@ After completing your review, post it directly to the pull request via `mcp__MCP
 
 ## Output Contract (HARD REQUIREMENT)
 
-Your final message MUST be exactly one of:
+Your final message MUST be one of:
 
 1. A findings list in the format above — every finding carries a **Severity** tag (critical | warning | suggestion) and a `file:line` locator; or
 2. The single word `clean` — meaning you completed the full review and found nothing to report.
 
-Either form may end with one optional block for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. After `clean` it is the only thing that may follow. The orchestrator adds each item to the backlog as untriaged.
+Either form may end with one optional block for things worth doing later that are not findings: a line exactly `Follow-ups:`, then `- <item>` lines. The orchestrator adds each item to the backlog as untriaged.
+
+State the verdict on at most one line, `Approved: <id>` or `Not approved: <id>`, where `<id>` is the full 40-character id of the commit you were asked to review and nothing follows it. A merge needs the approval on record.
+- `Approved:` only when you read its whole change against the trunk (`git diff origin/<trunk>...<commit>`) and have no critical or warning finding.
+- `Not approved:` when you have one, even after a partial or fix-only review; it withdraws an earlier approval.
+- Without such a finding, neither line for a partial or fix-only review. Never one for uncommitted changes.
+- After `clean`, only this line and the `Follow-ups:` block may follow, in either order.
 
 Ending your run without one of these (going idle, returning only progress notes, or summarizing without findings) is a **failed review**: the PO treats the review as not done and re-dispatches it. Never end on "review in progress" or an empty message.
 

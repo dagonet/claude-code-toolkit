@@ -1,2 +1,2 @@
-7.3.0
-v7.3.0: OpenAI Codex support: codex-setup.py and the Linux installer's --codex set up the Codex home, a launcher runs the plugins' guards under Codex from one machine-level hooks.json, the drift probe gains a Codex section, Windows included
+7.4.0
+v7.4.0: merge consent per project: after you type /cct:merges on, agents merge pull requests alone when the gate, the review and the trunk check pass; gh merges by agents end

@@ -110,8 +110,10 @@ EXP_NODE_SKIP=0
 #   +2 both, rows that need node: enforce-delegation through the launcher 1, retro-brief 1.
 #   +110 jq, rows that need python3 with tomllib: codex-setup 88, DL-CX drift probe 15, IU --codex 7.
 #   +81 jq, the rows that start the launcher (a python3 program): they failed without python3 and skip now (cx_expect).
-EXP_PY_SKIP=279
-EXP_JQ_SKIP=561
+# v7.4.0 (B-43): +77 in both, the enforce-agent-contract rows (they need node) grew from 12 to 89: hand-backs and the
+# review record. Measured on 2026-12-26 before the constants were raised: 356 and 638.
+EXP_PY_SKIP=356
+EXP_JQ_SKIP=638
 BAND=20
 
 matrix_fail=0

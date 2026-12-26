@@ -12,7 +12,8 @@
 #   - Matching is UNANCHORED inside each segment and quotes are stripped, so
 #     wrapper payloads (bash -c "...", pwsh -Command "...") are covered. A false
 #     positive (echo "git push origin main") is accepted: these gates fail closed.
-#   - `<cwd>/.claude/git-guard-off` is the escape hatch for all three gates.
+#   - `<cwd>/.claude/git-guard-off` is the escape hatch for all three gates;
+#     it never opens a pull request merge (v7.4.0).
 #   - v2.2.0: the payload is read through hooks/lib/json.sh (node, python3 or
 #     jq). With NO parser on PATH the gates fail CLOSED — see gc_read_stdin.
 #   - v2.2.1: three more ways a gate could not determine the answer, all of
@@ -358,7 +359,7 @@ gc_read_stdin() {
     GC_TOOL=""
     GC_CMD=""
     gc_guard_off && return 0
-    echo "BLOCKED: no JSON parser (node, python3 or jq) on PATH — the git gates cannot inspect the command. Install one, or create <cwd>/.claude/git-guard-off to opt out." >&2
+    echo "BLOCKED: no JSON parser (node, python3 or jq) on PATH — the git gates cannot inspect the command. Install one, or create <cwd>/.claude/git-guard-off to opt out (not for a pull request merge)." >&2
     exit 2
   fi
   # v2.2.1: a payload that does not PARSE is not a payload with no command in
@@ -373,7 +374,7 @@ gc_read_stdin() {
     GC_TOOL=""
     GC_CMD=""
     gc_guard_off && return 0
-    echo "BLOCKED: hook payload did not parse — the git gates cannot inspect the command. Create <cwd>/.claude/git-guard-off to opt out." >&2
+    echo "BLOCKED: hook payload did not parse — the git gates cannot inspect the command. Create <cwd>/.claude/git-guard-off to opt out (not for a pull request merge)." >&2
     exit 2
   fi
   GC_TOOL=$JP_TOOL
@@ -426,7 +427,7 @@ gc_read_stdin() {
     *\$\'* | *\$\"*)
       if printf '%s' "$GC_CMD" | gc_dollar_quote; then
         gc_guard_off && return 0
-        echo "BLOCKED: the git gates cannot check \$'...' or \$\"...\" quoting -- use plain quotes, and printf for escapes. Or create <cwd>/.claude/git-guard-off to opt out." >&2
+        echo "BLOCKED: the git gates cannot check \$'...' or \$\"...\" quoting -- use plain quotes, and printf for escapes. Or create <cwd>/.claude/git-guard-off to opt out (not for a pull request merge)." >&2
         exit 2
       fi
       ;;

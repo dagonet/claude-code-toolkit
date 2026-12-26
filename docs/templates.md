@@ -52,6 +52,18 @@ Each template variant provides the following files:
 2. `hooks/git-pre-push.sh` (git, per clone): refuses every create, update or delete of a protected branch, however the push started, on every remote. Installed by setup and by `bash hooks/git-pre-push.sh --install`; with `core.hooksPath` or an existing `pre-push`, add the chain line the installer prints. `git push --no-verify` is the one deliberate escape.
 3. Server-side (recommended): a GitHub ruleset on the default branch with **Require a pull request before merging** and **Block force pushes**. It is the only layer a client cannot skip.
 
+### Always ask paths
+
+Optional line in `PROJECT_CONTEXT.md`. It adds paths that an agent never merges ([Let agents merge](../README.md#let-agents-merge)).
+
+```
+- **Always ask paths**: infra/ db/migrations/
+```
+
+- Prefixes, separated by blanks or commas. `infra/` covers everything below it.
+- It is read from the trunk, so a pull request cannot shorten the list it is checked against.
+- A sync never overwrites `PROJECT_CONTEXT.md`. Existing projects add the line by hand.
+
 ## Variant Details
 
 ### General

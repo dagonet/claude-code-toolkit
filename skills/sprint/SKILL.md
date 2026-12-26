@@ -56,6 +56,7 @@ Each subagent reports in its **final message** — there is no progress channel,
 
 - Before merging any PR, **rebase it onto the latest main**
 - Re-run the gate after the rebase — the gate artifact must match the rebased HEAD
+- A coder merges only with the user's consent (`/cct:merges on`), the reviewer's approval of this change and `expectedHeadSha` = the gated commit (`merge_pull_request`); without consent, hand the PR to the user
 - Merge PRs **one at a time** in dependency order
 - After each merge, verify main is green
 - Never merge without a passing gate
