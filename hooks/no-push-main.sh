@@ -88,6 +88,8 @@ esac
 # owner/repo is not origin's) it is main and master; when which of the two it is cannot be told, both count.
 case "$GC_TOOL" in
   mcp__*__push_files|mcp__*__create_or_update_file|mcp__*__delete_file)
+    # another kind of server may have a tool of that name (a file server's delete_file): no GitHub member, no GitHub call
+    case $GC_JSON in *'"branch"'*|*'"owner"'*|*'"repo"'*) ;; *) exit 0 ;; esac
     np_tool=${GC_TOOL##*__}
     np_fix="commit on a branch and open a pull request."
     if ! json_fields "$GC_JSON" tool_input.branch tool_input.owner tool_input.repo; then

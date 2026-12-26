@@ -678,6 +678,8 @@ check "B-47: list none, no branch refused"    "$H" 2 "$(mkwb $B47PF "$B47NONE" '
 check "B-47: second server name"              "$H" 2 "$(mkwb mcp__plugin_github_github__delete_file "$FEATREPO" main)"
 check "B-47: codex spelling, main refused"    "$H" 2 "$(cxj "$(mkwb mcp__github__push_files "$FEATREPO" main)")"
 check "B-47: codex spelling, branch passes"   "$H" 0 "$(cxj "$(mkwb mcp__github__push_files "$FEATREPO" feature/x)")"
+check "B-47: a file server's delete_file passes" "$H" 0 "$(mkw mcp__filesystem__delete_file "$FEATREPO" '"path":"/tmp/x"')"
+check "B-47: owner alone is a GitHub call"    "$H" 2 "$(mkw mcp__filesystem__delete_file "$FEATREPO" '"path":"x","owner":"Own"')"
 check "B-47: another tool passes"             "$H" 0 "$(mkwb mcp__MCP_DOCKER__get_file_contents "$FEATREPO" main)"
 check_msg "B-47: the refusal says what to do" "$ROOT/$H" 2 "$(mkwb $B47PF "$FEATREPO" main)" \
   "the protected branch 'main': commit on a branch and open a pull request"
