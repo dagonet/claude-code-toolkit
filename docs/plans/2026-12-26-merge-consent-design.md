@@ -1,6 +1,6 @@
 # Merge consent per project: design (B-43, v7.4.0)
 
-Status: proposed, waits for the user's approval. Part 1 of `docs/plans/2026-12-26-order-and-goal-plan.md`.
+Status: approved by the user on 2026-12-26. Part 1 of `docs/plans/2026-12-26-order-and-goal-plan.md`.
 
 **Why.** Agents should land small pull requests without the user waiting for each one. The user gives that consent once per project, and an agent cannot give it to itself.
 

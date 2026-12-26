@@ -2,7 +2,7 @@
 
 ## Now
 
-Goal (user, 2026-12-26): projects that stay in order and work towards the user's goal, in four small releases (B-43 to B-46; plan: `docs/plans/2026-12-26-order-and-goal-plan.md`). Each release gets a one-page design that the user approves before anything is built. Current step: B-43, the merge consent per project (v7.4.0; design `docs/plans/2026-12-26-merge-consent-design.md`, waits for approval). v7.3.0 (OpenAI Codex support) is released and installed; Codex is deliberately not set up on the PC (B-37). The self-review items of 2026-12-18 (ten) and 2026-12-21 (eight) still wait for the user.
+Goal (user, 2026-12-26): projects that stay in order and work towards the user's goal, in four small releases (B-43 to B-46; plan: `docs/plans/2026-12-26-order-and-goal-plan.md`). Each release gets a one-page design that the user approves before anything is built. Current step: B-43, the merge consent per project (v7.4.0; design `docs/plans/2026-12-26-merge-consent-design.md`, approved; in build). v7.3.0 (OpenAI Codex support) is released and installed; Codex is deliberately not set up on the PC (B-37). The self-review items of 2026-12-18 (ten) and 2026-12-21 (eight) still wait for the user.
 
 ## Backlog
 

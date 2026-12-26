@@ -1,0 +1,42 @@
+# Merge consent (B-43, v7.4.0): build plan
+
+Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent-design.md`. Tasks 1 to 3 run at the same time, each on its own branch from `feat/merge-consent`; Task 4 follows.
+
+## Measured on 2026-12-26 (Claude Code 2.1.358)
+- `UserPromptExpansion` for a typed plugin command: `command_name` is `cct:merges`, `command_args` the argument, `command_source` is `plugin`, `expansion_type` is `slash_command`. `{"decision":"block","reason":"..."}` shows the reason to the user and starts no model call.
+- `CLAUDE_CODE_ENTRYPOINT` in the hook's environment: `cli` in a terminal session, `sdk-cli` under `claude -p`.
+- `SubagentStop` carries `agent_type` and `last_assistant_message`. In a terminal session the report is not there: the agent hands it over as the `message` input of a `SubagentHandback` tool call, its last tool call in `agent_transcript_path`. `enforce-agent-contract.sh` reads text blocks only and misses it.
+- `permissions.deny` with `Edit(~/dir/**)` refuses the Write tool in that folder, in auto mode too.
+
+## Shared interface (done): `hooks/lib/merge-consent.sh`
+- `mc_key <dir>` sets `MC_KEY`, `MC_FILE`; `mc_on <dir>`; `mc_base <dir>`; `mc_change_id <dir> <base> <commit>`; `mc_ask_path <path> <extra>`; `mc_judge <top> <pr number> <owner/repo|"">` sets `MC_MSG`.
+- Consent: the file `$HOME/.claude/cct/merge-consent/$MC_KEY` exists.
+- Review record: the file `<gate dir>/review.<change id>` exists (`gc_gate_dir` in `hooks/lib/git-cmd.sh`).
+
+## Rules for every task
+- KISS. Cannot determine means: no consent, no record, merge refused.
+- Test first, two-sided rows (one that refuses, one that passes), against throwaway repositories and a throwaway `HOME`. Never the real `~/.claude`.
+- LF line ends; no `AGENTS.md ->` style arrows after a document name in comments (check 30 reads them as citations).
+
+## Task 1: the switch
+- `hooks/merge-consent.sh`, registered in `hooks/hooks.json` under `UserPromptExpansion`, matcher `cct:merges`, through `run-hook.sh`; class machine, polarity open in `hooks/lib/hook-class.sh`.
+- Accepts only: `command_source` `plugin`, no `agent_id`, entry point `cli`, `claude-desktop` or `claude-vscode`. Anything else answers "refused" with the reason and changes nothing.
+- `on` writes the file (content: UTC time, origin address without credentials), `off` removes it, `status` or no argument reports. Every answer names the project and the state in one or two plain sentences. No origin: refuse.
+- `skills/merges/SKILL.md` with `disable-model-invocation: true` and `agents/openai.yaml`. Its body is only the fallback when the hook did not run: say so, change nothing.
+- `Edit(~/.claude/cct/**)` in `permissions.deny` of the six templates (byte-identical) and `user-level-reference/settings.json`. One line in `scripts/lib/codex-guards.txt`: not enforced in Codex yet.
+
+## Task 2: the review record
+- `hooks/enforce-agent-contract.sh`: the report is the last of a text block and a `SubagentHandback` `message`. This alone changes who gets prodded: add rows for a compliant and a non-compliant hand-back, for a coder and for the reviewer.
+- For `code-reviewer`, when the contract holds, the report has exactly one line `Reviewed: <40 hex>` and no critical or warning severity: write `review.<change id>` (content: commit id and UTC time) for `mc_change_id <cwd> origin/<mc_base> <commit>`. No such line, two different ones, or an unknown commit: no record, never an error.
+- `agents/code-reviewer.md`: the output contract names the line, also allowed after `clean`; the reviewer states the commit it read (`git rev-parse HEAD` in the reviewed tree).
+
+## Task 3: the merge check
+- `hooks/backlog-item-check.sh`: a merge (MCP or `gh`) calls `mc_judge` before the item check, in both backlog modes. Refusal text: `MC_MSG`. Number and repository come from `tool_input.pullNumber`, `owner`, `repo`, or from the `gh` command's words (a number or a pull request URL, `-R`).
+- The auto-merge tools and `gh`'s `--auto` are refused: a later push would land unseen. `--admin` is refused.
+- Rows for every reason `mc_judge` can give, with a local bare origin that holds `refs/pull/<n>/head`, and one that passes. Existing merge rows get consent in a throwaway `HOME`.
+- `scripts/self-review-count.py`: the new refusal texts count under the right hook.
+
+## Task 4: documents and release
+- `AGENT_TEAM.md` merge protocol (six variants), `PROJECT_CONTEXT.md` optional field `**Always ask paths**` if the size cap allows, README, `docs/architecture.md`, `docs/verification.md`, CHANGELOG with the downstream note (projects whose agents merge today stop until the user types the command), version 7.4.0, Context Budget column.
+- This repository: `**Always ask paths**` with `user-level-reference/ templates/`.
+- Full tests, whole-branch review, live trial: an agent merges a small docs pull request here.
