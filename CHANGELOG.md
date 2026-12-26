@@ -25,6 +25,8 @@ Minor. The backlog follows your goal: type `/goal`, and the next task is the one
 - **The GitHub MCP tools that write to a branch are guarded** (B-47): `push_files`, `create_or_update_file` and `delete_file`, from any server, are refused on a protected branch, like a push, and when they name no branch. This closes the v7.4.0 known gap for these tools; `gh api` stays unguarded.
 
 ### Known gaps
+- The guard for the GitHub write tools does not see `update_pull_request_branch`, nor the trunk of another repository that is not called main or master.
+- A project that still registers `no-push-main` itself (templates before v5) keeps its old matcher: sync it.
 - The project file is right only after a merge. It suits small projects.
 - An issue's author can still change the title of a labelled issue. It may then appear as the next item.
 - A typed `/goal` in Codex is not measured, so the goal note does not run there. `backlog-finish` does not run there either.

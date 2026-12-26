@@ -84,14 +84,14 @@ case "$GC_TOOL" in
 esac
 
 # v7.5.0 (B-47): the GitHub MCP tools that write to a branch directly, from any server. Same rule as a push: the
-# branch is compared with the protected list. That list is this checkout's own; for another repository (the tool's
-# owner/repo is not origin's) it is main and master; when which of the two it is cannot be told, both count.
+# branch is compared with the protected list. For origin's repository that is this checkout's own list; for any other
+# one main and master count as well (a fork's upstream or a renamed repository has the same protected branches).
 case "$GC_TOOL" in
   mcp__*__push_files|mcp__*__create_or_update_file|mcp__*__delete_file)
     # another kind of server may have a tool of that name (a file server's delete_file): no GitHub member, no GitHub call
     case $GC_JSON in *'"branch"'*|*'"owner"'*|*'"repo"'*) ;; *) exit 0 ;; esac
     np_tool=${GC_TOOL##*__}
-    np_fix="commit on a branch and open a pull request."
+    np_fix="commit on a branch and open a pull request (an empty repository: the user makes the first commit)."
     if ! json_fields "$GC_JSON" tool_input.branch tool_input.owner tool_input.repo; then
       echo "BLOCKED: no-push-main: the $np_tool call could not be read: $np_fix" >&2
       exit 2
@@ -102,18 +102,14 @@ case "$GC_TOOL" in
         echo "BLOCKED: no-push-main: the $np_tool call names no readable branch, so it may write to a protected one: $np_fix" >&2
         exit 2 ;;
     esac
-    np_own=""
+    np_own=no
     np_top=$(git -C "$GC_CWD" rev-parse --show-toplevel 2>/dev/null)
     if [ -n "$np_top" ] && [ -n "$np_owner" ] && [ -n "$np_name" ] &&
        . "$cctg_dir/lib/backlog.sh" 2>/dev/null && _bl_repo "$np_top"; then
-      np_own=no
       [ "${BL_REPO#*/}" = "$(printf '%s/%s' "$np_owner" "$np_name" | LC_ALL=C tr 'A-Z' 'a-z')" ] && np_own=yes
     fi
-    case "$np_own" in
-      yes) np_alt=$(gc_protected_alt "$GC_CWD") ;;
-      no)  np_alt="main|master" ;;
-      *)   np_alt=$(gc_protected_alt "$GC_CWD"); np_alt="main|master${np_alt:+|$np_alt}" ;;
-    esac
+    np_alt=$(gc_protected_alt "$GC_CWD")
+    [ "$np_own" = yes ] || np_alt="main|master${np_alt:+|$np_alt}"
     if [ -n "$np_alt" ] && printf '%s\n' "$np_branch" | grep -qE "^(refs/)?(heads/)?($np_alt)\$"; then
       echo "BLOCKED: no-push-main: $np_tool would write to the protected branch '${np_branch##*heads/}': $np_fix" >&2
       exit 2
