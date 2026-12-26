@@ -5191,6 +5191,114 @@ ctr "compliant stop does not re-arm"   "$LOOPTMP" coder a-loop "$CT_ARR" 0
 ctr "then a later bare stop still passes" "$LOOPTMP" coder a-loop "$CT_LOOP" 0 \
   "CONTRACT-ENFORCER"
 
+# --- 6. v7.4.0: a terminal session hands the report over as SubagentHandback ---
+trow_hand() { # <report> -> an assistant entry ending in the hand-back call, and its tool result
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_h","name":"SubagentHandback","input":{"message":"%s"}}]}}\n' "$(jesc "$1")"
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_h","content":"ok"}]}}\n'
+}
+HB="$TMPROOT/hb.jsonl"
+trow_hand "$CONTRACT_OK" > "$HB"
+ctr "handback: compliant coder report passes" "$TMPROOT/hb1" coder h1 "$HB" 0
+trow_hand 'Done, I think.' > "$HB"
+ctr "handback: non-compliant coder blocks" "$TMPROOT/hb2" coder h2 "$HB" 2 "CONTRACT VIOLATION"
+trow_hand 'clean' > "$HB"
+ctr "handback: reviewer 'clean' passes" "$TMPROOT/hb3" code-reviewer h3 "$HB" 0
+trow_hand 'Looks fine.' > "$HB"
+ctr "handback: non-compliant reviewer blocks" "$TMPROOT/hb4" code-reviewer h4 "$HB" 2 "CONTRACT VIOLATION"
+{ printf 'ut off"}]}}\n'; trow_hand "$CONTRACT_OK"; trow_str 'Report sent.'; } > "$HB"
+ctr "handback: closing text does not hide it" "$TMPROOT/hb5" coder h5 "$HB" 0
+{ trow_str "$CONTRACT_OK"; trow_hand 'Done.'; } > "$HB"
+ctr "handback: after a text report, it counts" "$TMPROOT/hb6" coder h6 "$HB" 2 "CONTRACT VIOLATION"
+{ trow_hand 'Done.'
+  printf '{"type":"user","isMeta":true,"message":{"role":"user","content":"Your report is not complete."}}\n'
+  trow_str "$CONTRACT_OK"; } > "$HB"
+ctr "handback: text after a new prompt counts" "$TMPROOT/hb7" coder h7 "$HB" 0
+
+# --- 7. v7.4.0: the review record (<gate dir>/review.<change id>) -------------
+# A throwaway repo only: a Reviewed: line with a real cwd would write into this checkout.
+RVREPO=$(mkrepo reviewrec main)
+git -C "$RVREPO" update-ref refs/remotes/origin/main HEAD
+git -C "$RVREPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$RVREPO" checkout -q -b feat/x
+echo change >> "$RVREPO/seed.txt"
+git -C "$RVREPO" commit -q -am change
+RVSHA=$(git -C "$RVREPO" rev-parse HEAD)
+RVID=$(. "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$RVREPO" origin/main "$RVSHA")
+git -C "$RVREPO" worktree add -q "$TMPROOT/reviewrec-wt" main >/dev/null 2>&1
+RVGATE=$(gatedir "$RVREPO")
+RVLINE="Reviewed: $RVSHA"
+RVSUG='**[style] Name**
+**Severity**: suggestion
+**File**: a:1'
+
+# <label> <agent_type> <report> <want_exit> <record yes|no> [cwd] [hook] [codex]
+rvrow() {
+  rv_cwd="${6:-$RVREPO}"; rv_hook="${7:-$ROOT/hooks/enforce-agent-contract.sh}"
+  rm -rf "$RVGATE"; [ -z "${RV_BLOCK:-}" ] || : > "$RVGATE"
+  mkdir -p "$TMPROOT/rv-tmp"; rm -f "$TMPROOT/rv-tmp/".contract-prod-*
+  trow_hand "$3" > "$HB"
+  rv_json=$(mkstop "$rv_cwd" "$2" rv "$HB")
+  if [ -n "${8:-}" ]; then
+    rv_json=$(cxj "${rv_json/\"last_assistant_message\":\"done\"/\"last_assistant_message\":\"$(jesc "$3")\"}")
+  fi
+  printf '%s' "$rv_json" \
+    | TMPDIR="$TMPROOT/rv-tmp" CLAUDE_PROJECT_DIR="$CONTRACT_PROJ" bash "$rv_hook" >/dev/null 2>&1
+  rv_got=$?
+  rv_rec=no
+  [ -z "$(find "$RVGATE" -name 'review.*' 2>/dev/null)" ] || rv_rec=wrong
+  grep -q "^$RVSHA " "$RVGATE/review.$RVID" 2>/dev/null && rv_rec=yes
+  expect "$1" "$4 $5" "$rv_got $rv_rec"
+}
+
+rvrow "record: clean + Reviewed"            code-reviewer "clean
+$RVLINE" 0 yes
+rvrow "record: Reviewed then Follow-ups"    code-reviewer "clean
+$RVLINE
+Follow-ups:
+- one" 0 yes
+rvrow "record: Follow-ups then Reviewed"    code-reviewer "clean
+Follow-ups:
+- one
+$RVLINE" 0 yes
+rvrow "record: suggestions only"            code-reviewer "$RVSUG
+$RVLINE" 0 yes
+rvrow "record: cwd is another worktree"     code-reviewer "clean
+$RVLINE" 0 yes "$TMPROOT/reviewrec-wt"
+rvrow "record: codex payload"               code-reviewer "clean
+$RVLINE" 0 yes "$RVREPO" "" codex
+for rv_sev in '**Severity**: warning' '**Severity:** CRITICAL' '**severity**: [Warning]' '**Severity**: `critical`' \
+              '**Severity**: high' '- [CRITICAL] quality a:1' '**warning** quality a:1'; do
+  rvrow "no record: $rv_sev"                code-reviewer "$RVSUG
+
+$rv_sev
+$RVLINE" 0 no
+done
+rvrow "no record: no Reviewed line"         code-reviewer "clean" 0 no
+rvrow "no record: two different ids"        code-reviewer "clean
+$RVLINE
+Reviewed: $(git -C "$RVREPO" rev-parse main)" 0 no
+rvrow "no record: unknown id"               code-reviewer "clean
+Reviewed: 0000000000000000000000000000000000000001" 0 no
+rvrow "no record: contract not met"         code-reviewer "Fine.
+$RVLINE" 2 no
+rvrow "no record: a coder's report"         coder "$CONTRACT_OK
+$RVLINE" 0 no
+rvrow "no record: cwd is no repository"     code-reviewer "clean
+$RVLINE" 0 no "$TMPROOT/rv-tmp"
+RV_BLOCK=1
+rvrow "no record: unwritable gate folder"   code-reviewer "clean
+$RVLINE" 0 no
+RV_BLOCK=
+RVNOLIB="$TMPROOT/rv-nolib"
+mkdir -p "$RVNOLIB/lib"
+cp "$ROOT/hooks/enforce-agent-contract.sh" "$RVNOLIB/"
+cp "$ROOT/hooks/lib/json.sh" "$ROOT/hooks/lib/git-cmd.sh" "$RVNOLIB/lib/"
+rvrow "no record: merge-consent.sh missing" code-reviewer "clean
+$RVLINE" 0 no "$RVREPO" "$RVNOLIB/enforce-agent-contract.sh"
+git -C "$RVREPO" symbolic-ref -d refs/remotes/origin/HEAD
+rvrow "no record: origin/HEAD not set"      code-reviewer "clean
+$RVLINE" 0 no
+
 # ===========================================================================
 # v3.1: eligibility -- and behavior -- derived from the project's own agent
 # definition. Fixture project with coder.md (pipeline: true), helper.md (no
@@ -5345,7 +5453,7 @@ elig "R17: pipeline: yes is an invalid value, ineligible" \
   "$TMPROOT/el14" yesval "$ELIG_NODELIV" 0 "" "PIPELINE:"
 
 else
-skip "enforce-agent-contract verdict + loop guard" "no node on this host" 12
+skip "enforce-agent-contract verdict + loop guard" "no node on this host" 46
 skip "enforce-agent-contract derived eligibility" "no node on this host" 14
 fi
 
