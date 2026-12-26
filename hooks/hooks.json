@@ -11,6 +11,11 @@
         { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\" now-brief", "timeout": 10 }
       ] }
     ],
+    "UserPromptSubmit": [
+      { "hooks": [
+        { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\" goal-note", "timeout": 10 }
+      ] }
+    ],
     "UserPromptExpansion": [
       { "matcher": "cct:merges", "hooks": [
         { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh\" merge-consent", "timeout": 10 }

@@ -700,19 +700,19 @@ else
 fi
 # run-gate.sh is standalone (it must run with no JSON parser on PATH, which
 # sourcing git-cmd.sh forbids), so it REPEATS the definition. lib/agent-model.sh
-# repeats it too (one sourced git call per Agent spawn is the cost it avoids), and so does hooks/backlog-brief.sh
-# (a session-start hook must not source the 1800-line git-cmd.sh for one grep).
+# repeats it too (one sourced git call per Agent spawn is the cost it avoids), and so does hooks/lib/backlog.sh
+# (the session-start line must not source the 1800-line git-cmd.sh for one grep).
 # Assert the four copies are the same literal — a duplicated constant that
 # drifts is how the fixed instance and the unfixed one end up in the same release.
 GC_KEY_PRE_DEF='GC_KEY_PRE="^(${GC_BOM})?[-*[:space:]]*"'
 gkp_have=0
-for gkf in hooks/lib/git-cmd.sh hooks/run-gate.sh hooks/lib/agent-model.sh hooks/backlog-brief.sh; do
+for gkf in hooks/lib/git-cmd.sh hooks/run-gate.sh hooks/lib/agent-model.sh hooks/lib/backlog.sh; do
   grep -qF "$GC_KEY_PRE_DEF" "$gkf" && gkp_have=$((gkp_have + 1))
 done
 if [ "$gkp_have" -eq 4 ]; then
-  ok "GC_KEY_PRE defined identically in git-cmd.sh, the standalone run-gate.sh, agent-model.sh and backlog-brief.sh"
+  ok "GC_KEY_PRE defined identically in git-cmd.sh, the standalone run-gate.sh, agent-model.sh and lib/backlog.sh"
 else
-  ko "GC_KEY_PRE definition drifted: found in $gkp_have of 4 files (git-cmd.sh, run-gate.sh, agent-model.sh, backlog-brief.sh)"
+  ko "GC_KEY_PRE definition drifted: found in $gkp_have of 4 files (git-cmd.sh, run-gate.sh, agent-model.sh, lib/backlog.sh)"
 fi
 
 # 21c-2b. GC_TERMINAL_RC, same census for the same reason (v2.2.5).
@@ -4796,6 +4796,7 @@ PreToolUse;mcp__.*__merge_pull_request;backlog-item-check
 PreToolUse;mcp__github-tools__github_pr_auto_merge;backlog-item-check
 PreToolUse;mcp__plugin_github-tools_github-tools__github_pr_auto_merge;backlog-item-check
 SessionStart;;backlog-brief
+UserPromptSubmit;;goal-note
 UserPromptExpansion;cct:merges;merge-consent
 SessionStart;;codex-context'
 c71_tmp=$(mktemp -d)
@@ -4826,7 +4827,7 @@ else
   c71_shapes() { c71_px "$1" | awk -F';' -v pol="$2" 'BEGIN { n=split(pol, L, "\n"); for (i=1; i<=n; i++) { split(L[i], a, " "); P[a[1]]=a[2] } } $3=="cct-session" || $3=="cct-jev-session" || $3 ~ /^dispatch:/ { next } { want=(P[$3]=="closed") ? "G" : "B"; if ($4 != want) printf "%s(%s) ", $3, $4 }'; }
   c71_rhall() { for c71_hf in $(c71_hcs); do c71_rhtab "$c71_hf"; done | LC_ALL=C sort; } # the union of cct's table and every plugin's; NOT deduped, so a hook listed in two tables stays a duplicate line and goes red against the frozen forms
   c71_rh=$(c71_rhall)
-  c71_rh_want=$(printf '%s\n' "$C71_TABLE" | awk -F';' '$1=="general" { print $4, ($5=="F" ? "closed" : $5=="W" ? "warn" : "open") }'; printf 'jev-route open\njev-notice open\nagent-result-notes open\nbacklog-item-check closed\nbacklog-brief open\ncodex-context open\nmerge-consent open\n')
+  c71_rh_want=$(printf '%s\n' "$C71_TABLE" | awk -F';' '$1=="general" { print $4, ($5=="F" ? "closed" : $5=="W" ? "warn" : "open") }'; printf 'jev-route open\njev-notice open\nagent-result-notes open\nbacklog-item-check closed\nbacklog-brief open\ncodex-context open\nmerge-consent open\ngoal-note open\n')
   c71_rh_want=$(printf '%s\n' "$c71_rh_want" | LC_ALL=C sort -u)
   [ -n "$c71_rh" ] && [ "$c71_rh" = "$c71_rh_want" ] || c71_bad="$c71_bad [the hook-class.sh class/polarity tables (cct + every plugin) differ from the frozen forms: $(printf '%s\n' "$c71_rh_want" > "$c71_tmp/want"; printf '%s\n' "$c71_rh" > "$c71_tmp/got"; diff "$c71_tmp/want" "$c71_tmp/got" | grep '^[<>]' | tr '\n' ' ')]"
   # (1d) two-sided registration shape: a closed-class hook carries the inline existence check (G), every other one stays bare (B)
@@ -5671,8 +5672,8 @@ rm -rf "${c84_tmp:?}"
 # Check 85 (v7.0.0, backlog discipline): the backlog shape ships.
 #   (a) the six templates' PROJECT_STATE.md and this repo's root PROJECT_STATE.md carry, under "## Backlog", the
 #       three subsections "### Untriaged", "### Ranked", "### Done", in that order and nothing else at ### level;
-#   (b) templates/general/AGENT_TEAM.md carries the "## Backlog" heading and the three rules the item check
-#       (hooks/backlog-item-check.sh, a later task) enforces;
+#   (b) templates/general/AGENT_TEAM.md carries the "## Backlog" heading, the three rules the item check
+#       (hooks/backlog-item-check.sh) enforces, and the goal item, done-needs-evidence and website-merge rules (B-44);
 #   (d) skills/sync-template/SKILL.md does not tell a sync to create its PR with "gh pr create --fill" -- a
 #       generated body has no "Item: none" line, so the item check would refuse every sync PR; and its
 #       "gh pr create" lines name at least one --body-file, none of whose arguments holds a $ or a ~ (the item check
@@ -5696,7 +5697,7 @@ for c85_f in $(for v in $VARIANTS; do echo "templates/$v/PROJECT_STATE.md"; done
     ko "check 85 (a): $c85_f has Backlog subsections '$(c85_shape "$c85_f")', expected '$c85_want'"; c85_fail=1
   fi
 done
-for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts'; do
+for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts' 'Goal: <short title>' 'Done needs evidence' 'merge made on the website'; do
   if ! grep -q -- "$c85_s" templates/general/AGENT_TEAM.md; then
     ko "check 85 (b): templates/general/AGENT_TEAM.md lacks '$c85_s'"; c85_fail=1
   fi
@@ -5720,33 +5721,6 @@ if ! c85_bfs "$c85_tmp/SKILL.md" | grep -q '[$~]'; then
 fi
 rm -rf "${c85_tmp:?}"
 [ "$c85_fail" -eq 0 ] && ok "check 85: 7 PROJECT_STATE.md carry Untriaged/Ranked/Done in order, AGENT_TEAM.md carries the backlog rules, the sync skill does not use --fill and passes --body-file plain paths; both controls fire"
-
-# ---------------------------------------------------------------------------
-# Check 86 (v6.3, backlog discipline): hooks/backlog-brief.sh (session-start line, advisory) reads `Task source` with
-# a copy of hooks/backlog-item-check.sh's bic_mode, so the line and the guard can never disagree about the mode. The
-# two function bodies (from `bic_mode() {` to the first closing brace at column 0) must be byte-identical, each file
-# defines it exactly once, and a mutated copy is reported, so the comparison cannot pass vacuously.
-# ---------------------------------------------------------------------------
-note "Check 86: backlog-brief.sh carries a byte-for-byte copy of backlog-item-check.sh's bic_mode"
-c86_fn() { awk '/^bic_mode\(\) \{$/ { on = 1 } on { print } on && /^\}$/ { exit }' "$1"; }
-c86_fail=0
-for c86_f in hooks/backlog-item-check.sh hooks/backlog-brief.sh; do
-  if [ "$(grep -c '^bic_mode() {$' "$c86_f")" -ne 1 ]; then
-    ko "check 86: $c86_f does not define bic_mode exactly once"; c86_fail=1
-  fi
-done
-c86_a=$(c86_fn hooks/backlog-item-check.sh)
-c86_b=$(c86_fn hooks/backlog-brief.sh)
-if [ -z "$c86_a" ] || [ "$c86_a" != "$c86_b" ]; then
-  ko "check 86: bic_mode in hooks/backlog-brief.sh differs from hooks/backlog-item-check.sh (or is empty) -- the two must stay byte-identical"; c86_fail=1
-fi
-c86_tmp=$(mktemp -d)
-sed 's/plan-files/plan-filez/' hooks/backlog-brief.sh > "$c86_tmp/backlog-brief.sh"
-if [ "$(c86_fn "$c86_tmp/backlog-brief.sh")" = "$c86_a" ]; then
-  ko "check 86 control: a copy with a changed mode word was NOT reported -- the comparison is vacuous"; c86_fail=1
-fi
-rm -rf "${c86_tmp:?}"
-[ "$c86_fail" -eq 0 ] && ok "check 86: bic_mode is defined once in each of backlog-item-check.sh and backlog-brief.sh and the two bodies are byte-identical; control fires"
 
 # ---------------------------------------------------------------------------
 # Check 87 (v7.0.0, agent type table): the table in hooks/lib/agent-model.sh (am_table) is pinned, both ways, to the

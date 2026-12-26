@@ -137,19 +137,6 @@ fi
 
 CWD="$GC_CWD"
 
-# bic_mode: prints file, issue or nothing (missing file, missing field or an unknown value). Reads the repo root's
-# PROJECT_CONTEXT.md (BIC_TOP, set by the caller); backticks and surrounding spaces are trimmed.
-bic_mode() {
-  local line v
-  line=$(grep -E "${GC_KEY_PRE}\*\*Task source\*\*:" "$BIC_TOP/PROJECT_CONTEXT.md" 2>/dev/null | head -1)
-  v=$(printf '%s\n' "$line" | sed -E "s/${GC_KEY_PRE}\\*\\*Task source\\*\\*:[[:space:]\`]*//;s/[[:space:]\`]+\$//")
-  case "$v" in
-    plan-files) printf 'file' ;;
-    github-issues) printf 'issue' ;;
-  esac
-  return 0
-}
-
 # bic_branch_name <name>: 0 when <name> is a plain branch name. `~1`, `^`, `@{0}` and `@{-1}` would widen what
 # rev-parse resolves, so `@{` is refused outright on top of git check-ref-format --branch.
 bic_branch_name() {
@@ -421,7 +408,12 @@ fi
 BIC_TOP=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)
 [ -n "$BIC_TOP" ] || bic_refuse "$CWD is not inside a git checkout: run from the PR's own checkout."
 
-BIC_MODE=$(bic_mode)
+blib="$cctg_dir/lib/backlog.sh"
+[ -f "$blib" ] || bic_refuse "$blib missing -- run /cct:sync-template step 6b (hooks/lib/backlog.sh)"
+. "$blib"
+command -v bl_mode >/dev/null 2>&1 || bic_refuse "$blib is present but corrupt (bl_mode undefined) -- refusing"
+bl_mode "$BIC_TOP"
+BIC_MODE=$BL_MODE
 case "$BIC_MODE" in
   file|issue) ;;
   *) bic_refuse "PROJECT_CONTEXT.md has no usable \`Task source\` (needs exactly \`plan-files\` or \`github-issues\`): set \`- **Task source**: \`plan-files\`\` (or github-issues) in $BIC_TOP/PROJECT_CONTEXT.md." ;;

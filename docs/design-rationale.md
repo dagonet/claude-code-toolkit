@@ -305,9 +305,10 @@ copy of it.
 
 ### Appendix: PROJECT_CONTEXT.md Template
 
-The ~960-byte duplicate of the real `PROJECT_CONTEXT.md` template is gone,
-replaced by a one-line pointer to the file that ships with `setup-project.
-{sh,ps1}`. The duplicate was flagged for removal because it drifts from the
+The ~960-byte duplicate of the real `PROJECT_CONTEXT.md` template is gone.
+v3.1 left a one-line pointer in its place; v7.5.0 removed that appendix too:
+*Session Initialization* step 2 names the file that `setup-project.{sh,ps1}`
+ships. The duplicate was flagged for removal because it drifts from the
 real template rather than because it was long — a stale second copy of a
 project-facing file is a correctness bug, not just a diet target.
 
