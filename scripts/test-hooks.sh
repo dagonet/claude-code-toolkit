@@ -14346,6 +14346,8 @@ BIC_R=$(bic_mk bic-mx "\`plan-files\` and more" full originhead)
 check_msg "backlog-item-check: Task source with trailing words: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "Task source"
 BIC_R=$(bic_mk bic-mb "github-issues  " bare originhead)
 check_nomsg "backlog-item-check: Task source without backticks, trailing spaces: issue mode" "$BIC_HOOK" 0 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "BLOCKED"
+BIC_R=$(bic_mk bic-ob '`open-brain`' full originhead)
+check_msg "backlog-item-check: Task source open-brain: still refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "Task source"
 
 # kill switch, unknown tool, stray Bash, bad payload
 BIC_R=$(bic_mk bic-ks "\`plan-files\`" full originhead)
@@ -14920,6 +14922,8 @@ check_msg "mc: missing library: a merge is refused" "$MC_NL/hooks/backlog-item-c
 check_nomsg "mc: missing library: a create does not need it" "$MC_NL/hooks/backlog-item-check.sh" 0 "$(bic_create "$MC_R" feat main -)" "BLOCKED"
 printf 'mc_broken() { :; }\n' > "$MC_NL/hooks/lib/merge-consent.sh"
 check_msg "mc: corrupt library: a merge is refused" "$MC_NL/hooks/backlog-item-check.sh" 2 "$(mc_m "$MC_R")" "present but corrupt"
+BIC_NB="$TMPROOT/bic-nobacklog"; mkdir -p "$BIC_NB"; cp -r "$ROOT/hooks" "$BIC_NB/hooks"; rm -f "$BIC_NB/hooks/lib/backlog.sh"
+check_msg "backlog-item-check: lib/backlog.sh missing: a create is refused" "$BIC_NB/hooks/backlog-item-check.sh" 2 "$(bic_create "$MC_R" feat main -)" "backlog.sh missing"
 export HOME="$BIC_HOME_WAS" PATH="$BIC_PATH_WAS"
 
 # mc_key: the origin address as host+owner+repo
@@ -14998,6 +15002,10 @@ sed 's/$/\r/' "$BL_F/PROJECT_STATE.md" > "$BL_FC/PROJECT_STATE.md"
 bl_is "backlog-lib: file rows, CRLF" "rc=0 $BL_FW" bl_rows "$BL_FC"
 BL_T=$(bl_proj ctl '`plan-files`' "## Backlog\n\n### Untriaged\n\n- B-1 a\ttab \033[31mred\007\n- B-2 $(printf '%0200d' 0 | tr 0 x)\n\n### Ranked\n\n### Done\n")
 bl_is "backlog-lib: titles lose control characters and are cut to 80" "rc=0 B-1|open|-|-|a tab [31mred;B-2|open|-|-|$(printf '%077d' 0 | tr 0 x)..." bl_rows "$BL_T"
+BL_M=$(bl_proj marker plan-files '## Backlog\n\n### Untriaged  \n\n* B-10 star bullet\n  - B-11 indented\n- B-x not an item\n- B-13\n\n### Ranked \n\n_none_\n\n### Done\n\n_none_\n')
+bl_is "backlog-lib: star and indented bullets, a bare B-13, B-x is none, spaces after a heading" "rc=0 B-10|open|-|-|star bullet;B-11|open|-|-|indented;B-13|open|-|-|" bl_rows "$BL_M"
+BL_80=$(printf '%080d' 0 | tr 0 x)
+bl_is "backlog-lib: a title of exactly 80 characters is kept whole" "rc=0 B-1|open|-|-|$BL_80" bl_rows "$(bl_proj t80 plan-files "## Backlog\n\n### Untriaged\n\n- B-1 $BL_80\n\n### Ranked\n\n### Done\n")"
 bl_is "backlog-lib: file rows, no PROJECT_STATE.md: 1" "rc=1 " bl_rows "$(bl_proj nostate plan-files)"
 bl_is "backlog-lib: file rows, a subsection missing: 1" "rc=1 " bl_rows "$(bl_proj noshape plan-files '## Backlog\n\n### Untriaged\n\n- B-1 x\n')"
 bl_is "backlog-lib: rows, no Task source: 1" "rc=1 " bl_rows "$(bl_proj nomode -)"
@@ -15033,7 +15041,7 @@ bl_canned '{}'
 bl_is "backlog-lib: issue item, not a number: 2" "rc=2 " bl_item "$BL_I" '--web'
 expect "backlog-lib: issue item, not a number: gh never ran" "no" "$([ -e "$BL_FAKE/args" ] && echo yes || echo no)"
 else
-  skip_host "backlog-lib: issue rows and items" "no jq on this host" 13
+  skip_host "backlog-lib: issue rows and items" "no jq on this host" 12
 fi
 
 if command -v node >/dev/null 2>&1; then
@@ -15067,7 +15075,7 @@ expect "backlog-lib: brain rows, no project name: brain never ran" "no" "$([ -e 
 printf '#!/bin/sh\nexec sleep 30\n' > "$BL_FAKE/brain"
 bl_is "backlog-lib: a brain that hangs is cut off: 1" "rc=1 " bl_rows "$BL_B"
 else
-  skip_host "backlog-lib: brain rows and items" "no node on this host" 20
+  skip_host "backlog-lib: brain rows and items" "no node on this host" 19
 fi
 # ---- end B-44 backlog-lib
 
@@ -15151,6 +15159,13 @@ bb_expect "backlog-brief: no Task source line: silent, exit 0" "" "$(bb_proj n2 
 bb_expect "backlog-brief: an unknown Task source: silent, exit 0" "" "$(bb_proj n3 '`jira`' "$BB_FULL")" startup
 bb_run "$TMPROOT/bb-does-not-exist" startup
 expect "backlog-brief: a project dir that does not exist: silent, exit 0" "rc=0 out=" "rc=$BB_RC out=$BB_OUT"
+BB_UR=$(bb_proj unreadable '`plan-files`' "$BB_FULL"); chmod 000 "$BB_UR/PROJECT_STATE.md"
+if [ -r "$BB_UR/PROJECT_STATE.md" ]; then
+  skip_host "backlog-brief: an unreadable PROJECT_STATE.md: silent" "this host reads a mode 000 file" 1
+else
+  bb_expect "backlog-brief: an unreadable PROJECT_STATE.md: silent, no hint" "" "$BB_UR" startup
+fi
+chmod 644 "$BB_UR/PROJECT_STATE.md"
 expect "backlog-brief: file mode needs no gh and no node (restricted PATH, the line is the same)" "rc=0 out=$BB_WANT" \
   "$(bb_run "$BB_P1" startup "$BB_TOOLS"; printf 'rc=%s out=%s' "$BB_RC" "$BB_OUT")"
 BB_G=$(bb_proj sub '`plan-files`' "$BB_FULL"); git -C "$BB_G" init -q; mkdir -p "$BB_G/sub/deep"

@@ -22,7 +22,7 @@ top=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --show-toplevel 2>/dev/null) |
 bl_mode "$top"
 [ -n "$BL_MODE" ] || exit 0
 if ! rows=$(bl_rows "$top"); then
-  [ "$BL_MODE" = file ] && [ -f "$top/PROJECT_STATE.md" ] &&
+  [ "$BL_MODE" = file ] && [ -r "$top/PROJECT_STATE.md" ] &&
     echo "backlog: PROJECT_STATE.md has no ### Untriaged/### Ranked/### Done -- see AGENT_TEAM.md § Backlog"
   exit 0
 fi
