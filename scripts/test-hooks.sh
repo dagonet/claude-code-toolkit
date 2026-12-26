@@ -14205,6 +14205,8 @@ BIC_TRAILER='feat: work\n\nbody line\n\nItem: none\nCo-Authored-By: T <t@t.t>\n'
 # https://github.com/o/r (the key and the owner/repo of every payload) and insteadOf sends git to a local bare one.
 # The pull requests come from a gh stand-in on PATH: it answers the one exact call the check makes with $MC_GH/<n>.json
 # and fails on anything else, so a wrong -R or field list goes red. The files belong to the last mc_pr repository.
+# It also answers `issue view <n>` (its --jq program on $MC_GH/issue-<n>.json; the file DOWN = no connection) and the
+# commit list of a pull request ($MC_GH/commits-<n>).
 BIC_HOME_WAS=${HOME:-}
 export HOME="$TMPROOT/mc-home"; mkdir -p "$HOME"
 MC_CONSENT="$HOME/.claude/cct/merge-consent/github.com+o+r"
@@ -14212,7 +14214,16 @@ mc_consent() { mkdir -p "${MC_CONSENT%/*}"; : > "$MC_CONSENT"; }
 mc_gatedir() { ( . "$ROOT/hooks/lib/git-cmd.sh"; gc_gate_dir "$1" ); } # <repo>
 mc_id() { ( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$1" refs/remotes/origin/main HEAD ); } # <repo>
 MC_GH="$TMPROOT/mc-gh"; mkdir -p "$MC_GH"
-printf '#!/bin/sh\n[ "$*" = "pr view $3 -R github.com/o/r --json baseRefName,headRefOid" ] || exit 1\ncat "%s/$3.json" 2>/dev/null\n' "$MC_GH" > "$MC_GH/gh"
+printf '%s\n' '#!/bin/sh' "d='$MC_GH'" \
+  'case "$*" in' \
+  '  "pr view $3 -R github.com/o/r --json baseRefName,headRefOid,body") cat "$d/$3.json" 2>/dev/null ;;' \
+  '  "pr view $3 -R github.com/o/r --json commits --jq .commits[].oid") cat "$d/commits-$3" 2>/dev/null ;;' \
+  '  "issue view $3 --json state,labels,url --jq "*)' \
+  '    [ -f "$d/issue-$3.json" ] || { echo "GraphQL: Could not resolve to an issue or pull request" >&2; exit 1; }' \
+  '    [ "$(cat "$d/issue-$3.json")" != DOWN ] || { echo "error connecting" >&2; exit 1; }' \
+  '    exec jq -r "$7" "$d/issue-$3.json" ;;' \
+  '  *) echo "unexpected gh $*" >&2; exit 9 ;;' \
+  'esac' > "$MC_GH/gh"
 chmod +x "$MC_GH/gh"
 BIC_PATH_WAS=$PATH
 export PATH="$MC_GH:$PATH"
@@ -14226,7 +14237,7 @@ mc_origin() { # <repo> [origin address] -- a bare origin holding main
 }
 mc_pr() { # <repo> [base] -- pull requests 1, 5 and 7 are at HEAD and target <base>
   local n
-  for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s"}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" > "$MC_GH/$n.json"; done
+  for n in 1 5 7; do printf '{"baseRefName":"%s","headRefOid":"%s","body":"%s"}\n' "${2:-main}" "$(git -C "$1" rev-parse HEAD)" "${MC_BODY_JSON-Item: none}" > "$MC_GH/$n.json"; done
 }
 mc_gate() { local d h; d=$(mc_gatedir "$1"); h=$(git -C "$1" rev-parse HEAD); mkdir -p "$d"; printf '{"sha":"%s"}\n' "$h" > "$d/last-pass.$h.json"; }
 mc_review() { local d; d=$(mc_gatedir "$1"); mkdir -p "$d"; : > "$d/review.$(mc_id "$1")"; }
@@ -14347,7 +14358,8 @@ check_msg "backlog-item-check: Task source with trailing words: refused" "$BIC_H
 BIC_R=$(bic_mk bic-mb "github-issues  " bare originhead)
 check_nomsg "backlog-item-check: Task source without backticks, trailing spaces: issue mode" "$BIC_HOOK" 0 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "BLOCKED"
 BIC_R=$(bic_mk bic-ob '`open-brain`' full originhead)
-check_msg "backlog-item-check: Task source open-brain: still refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "Task source"
+bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
+check_msg "backlog-item-check: Task source open-brain is a mode: a closing keyword is no item there" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "names its open-brain item"
 
 # kill switch, unknown tool, stray Bash, bad payload
 BIC_R=$(bic_mk bic-ks "\`plan-files\`" full originhead)
@@ -14924,6 +14936,142 @@ printf 'mc_broken() { :; }\n' > "$MC_NL/hooks/lib/merge-consent.sh"
 check_msg "mc: corrupt library: a merge is refused" "$MC_NL/hooks/backlog-item-check.sh" 2 "$(mc_m "$MC_R")" "present but corrupt"
 BIC_NB="$TMPROOT/bic-nobacklog"; mkdir -p "$BIC_NB"; cp -r "$ROOT/hooks" "$BIC_NB/hooks"; rm -f "$BIC_NB/hooks/lib/backlog.sh"
 check_msg "backlog-item-check: lib/backlog.sh missing: a create is refused" "$BIC_NB/hooks/backlog-item-check.sh" 2 "$(bic_create "$MC_R" feat main -)" "backlog.sh missing"
+# ---- B-44: a pull request names its item and a merge finishes it (open-brain trailers, issue bodies at merge,
+# hooks/backlog-finish.sh). Still inside the merge consent environment above. brain is a stand-in that fails on any
+# call it does not expect; no row reaches a real server.
+echo "=== backlog items of a pull request: open-brain, issue merge, backlog-finish.sh ==="
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+BI_U1=11111111-1111-1111-1111-111111111111
+BI_U2=22222222-2222-2222-2222-222222222222
+BI_U3=33333333-3333-3333-3333-333333333333
+BI_U4=44444444-4444-4444-4444-444444444444
+BI_TASKS="$MC_GH/tasks.json"
+printf '[%s,%s,%s,%s]' \
+  '{"id":"'$BI_U1'","number":12,"title":"Twelve","status":"open","created_at":"2026-12-01"}' \
+  '{"id":"'$BI_U2'","number":13,"title":"Thirteen","status":"in_progress","created_at":"2026-12-02"}' \
+  '{"id":"'$BI_U3'","number":3,"title":"Three","status":"done","created_at":"2026-12-03"}' \
+  '{"id":"'$BI_U4'","number":20,"title":"Goal: Win","status":"open","created_at":"2026-12-04"}' > "$BI_TASKS"
+printf '%s\n' '#!/bin/sh' "d='$MC_GH'" \
+  'printf "%s\n" "$*" >> "$d/brain.args"' \
+  'case "$*" in' \
+  '  "task list --project r --status open,in_progress,blocked,done --limit 1000 --json") cat "$d/tasks.json"; exit "$(cat "$d/brain.rc")" ;;' \
+  '  "task set "*" --status done --note=merged: o/r#7") exit "$(cat "$d/set.rc")" ;;' \
+  '  *) echo "unexpected brain $*" >&2; exit 9 ;;' \
+  'esac' > "$MC_GH/brain"
+chmod +x "$MC_GH/brain"
+bi_reset() { printf '0' > "$MC_GH/brain.rc"; printf '0' > "$MC_GH/set.rc"; rm -f "$MC_GH/brain.args"; }
+bi_calls() { cat "$MC_GH/brain.args" 2>/dev/null; }
+bi_new() { # <name> <Item values, space separated|-> -> a brain-mode repo that may merge, one commit per value
+  local r v
+  r=$(bic_mk "$1" '`open-brain`' bare originhead)
+  printf -- '- **Backlog project**: `r`\n' >> "$r/PROJECT_CONTEXT.md"
+  git -C "$r" commit -q -a -m project >/dev/null 2>&1; git -C "$r" update-ref refs/remotes/origin/main HEAD
+  if [ "$2" = - ]; then bic_commit "$r" 'feat: work\n'; else
+    for v in $2; do bic_commit "$r" "feat: work\n\nItem: $v\n"; done; fi
+  bic_push "$r"; mc_ready "$r"
+  printf '%s\n' "$r"
+}
+bi_reset
+bi_n=0
+for bi_ok in T-12 12 "$BI_U1" 'T-12 T-13' 'T-12 none'; do
+  bi_n=$((bi_n + 1)); BI_R=$(bi_new "bi-ok$bi_n" "$bi_ok")
+  check_nomsg "bi: brain merge, Item: $bi_ok: passes" "$BIC_HOOK" 0 "$(mc_m "$BI_R")" "BLOCKED"
+  check_nomsg "bi: brain create, Item: $bi_ok: passes" "$BIC_HOOK" 0 "$(bic_create "$BI_R" feat main -)" "BLOCKED"
+done
+expect "bi: brain was asked" "yes" "$([ -n "$(bi_calls)" ] && echo yes || echo no)"
+bi_no() { # <label> <Item values|-> <needle>
+  bi_n=$((bi_n + 1)); local r; r=$(bi_new "bi-no$bi_n" "$2")
+  check_msg "bi: brain merge, $1: refused" "$BIC_HOOK" 2 "$(mc_m "$r")" "$3"
+  check_msg "bi: brain create, $1: refused" "$BIC_HOOK" 2 "$(bic_create "$r" feat main -)" "$3"
+}
+bi_no "a finished item" T-3 'is finished: name an unfinished item'
+bi_no "one open item and one finished" 'T-12 T-3' 'item T-3 is finished'
+bi_no "an unknown item" T-99 'no open-brain item T-99'
+bi_no "an unknown item next to none" 'none T-99' 'no open-brain item T-99'
+bi_no "the goal item" T-20 'is the goal, not an item'
+bi_no "two ids on one line" 'T-12,T-13' 'is not an item id'
+printf '1' > "$MC_GH/brain.rc"
+bi_no "no trailer, backlog down" - 'names its open-brain item'
+bi_reset
+BI_R=$(bi_new bi-none none)
+check_nomsg "bi: brain merge, Item: none: passes" "$BIC_HOOK" 0 "$(mc_m "$BI_R")" "BLOCKED"
+expect "bi: Item: none alone asks brain nothing" "" "$(bi_calls)"
+BI_R=$(bi_new bi-down T-12)
+printf '1' > "$MC_GH/brain.rc"
+check_msg "bi: brain merge, backlog unreadable: refused with the reason" "$BIC_HOOK" 2 "$(mc_m "$BI_R")" 'backlog, so a merge waits'
+check_nomsg "bi: brain create, backlog unreadable: passes" "$BIC_HOOK" 0 "$(bic_create "$BI_R" feat main -)" "BLOCKED"
+BI_OUT=$(printf '%s' "$(bic_create "$BI_R" feat main -)" | bash "$BIC_HOOK" 2>/dev/null)
+expect "bi: that create carries one line of note" "1 yes" "$(printf '%s\n' "$BI_OUT" | grep -c .) $(case $BI_OUT in *'"additionalContext":"backlog-item-check: cannot read the open-brain backlog'*) echo yes ;; *) echo no ;; esac)"
+# the Bash route: the guard runs inside the dispatcher, which passes the one note on
+printf 'x\n' > "$MC_GH/body.md"
+printf '{}\n' > "$BI_R/.claude-manifest"; mkdir -p "$BI_R/.claude"; mv "$BI_R/.claude-manifest" "$BI_R/.claude/template-manifest.json"
+BI_CMD=$(mkjson Bash "gh pr create --base main --title t --body-file $MC_GH/body.md" "$BI_R")
+BI_OUT=$(printf '%s' "$BI_CMD" | CLAUDE_PROJECT_DIR="$BI_R" CLAUDE_PLUGIN_ROOT="$ROOT" bash "$ROOT/hooks/dispatch.sh" bash 2>/dev/null); BI_RC=$?
+expect "bi: gh pr create, backlog unreadable: the dispatcher passes it with the note" "0 yes" "$BI_RC $(case $BI_OUT in *'cannot read the open-brain backlog'*) echo yes ;; *) echo "$BI_OUT" ;; esac)"
+bi_reset
+BI_R=$(bi_new bi-shdone T-3)
+check_msg "bi: gh pr create, a finished item: refused" "$BIC_HOOK" 2 "$(mkjson Bash "gh pr create --base main --title t --body-file $MC_GH/body.md" "$BI_R")" 'item T-3 is finished'
+BI_R=$(bi_new bi-down2 T-12)
+expect "bi: a readable backlog writes no note" "" "$(printf '%s' "$(bic_create "$BI_R" feat main -)" | bash "$BIC_HOOK" 2>/dev/null)"
+
+# issue mode: the merge reads the body as GitHub has it
+bi_issue() { printf '{"state":"%s","labels":[],"url":"https://github.com/o/r/issues/%s"}\n' "$2" "$1" > "$MC_GH/issue-$1.json"; }
+bi_issue 4 OPEN; bi_issue 5 CLOSED; printf 'DOWN\n' > "$MC_GH/issue-8.json"
+BI_I=$(mc_new bi-issue github-issues)
+bi_body() { MC_BODY_JSON=$1 mc_pr "$BI_I"; mc_m "$BI_I"; } # <body as a JSON string body> -> the merge payload
+for bi_b in 'Closes #4' 'work\r\n\r\nfixes #4.' 'Closes #5, resolves #4' 'Closes #8\nCloses #4' 'sync\nItem: none'; do
+  check_nomsg "bi: issue merge, body $bi_b: passes" "$BIC_HOOK" 0 "$(bi_body "$bi_b")" "BLOCKED"
+done
+while IFS='|' read -r bi_b bi_w; do
+  check_msg "bi: issue merge, body '$bi_b': refused" "$BIC_HOOK" 2 "$(bi_body "$bi_b")" "$bi_w"
+done <<'BIBODIES'
+|the PR body names no item
+see #4|the PR body names no item
+Closes o/x#4|the PR body names no item
+Closes #5|names no open issue
+Closes #99|names no open issue
+Closes #8|cannot read the issue the PR body names
+BIBODIES
+
+# backlog-finish.sh
+BF_HOOK="$ROOT/hooks/backlog-finish.sh"
+BF_OK='"{\"sha\":\"abc\",\"merged\":true,\"message\":\"Pull Request successfully merged\"}"'
+BF_BLOCKS='[{"type":"text","text":"{\"sha\":\"abc\",\"merged\":true}"}]'
+bf_run() { # <repo> <tool_response JSON> -> BF_OUT, BF_RC
+  BF_OUT=$(printf '{"hook_event_name":"PostToolUse","tool_name":"mcp__MCP_DOCKER__merge_pull_request","tool_input":{"owner":"o","repo":"r","pullNumber":7},"tool_response":%s,"cwd":"%s"}' "$2" "$(jesc "$1")" | bash "$BF_HOOK" 2>/dev/null); BF_RC=$?
+}
+bf_sets() { bi_calls | grep '^task set' ; }
+bf_pr() { git -C "$1" log --format=%H refs/remotes/origin/main..HEAD > "$MC_GH/commits-7"; } # <repo>: what gh says the PR holds
+BF_R=$(bi_new bf-one "T-12 12 $BI_U1 T-3 T-20 none"); bf_pr "$BF_R"
+BF_WANT="task set $BI_U1 --status done --note=merged: o/r#7"
+for bf_a in "$BF_OK" "$BF_BLOCKS" "{\"content\":$BF_BLOCKS}"; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: answer ${bf_a:0:12}: one item under three names is set once; done and goal left alone" "rc=0 out= $BF_WANT" "rc=$BF_RC out=$BF_OUT $(bf_sets)"
+done
+for bf_a in '"Error: 405 Pull Request is not mergeable"' '"{\"merged\":false}"' '{"ok":true}' '"{\"merged\":\"true\"}"' 'null' '[]' "{\"isError\":true,\"content\":$BF_BLOCKS}"; do
+  bi_reset; bf_run "$BF_R" "$bf_a"
+  expect "backlog-finish: answer $bf_a: does nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
+done
+BF_R=$(bi_new bf-two "T-12 T-13"); bf_pr "$BF_R"
+bic_commit "$BF_R" 'feat: not part of the pull request\n\nItem: T-99\n'
+bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: two items of the PR's commits are set; a local commit outside it is not read" "out= task set $BI_U1 --status done --note=merged: o/r#7;task set $BI_U2 --status done --note=merged: o/r#7;" "out=$BF_OUT $(bf_sets | tr '\n' ';')"
+bi_reset; printf '1' > "$MC_GH/set.rc"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: set fails: one line naming both" "rc=0 1 yes" "rc=$BF_RC $(printf '%s\n' "$BF_OUT" | grep -c .) $(case $BF_OUT in *'could not set to done: T-12 T-13 (merged: o/r#7)'*) echo yes ;; *) echo no ;; esac)"
+bf_line() { case $BF_OUT in *'"additionalContext":"backlog-finish: '*"$1"*) echo yes ;; *) echo "$BF_OUT" ;; esac; } # <needle>
+bi_reset; printf '1' > "$MC_GH/brain.rc"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: backlog unreadable: says so, sets nothing" "yes " "$(bf_line 'cannot read the open-brain backlog') $(bf_sets)"
+bi_reset; rm -f "$MC_GH/commits-7"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: gh cannot list the commits: says so" "yes " "$(bf_line 'cannot read its commits') $(bi_calls)"
+printf '%040d\n' 1 > "$MC_GH/commits-7"; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: a commit that is not here: says so" "yes " "$(bf_line 'not in this checkout') $(bi_calls)"
+BF_R=$(bi_new bf-file none); printf '# Ctx\n\n- **Task source**: `plan-files`\n' > "$BF_R/PROJECT_CONTEXT.md"; bf_pr "$BF_R"; bi_reset; bf_run "$BF_R" "$BF_OK"
+expect "backlog-finish: not open-brain: nothing" "rc=0 out= calls=" "rc=$BF_RC out=$BF_OUT calls=$(bi_calls)"
+rm -f "$MC_GH/brain" "$MC_GH"/issue-*.json "$MC_GH/commits-7"
+else
+  skip_host "backlog items: brain mode, issue merge, backlog-finish" "needs node, jq and timeout" 99
+fi
+
 export HOME="$BIC_HOME_WAS" PATH="$BIC_PATH_WAS"
 
 # mc_key: the origin address as host+owner+repo

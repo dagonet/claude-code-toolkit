@@ -10,19 +10,23 @@
 # Fail CLOSED, class project, independent of `**Gate**:` (no Gate line still means the check runs).
 # Escape hatch: <cwd>/.claude/git-guard-off opens creates, never a pull request merge (the user can always merge): under
 # it a command is refused only when Step A sees the verb merge or a built one and it is no plain create.
-# A create uses no network and no state files.
+# A create uses no state files, and no network except in open-brain mode.
 #
-# EVERY MERGE, both modes, before the item check: mc_judge (hooks/lib/merge-consent.sh) needs consent, the newest
+# EVERY MERGE, every mode, before the item check: mc_judge (hooks/lib/merge-consent.sh) needs consent, the newest
 #   trunk, a passed gate, a review record and no always-ask path; it asks GitHub and the remote. The number and the
 #   repository come from tool_input.pullNumber/owner/repo. The auto-merge tools and every merge through the gh command
 #   are refused: the one way for an agent is the GitHub MCP tool merge_pull_request.
 #
-# MODE is `Task source` in the repo root's PROJECT_CONTEXT.md (backticks and spaces trimmed):
-#   exactly `plan-files` = file mode, exactly `github-issues` = issue mode, anything else or missing = refuse.
-# ISSUE MODE (item check on create only): the PR body holds a closing keyword plus `#<n>` (close/closes/closed,
-#   fix/fixes/fixed, resolve/resolves/resolved; a cross-repo owner/repo#n does not count), or a line that is
-#   exactly `Item: none`. Issue mode has no local view of a PR body at merge time, so the ITEM check passes a MERGE
-#   in issue mode: the merge second line covers file mode only (documented, not a gap to fix here).
+# MODE is `Task source` in the repo root's PROJECT_CONTEXT.md, read by hooks/lib/backlog.sh: exactly `plan-files` = file
+#   mode, `github-issues` = issue mode, `open-brain` = brain mode, anything else or missing = refuse.
+# ISSUE MODE: the PR body holds a closing keyword plus `#<n>` (close/closes/closed, fix/fixes/fixed,
+#   resolve/resolves/resolved; a cross-repo owner/repo#n does not count), or a line that is exactly `Item: none`.
+#   A create reads the body it is given. A merge reads the body as GitHub has it (mc_judge's gh call) and, unless it
+#   says `Item: none`, asks for at least one of its numbers to be an open issue; none open and one unreadable = refuse.
+# BRAIN MODE (create and merge): the trailers `Item: <id>` (T-12, 12 or the full id) or `Item: none` of the commits in
+#   <base>..HEAD. Every id named must be an item of this project that is not finished and not the goal (`Goal: ...`);
+#   `none` counts only when no id is named. The backlog cannot be read: a create passes with a note, a merge is refused.
+#   hooks/backlog-finish.sh sets the items to done after the merge.
 # FILE MODE (create and merge): the checkout's HEAD against refs/remotes/origin/<base>, in this order:
 #   1. the diff touches only PROJECT_STATE.md (grooming): allowed;
 #   2. a commit in <base>..HEAD carries the trailer `Item: none`: allowed;
@@ -38,7 +42,7 @@
 #   other branch refuses "run from the PR's own checkout"; HEAD not equal to refs/remotes/origin/<head> refuses
 #   "push first". A create only.
 #   Base and head must be plain branch names (git check-ref-format --branch, no `@{`), else refuse.
-# MERGE: the item check reads the cwd checkout's HEAD, whatever its branch; mc_judge refuses unless the pull request's
+# MERGE, file and brain mode: the item check reads the cwd checkout's HEAD, whatever its branch; mc_judge refuses unless the pull request's
 #   head on the remote is that HEAD, so merge from the PR's own checkout.
 #
 # THE gh SHAPES (Bash/PowerShell).
@@ -197,6 +201,13 @@ bic_has_shape() {
   [ "$n" = 3 ]
 }
 
+# bic_trailers: the `Item:` values of the commits in <base>..HEAD (each commit's last trailer block), trimmed.
+bic_trailers() {
+  local v
+  v=$(git -C "$CWD" log --format='%(trailers:key=Item,valueonly)' "$BIC_BASE_REF..HEAD" 2>/dev/null) || return 1
+  printf '%s\n' "$v" | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//'
+}
+
 # bic_file_ok: file mode, after bic_refs. Returns 0 on an exempt diff, an `Item: none` trailer or a move. Otherwise
 # returns 1 and sets BIC_MSG to the refusal text. Order: exempt, trailer, base shape, move, refuse.
 bic_file_ok() {
@@ -205,10 +216,10 @@ bic_file_ok() {
     BIC_MSG="cannot read the diff of HEAD against $BIC_BASE_REF: run from the PR's own checkout."; return 1
   fi
   [ "$names" = PROJECT_STATE.md ] && return 0
-  if ! trailers=$(git -C "$CWD" log --format='%(trailers:key=Item,valueonly)' "$BIC_BASE_REF..HEAD" 2>/dev/null); then
+  if ! trailers=$(bic_trailers); then
     BIC_MSG="cannot read the commits of $BIC_BASE_REF..HEAD: run from the PR's own checkout."; return 1
   fi
-  printf '%s\n' "$trailers" | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//' | grep -qx 'none' && return 0
+  printf '%s\n' "$trailers" | grep -qx 'none' && return 0
   if ! bic_has_shape "$BIC_BASE_REF"; then
     BIC_MSG="$BIC_BASE_REF has no \`## Backlog\` with the subsections ### Untriaged, ### Ranked and ### Done in PROJECT_STATE.md: add the three headings in this PR and commit with trailer \`Item: none\`. The trailer must sit in the last paragraph of the commit message."
     return 1
@@ -228,18 +239,73 @@ bic_file_ok() {
   return 1
 }
 
+BIC_KW='([Cc][Ll][Oo][Ss][Ee][SsDd]?|[Ff][Ii][Xx]([Ee][SsDd])?|[Rr][Ee][Ss][Oo][Ll][Vv][Ee][SsDd]?)'
+
 # bic_body_ok <body>: issue mode. Returns 0 on a closing keyword plus #<n> (same repo) or a line that is exactly
 # `Item: none`; otherwise returns 1 and sets BIC_MSG. Explicit character classes, not -i: no locale folding.
 bic_body_ok() {
-  local kw='([Cc][Ll][Oo][Ss][Ee][SsDd]?|[Ff][Ii][Xx]([Ee][SsDd])?|[Rr][Ee][Ss][Oo][Ll][Vv][Ee][SsDd]?)'
   local body
   body=$(printf '%s\n' "$1" | tr -d '\r')
-  printf '%s\n' "$body" | grep -Eq "(^|[^[:alnum:]_])${kw}[[:space:]]+#[0-9]+([^[:alnum:]_]|\$)" && return 0
+  printf '%s\n' "$body" | grep -Eq "(^|[^[:alnum:]_])${BIC_KW}[[:space:]]+#[0-9]+([^[:alnum:]_]|\$)" && return 0
   printf '%s\n' "$body" | grep -qx 'Item: none' && return 0
   BIC_MSG="the PR body names no item: put a closing keyword and the issue in the body (\`Closes #<n>\`, \`Fixes #<n>\` or \`Resolves #<n>\`; a cross-repo owner/repo#<n> does not count), or a line that is exactly \`Item: none\` (T1 only)."
   return 1
 }
 
+
+# bic_issue_merge: issue mode, after bic_consent. MC_BODY is the body GitHub has.
+bic_issue_merge() {
+  local body n state unread=0
+  bic_body_ok "$MC_BODY" || bic_refuse "$BIC_MSG"
+  body=$(printf '%s\n' "$MC_BODY" | tr -d '\r')
+  printf '%s\n' "$body" | grep -qx 'Item: none' && return 0
+  for n in $(printf '%s\n' "$body" | grep -Eo "(^|[^[:alnum:]_])${BIC_KW}[[:space:]]+#[0-9]+[[:alnum:]_]*" |
+             sed -n 's/.*#\([0-9][0-9]*\)$/\1/p'); do
+    state=$(bl_item "$BIC_TOP" "$n")
+    case $? in
+      0) [ "$state" = done ] || return 0 ;;
+      2) ;;
+      *) unread=1 ;;
+    esac
+  done
+  [ "$unread" = 0 ] || bic_refuse "cannot read the issue the PR body names with gh, so a merge waits: try again, or the user merges."
+  bic_refuse "the PR body names no open issue of this repository (closed, or not found): name an open one in the body, or a line that is exactly \`Item: none\` (T1 only)."
+}
+
+# bic_unread <create|merge>: brain mode, the backlog cannot be read. A merge waits; a create passes with one note.
+bic_unread() {
+  [ "$1" != merge ] || bic_refuse "cannot read the open-brain backlog, so a merge waits: check \`brain task list\` and try again, or the user merges."
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"backlog-item-check: cannot read the open-brain backlog, so the item of this pull request was not checked."}}\n'
+}
+
+# bic_brain <create|merge>: brain mode, after bic_refs.
+bic_brain() {
+  local vals ids id rows rc row state title
+  vals=$(bic_trailers) || bic_refuse "cannot read the trailers of $BIC_BASE_REF..HEAD: run from the PR's own checkout."
+  ids=$(printf '%s\n' "$vals" | grep -vx -e none -e '')
+  if [ -z "$ids" ]; then
+    printf '%s\n' "$vals" | grep -qx none && return 0
+    bic_refuse "no commit of the pull request names its open-brain item: add the trailer \`Item: <id>\` (T-12, 12 or the full id), or \`Item: none\` (T1 only), in the last paragraph of a commit message."
+  fi
+  case $(printf '%s' "$ids" | tr -d '\n') in
+    *[!A-Za-z0-9-]*) bic_refuse "an Item trailer holds something that is not an item id: one id per \`Item:\` line (T-12, 12 or the full id)." ;;
+  esac
+  # one call for all ids, with the title (bl_item gives none, and a goal is no item)
+  rows=$(_bl_brain "$BIC_TOP" open,in_progress,blocked,done); rc=$?
+  [ "$rc" = 0 ] || [ "$rc" = 4 ] || { bic_unread "$1"; return 0; }
+  for id in $ids; do
+    row=$(printf '%s\n' "$rows" | BL_ID=$id awk -F'\t' '
+      BEGIN { id = ENVIRON["BL_ID"]; if (id ~ /^[0-9]+$/) id = "T-" id }
+      $1 == id || $6 == id { sub(/^ +/, "", $5); print $2 "\t" $5; exit }')
+    if [ -z "$row" ]; then
+      [ "$rc" != 4 ] || { bic_unread "$1"; return 0; }   # a full page: the item may be on the next one
+      bic_refuse "no open-brain item $id in this project: name an item that exists (\`brain task list\`)."
+    fi
+    state=${row%%$'\t'*}; title=${row#*$'\t'}
+    [ "$state" != done ] || bic_refuse "open-brain item $id is finished: name an unfinished item, or open a new one."
+    case $title in Goal:*) bic_refuse "open-brain item $id is the goal, not an item for a pull request: name the item this work belongs to." ;; esac
+  done
+}
 
 # bic_auto: an auto-merge is never consented.
 bic_auto() {
@@ -256,17 +322,16 @@ bic_consent() {
 }
 
 # bic_judge <create|merge> <base> <head> <body>: the verdict for one PR operation (BIC_MODE and BIC_TOP are set).
-# A merge needs bic_consent first. Issue mode: a create needs the body to name an item, a merge passes the item check
-# (no local view of the PR body at merge time, documented). File mode: the diff check; <body> is not read.
+# A merge needs bic_consent first. <body> is read by an issue-mode create only.
 bic_judge() {
   [ "$1" != merge ] || bic_consent
   if [ "$BIC_MODE" = issue ]; then
-    [ "$1" = merge ] && return 0
-    bic_body_ok "$4" || bic_refuse "$BIC_MSG"
+    if [ "$1" = merge ]; then bic_issue_merge; else bic_body_ok "$4" || bic_refuse "$BIC_MSG"; fi
     return 0
   fi
   bic_refs "$1" "$2" "$3"
   [ "$1" != merge ] || BIC_BASE_REF=$MC_TRUNK   # a stale origin/<trunk> would count another pull request's item as this one's
+  if [ "$BIC_MODE" = brain ]; then bic_brain "$1"; return 0; fi
   bic_file_ok || bic_refuse "$BIC_MSG"
 }
 
@@ -415,8 +480,8 @@ command -v bl_mode >/dev/null 2>&1 || bic_refuse "$blib is present but corrupt (
 bl_mode "$BIC_TOP"
 BIC_MODE=$BL_MODE
 case "$BIC_MODE" in
-  file|issue) ;;
-  *) bic_refuse "PROJECT_CONTEXT.md has no usable \`Task source\` (needs exactly \`plan-files\` or \`github-issues\`): set \`- **Task source**: \`plan-files\`\` (or github-issues) in $BIC_TOP/PROJECT_CONTEXT.md." ;;
+  file|issue|brain) ;;
+  *) bic_refuse "PROJECT_CONTEXT.md has no usable \`Task source\` (needs exactly \`plan-files\`, \`github-issues\` or \`open-brain\`): set \`- **Task source**: \`plan-files\`\` (or one of the others) in $BIC_TOP/PROJECT_CONTEXT.md." ;;
 esac
 
 if [ "$bic_op" = shell ]; then

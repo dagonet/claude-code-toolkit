@@ -70,16 +70,18 @@ OTHER = 'other'
 NOTE_KINDS = ('helped', 'recurring_failure', 'rule_unused')
 # Backlog discipline (hooks/backlog-item-check.sh). `backlog_refusals` keys are `<mode>/<reason>`, both from
 # these fixed lists, and only the count of each is kept, never the refusal text. The text never names the mode;
-# it is read from the code path that prints the text: bic_refs and bic_file_ok run only on the file-mode branch of
-# bic_judge, bic_body_ok only on the issue-mode one. A text printed before the mode is known, or in both modes
+# it is read from the code path that prints the text: bic_file_ok runs only on the file-mode branch of
+# bic_judge (bic_refs on the file and brain ones), bic_brain only on the brain one, bic_body_ok and bic_issue_merge
+# only on the issue-mode one. A text printed before the mode is known, or in both modes
 # (the body-file texts, `Task source`, not inside a checkout), has mode `other`. The reason comes from the first
 # fixed substring of the hook's own refusal text (or of a text gc_dir_rule in hooks/lib/git-cmd.sh prints under
 # the hook's name) that the result holds, else `other`.
 BACKLOG_HOOK = 'backlog-item-check'
-BACKLOG_MODES = ('file', 'issue', OTHER)
+BACKLOG_MODES = ('file', 'issue', 'brain', OTHER)
 BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
                    'title', 'command-shape', 'payload', 'missing-lib', 'no-consent', 'auto-merge', 'origin-unread',
-                   'stale-branch', 'no-gate', 'no-review', 'ask-path', 'expected-head', OTHER)
+                   'stale-branch', 'no-gate', 'no-review', 'ask-path', 'expected-head', 'item-unknown', 'item-done', 'item-goal',
+                   'unread', OTHER)
 BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); the first one found wins
     # merge consent: the hook's own texts and mc_judge's (hooks/lib/merge-consent.sh). First, since
     # 'has no usable origin' would otherwise read as the 'has no usable' of the Task source refusal.
@@ -108,18 +110,27 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('name the commit you merge', OTHER, 'expected-head'),
     ('an entry that is not a plain relative path', OTHER, 'ask-path'),
     ('this PR moves no backlog item', 'file', 'no-item'),
+    ('names its open-brain item', 'brain', 'no-item'),
+    ('is not an item id', 'brain', 'no-item'),
+    ('no open-brain item', 'brain', 'item-unknown'),
+    ('is finished: name an unfinished item', 'brain', 'item-done'),
+    ('is the goal, not an item', 'brain', 'item-goal'),
+    ('backlog, so a merge waits', 'brain', 'unread'),
+    ('cannot read the trailers of', 'brain', 'wrong-checkout'),
+    ('names no open issue', 'issue', 'no-item'),
+    ('cannot read the issue the PR body names', 'issue', 'unread'),
     ('the PR body names no item', 'issue', 'no-item'),
     ('with the subsections ### Untriaged', 'file', 'no-subsections'),
     ('cannot read the body file', OTHER, 'body-unreadable'),
     ('the body of this gh pr create cannot be read', OTHER, 'body-unreadable'),
     ('this check cannot tell which file it is', OTHER, 'body-unreadable'),
-    ('is not equal to refs/remotes/origin/', 'file', 'not-pushed'),
-    ('no base branch given', 'file', 'no-base'),
-    ('such as ~ or @{}): pass --base', 'file', 'no-base'),
-    ('does not exist locally: fetch first', 'file', 'no-base'),
-    ('such as ~ or @{}): run from the PR', 'file', 'wrong-checkout'),
-    ('this checkout is on', 'file', 'wrong-checkout'),
-    ('is on a detached HEAD', 'file', 'wrong-checkout'),
+    ('is not equal to refs/remotes/origin/', OTHER, 'not-pushed'),
+    ('no base branch given', OTHER, 'no-base'),
+    ('such as ~ or @{}): pass --base', OTHER, 'no-base'),
+    ('does not exist locally: fetch first', OTHER, 'no-base'),
+    ('such as ~ or @{}): run from the PR', OTHER, 'wrong-checkout'),
+    ('this checkout is on', OTHER, 'wrong-checkout'),
+    ('is on a detached HEAD', OTHER, 'wrong-checkout'),
     ('cannot read the diff of HEAD', 'file', 'wrong-checkout'),
     ('cannot read the commits of', 'file', 'wrong-checkout'),
     ('is not inside a git checkout', OTHER, 'wrong-checkout'),
@@ -1495,10 +1506,10 @@ def self_test():
             bad.append('/block_hook(%r, %s): want %s, got %s' % (text[:60], is_error, want, block_hook(text, is_error)))
     # the hook's own refusal texts the fixture rows do not hold, each as the hook prints it (the unmapped ones go to other/other)
     for text, want in (
-            ("the checkout is on a detached HEAD and no head branch was given: run from the PR's own checkout.", 'file/wrong-checkout'),
+            ("the checkout is on a detached HEAD and no head branch was given: run from the PR's own checkout.", 'other/wrong-checkout'),
             ("head 'x' is not a branch name (no revision expressions such as ~ or @{}): run from the PR's own checkout.",
-             'file/wrong-checkout'),
-            ("base 'x' is not a branch name (no revision expressions such as ~ or @{}): pass --base <branch>.", 'file/no-base'),
+             'other/wrong-checkout'),
+            ("base 'x' is not a branch name (no revision expressions such as ~ or @{}): pass --base <branch>.", 'other/no-base'),
             ('cannot read the diff of HEAD against refs/remotes/origin/main: run from the PR\'s own checkout.', 'file/wrong-checkout'),
             ('cannot read the commits of refs/remotes/origin/main..HEAD: run from the PR\'s own checkout.', 'file/wrong-checkout'),
             ('/x is not inside a git checkout: run from the PR\'s own checkout.', 'other/wrong-checkout'),
