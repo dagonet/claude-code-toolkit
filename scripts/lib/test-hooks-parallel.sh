@@ -19,7 +19,9 @@ hp_jobs() {
   echo "$n"
 }
 
-hp_kill() { # ends every part with its children (each part leads a process group)
+# Ends every part with its children (each part leads a process group). Two things stay behind: a child that runs under
+# its own `timeout`, as in a serial run, and everything when this script itself is killed with KILL.
+hp_kill() {
   local p
   for p in $HP_PIDS; do kill -TERM -- "-$p" 2>/dev/null; done
   wait
@@ -55,6 +57,10 @@ hp_run() { # <suite script> <jobs> -- returns the suite's exit code
   n=1; while [ "$n" -le "$count" ]; do cat "$d/body$n" >> "$d/joined"; n=$((n + 1)); done
   cat "$d/foot" >> "$d/joined"
   cmp -s "$d/suite" "$d/joined" || { echo "test-hooks.sh: the parts do not add up to the suite" >&2; return 1; }
+  # A row outside the parts would run in a serial run only (a part exits before the summary).
+  if grep -nE '^(check|expect|skip)[a-z_]* "' "$d/pre" >&2 || grep -nE '^[[:space:]]*(check|expect|skip)[a-z_]* "' "$d/foot" >&2; then
+    echo "test-hooks.sh: the rows above stand before '#@part 1' or after '#@part end': move them into a part" >&2; return 1
+  fi
 
   n=1
   while [ "$n" -le "$count" ]; do

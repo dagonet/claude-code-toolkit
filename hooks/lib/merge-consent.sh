@@ -35,7 +35,7 @@ mc_key() {
 # and the unchanged lines around a change count, or the same lines added to another of two identical blocks would share
 # the id: a rebase that moves a changed block or changes a line next to it needs a new review.
 # The root PROJECT_STATE.md is left out unless it is the whole change: every pull request of a plan-files project edits
-# it, and a conflict there would void an approval.
+# it, and a conflict there would void an approval. So an edit of that file after the review lands unreviewed.
 mc_change_id() {
   local mb d o='--binary --no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none'
   mb=$(git -C "$1" merge-base "$2" "$3" 2>/dev/null) && [ -n "$mb" ] || return 1
@@ -89,7 +89,7 @@ mc_has_gate() {
 # mc_judge <top> <pr number> <owner/repo> <expected head>: 0 = an agent may merge this pull request now. 1 = refused, and MC_MSG says
 # why and what to do. The only guard that asks the remote: consent makes a merge unattended, so a stale local ref must
 # not decide. Order: consent, base and head as GitHub has them, the newest trunk, a gate command, tests, review,
-# always-ask paths.
+# always-ask paths. MC_TRUNK is the trunk's newest commit as the remote has it.
 mc_judge() {
   local top=$1 pr=$2 repo base new prj rc rhead head tree gate id files f extra t=""
   if ! mc_key "$top"; then MC_MSG="this project has no usable origin address, so it cannot have merge consent: the user merges."; return 1; fi
@@ -109,6 +109,7 @@ mc_judge() {
   [ "${JF[0]}" = "$base" ] || { MC_MSG="pull request $pr targets ${JF[0]}, not $base: only the user merges into another branch."; return 1; }
   new=$($t git -C "$top" ls-remote origin "refs/heads/$base" 2>/dev/null | awk -v r="refs/heads/$base" '$2 == r { print $1 }')
   [ -n "$new" ] || { MC_MSG="cannot read $base from origin: try again, or the user merges."; return 1; }
+  MC_TRUNK=$new
   head=$(git -C "$top" rev-parse --verify -q 'HEAD^{commit}') && tree=$(git -C "$top" rev-parse --verify -q 'HEAD^{tree}') || { MC_MSG="cannot read HEAD."; return 1; }
   [ "$rhead" = "$head" ] || { MC_MSG="pull request $pr is at ${rhead:0:12}, this checkout at ${head:0:12}: merge from the pull request's own checkout, with everything pushed."; return 1; }
   git -C "$top" merge-base --is-ancestor "$new" HEAD 2>/dev/null || { MC_MSG="the branch does not contain the newest $base (${new:0:12}): fetch, rebase, run the gate again and push."; return 1; }

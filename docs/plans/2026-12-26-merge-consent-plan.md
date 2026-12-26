@@ -43,5 +43,5 @@ Design, approved by the user on 2026-12-26: `docs/plans/2026-12-26-merge-consent
 
 ## Task 4: documents and release
 - `AGENT_TEAM.md` merge protocol (six variants), `PROJECT_CONTEXT.md` optional field `**Always ask paths**` if the size cap allows, README, `docs/architecture.md`, `docs/verification.md`, CHANGELOG with the downstream note (projects whose agents merge today stop until the user types the command), version 7.4.0, Context Budget column.
-- This repository: `**Always ask paths**` with `user-level-reference/ templates/ agents/`.
+- This repository: `**Always ask paths**` with `user-level-reference/ templates/ agents/ plugins/`.
 - Full tests, whole-branch review, live trial: an agent merges a small docs pull request here.

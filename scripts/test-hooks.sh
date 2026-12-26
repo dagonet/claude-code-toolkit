@@ -7986,7 +7986,6 @@ check "(GUARD) bare merge, unprotected" "$GRD_H" 0 \
   "$(mkjson Bash 'git merge feature/y' "$GATEFEAT")"
 
 #@part 5
-H=hooks/no-push-main.sh
 # ===========================================================================
 # fix wave B / I3: every git gate must refuse (or, for post-edit-build, at
 # least report) when hooks/lib/git-cmd.sh is present but CORRUPT (empty or a
@@ -9172,7 +9171,6 @@ b1c "ref: empty cwd"                     2 "cd /w/proj && grep -n x a.txt && sed
 # ---- end v4.3.0 B1
 
 #@part 6
-H=hooks/no-push-main.sh
 # ---- v4.3.0 C1: model-floor gives a model-less spawn the project default ----
 # Spec Part C + S-19/S-20/S-21. PreToolUse(Agent): a spawn with no explicit
 # model whose agent type has no model of its own is REFUSED (v7.2.0, B-28): exit 2,
@@ -9840,7 +9838,6 @@ check_msg "G3 S-3c: cd sub; bash ../bare.sh is refused (T3c-1: the script is fou
 # ---- end v4.3.1 G3
 
 #@part 7
-H=hooks/no-push-main.sh
 # ---- v4.3.1 G6: a commit from a subdirectory runs the repository's Test ----
 # S-3c: the old cwd tracker is gone; a gated command may change directory only as ONE leading `cd <absolute existing dir> &&`.
 # Rows that used to resolve a relative / chained / pushd cd now EXPECT the refusal (marked "S-3c: refused"); the positives are re-targeted to the allowed form.
@@ -10399,7 +10396,6 @@ check_msg "v5.1.1 typed dollar-quote + git script is still refused" "$ROOT/hooks
 # ---- end v5.1.1 (#14)
 
 #@part 8
-H=hooks/no-push-main.sh
 # ---- v4.4.0 J-DIFF: with Jev off, model-floor makes the same decisions as the base release ----
 # Spec D1: "zero footprint when off". From v4.4.0 model-floor.sh sources its
 # resolution from lib/agent-model.sh (shared with the Jev router). With no Jev
@@ -11330,7 +11326,6 @@ fi
 # ---- end v4.4.0 C3
 
 #@part 9
-H=hooks/no-push-main.sh
 # ---- v4.4.0 C4: builtin early exits in the fail-open hooks (deny-hang-shapes, bash-output-guard) ----
 # deny-hang-shapes: every refusal needs `<<` (shape 1), `sleep` (shape 2) or a leading `cd`
 # (shape 3) in the command after continuation joining; a backslash may hide one across a
@@ -13076,7 +13071,7 @@ fi
 # hooks/ (so a stand-in guard can replace a real one) next to a project dir; the manifest makes the project a toolkit
 # project (the project-class guards run). Marker stand-ins append their own name to <tree>/ran.
 if ! have_backend node && ! have_backend python3 && ! have_backend jq; then
-  skip "v6 dispatch: rows" "no working node, python3 or jq on this host" 122
+  skip "v6 dispatch: rows" "no working node, python3 or jq on this host" 142
 else
   V6D="$TMPROOT/v6d"; mkdir -p "$V6D/home"
   v6d_mk() { # <tree> [m] -- a scratch tree; m = the project carries a template manifest
@@ -13211,6 +13206,7 @@ claude -p /cct:merges\ on
 claude -p "/cct:merges" "on"
 echo cct:merges; claude -p "/cct:merges on"
 printf '/cct:merges@NL@on' | claude -p
+tmux send-keys -t x /cct:merges Space on Enter
 bash hooks/merge-consent.sh < payload.json
 cat p.json | /bin/sh "$R/hooks/merge-consent.sh"
 bash "$R/hooks/run-hook.sh" merge-consent < p.json
@@ -13224,6 +13220,7 @@ grep merge-consent docs
 grep -rn cct:merges docs
 git commit -m "docs: what /cct:merges does, and on which machine"
 echo "/cct:merges only works in a terminal; /cct:merges off gives nothing"
+tmux send-keys -t x "ls docs" Enter
 cat hooks/dispatch.sh hooks/merge-consent.sh
 bash scripts/x.sh; cat hooks/merge-consent.sh
 echo ls | bash; cat hooks/merge-consent.sh
@@ -14084,7 +14081,6 @@ fi
 # ---- end v6.1 S3
 
 #@part 10
-H=hooks/no-push-main.sh
 # ---- v7.0.0 model ladder: hooks/agent-result-notes.sh -- the "Step-up:" note (stdout asserted, every case exits 0).
 # PostToolUse(Agent): the report is tool_response.content (an array of text blocks), the model that ran is
 # tool_response.resolvedModel, else tool_input.model, else the agent file's own (cct:coder is `sonnet`).
@@ -14903,6 +14899,20 @@ expect "mc: mc_judge called directly passes the whole state" "0 " "$(mc_direct '
 expect "mc: no gate folder: refused" "1 cannot find the gate folder." "$(mc_direct 'gc_gate_dir() { return 1; }')"
 expect "mc: the changed files cannot be read: refused" "1 cannot read the changed files." \
   "$(mc_direct 'git() { case "$*" in *--name-only*) return 1 ;; esac; command git "$@"; }')"
+
+# the item check counts from the trunk as the remote has it: with a stale local origin/main, the item of a pull request
+# that landed meanwhile must not count as this one's
+mc_stale() { # <name> <message of this pull request's own commit> -> repo; the commit below it, with a trailer, has landed
+  local r; r=$(mc_new "$1"); bic_commit "$r" "$2"
+  git -C "$r.origin.git" fetch -q "$r" +feat~1:refs/heads/main
+  mc_again "$r"; : > "$(mc_gatedir "$r")/review.$( . "$ROOT/hooks/lib/merge-consent.sh"; mc_change_id "$r" feat~1 feat )"
+  printf '%s\n' "$r"
+}
+MC_R=$(mc_stale mc-stale 'feat: names no item\n')
+mc_no "a stale origin/main does not lend another pull request's item: refused" "$(mc_m "$MC_R")" '### Done'
+MC_R=$(mc_stale mc-stale-ok "$BIC_TRAILER")
+mc_yes "a stale origin/main, and an item of its own: passes" "$(mc_m "$MC_R")"
+MC_R=$(mc_new mc-lib)
 
 # the library: loaded for a merge only, and its absence refuses
 MC_NL="$TMPROOT/mc-nolib"; mkdir -p "$MC_NL"; cp -r "$ROOT/hooks" "$MC_NL/hooks"; rm -f "$MC_NL/hooks/lib/merge-consent.sh"

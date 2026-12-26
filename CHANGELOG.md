@@ -10,7 +10,7 @@ Minor. Agents can now merge a pull request without you, in projects where you al
 - **`/cct:merges on`, `off`, `status`.** You type it, once per project and machine. `on` works only in a terminal session you are sitting at. [How it works](README.md#let-agents-merge).
 - **The merge check.** An agent merge needs consent, a gate pass on exactly this commit, the newest trunk, the trunk as target, a review approval and the backlog item.
 - **The review record.** `cct:code-reviewer` states `Approved: <commit>` or `Not approved: <commit>`. A rebase keeps the approval as long as the changed lines, their position and the lines next to them stay the same. Edits to `PROJECT_STATE.md` do not count when other files change too.
-- **`**Always ask paths**`**, an optional line in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#always-ask-paths)). This repository sets `user-level-reference/ templates/ agents/`.
+- **`**Always ask paths**`**, an optional line in `PROJECT_CONTEXT.md` ([docs](docs/templates.md#always-ask-paths)). This repository sets `user-level-reference/ templates/ agents/ plugins/`.
 - **Deny rule** `Edit(~/.claude/cct/**)` in the six template settings and the user-level reference.
 
 ### Changed

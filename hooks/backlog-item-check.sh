@@ -279,6 +279,7 @@ bic_judge() {
     return 0
   fi
   bic_refs "$1" "$2" "$3"
+  [ "$1" != merge ] || BIC_BASE_REF=$MC_TRUNK   # a stale origin/<trunk> would count another pull request's item as this one's
   bic_file_ok || bic_refuse "$BIC_MSG"
 }
 
