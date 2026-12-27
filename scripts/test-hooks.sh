@@ -16301,7 +16301,10 @@ arc_reset; arc_break cp 'case " $* " in */.part-*) echo x >> "$fired"; for a; do
 ar --archive set
 expect "data: break: cp fails: tried twice, its own words are shown once, original there, own part gone" "1 2 yes 1 safe yes no 0" \
   "$DA_RC $(grep -c '' < "$AR/fired") $(da_has 'the copy failed') $(printf '%s' "$DA_OUT" | grep -c 'no luck') $(arc_safe set) $(da_there "$DA_D/set/a") $(arc_part) $(arc_left)"
-arc_mend; ar --archive set
+arc_reset; arc_break cp "case \" \$* \" in */.part-*) echo x >> \"\$fired\"; rm -f '$NAS/.cct-archive'; exit 1 ;; esac; exec \"\$real\" \"\$@\""
+arc_refused "cp fails because the archive goes" 'not connected any more'
+expect "data: break: cp fails because the archive goes: no second try there" 1 "$(grep -c '' < "$AR/fired")"
+arc_reset; ar --archive set
 expect "data: break: cp fails: the next run starts over" "0 safe yes" \
   "$DA_RC $(arc_safe set) $(arc_eq set "$ARW/set" && echo yes)"
 arc_reset; arc_break cp 'case " $* " in */.part-*) : > "$fired"; for a; do d=$a; done; "$real" "$@"; if [ -d "$d" ]; then printf x > "${d%/}/a"; else printf x > "$d"; fi; exit 0 ;; esac; exec "$real" "$@"'
@@ -16400,6 +16403,9 @@ for ar_sig in TERM HUP; do
   arc_bg --archive set; arc_wait "$AR/fired"; kill -"$ar_sig" "$ar_pid"; : > "$AR/fired.go"; wait "$ar_pid"; ar_rc=$?; rm "$AR/fired.go"
   expect "data: break: $ar_sig between the rename and the removal: taken back" "130 safe yes no no row no 0" "$ar_rc $(arc_back)"
 done
+arc_reset; arc_at_mark '[ -e "$fired" ] || { : > "$fired"; exit 1; }'; arc_sync "[ ! -e '$AR/fired' ] || kill \$PPID"; ar --archive set
+expect "data: break: an interrupt while it is taken back: that is finished first, and once" "1 1 safe yes no no row no 0" \
+  "$DA_RC $(printf '%s' "$DA_OUT" | grep -c 'The original counts') $(arc_back)"
 
 # sync: what the next step relies on is on disk before it. The stand-in writes down how far the run is at each call.
 ar_far='echo "$([ -n "$(ls -d "@D"/.part-*/set "@W"/.part-*/set 2>/dev/null)" ] && echo part)$([ -e "@TO/set" ] && [ -e "@FROM/set" ] && echo both) $(grep -c "| archive |" "@D/INDEX.md") $(grep -c "^| set |" "@W/INDEX.md")" >> "@A/synced"'
