@@ -10,6 +10,7 @@ Minor. Data gets one place per project, and texts get a length limit. Backlog it
 - **`cct-data`:** one [data folder per project](README.md#one-place-for-data), outside the repository, with an index. `--clean` removes only entries in its `tmp/` that did not change for 14 days and that nothing uses.
 - **`cct-data --inventory`:** sizes and ages of what grows on this machine. It removes nothing.
 - **Consistency check 91:** no paragraph, bullet or table row over 400 bytes in the documents. Older exceptions are counted, and their number may only go down.
+- **Consistency check 92:** every project hook of the plugin is registered in this repository or left out with a reason.
 
 ### Changed
 - **Answers** in the report style `pm-report` have at most about 150 words and one table, unless you ask for more.
@@ -23,6 +24,8 @@ Minor. Data gets one place per project, and texts get a length limit. Backlog it
 - **The place of `autoMode`:** setup and the drift check named `permissions.autoMode.environment`; the key is `autoMode.environment`.
 - **`/cct-helpers:commit` and `/cct-helpers:contribute-upstream`** know the status names of manifest v3 and v4. Before, they found nothing. The second one no longer makes a call that the server refuses.
 - **`enforce-agent-contract`** removes its own markers in the temporary folder after two days.
+- **`enforce-agent-contract` accepts concerns below the word `Concerns:`** (B-53). The agent files ask for one line each, and a third of the coder reports has them there; each of those was sent back once.
+- **This repository runs `enforce-agent-contract` and `goal-note`** (B-52). Without a template manifest the plugin's project hooks are silent here. So no approving review was recorded, an agent merge would have been refused, and a typed `/goal` was not carried into the backlog. Other projects were not affected.
 
 ### Known gaps
 - `cct-data` sees running programs only on Linux, and only your own. It does not see that a Python environment is in use.
@@ -45,7 +48,7 @@ On 4857681, on the Linux server; the commit after it changes only documents.
 - **Reviews:** the command, the documents (two reviewers), then the whole. Each was sent back at least once; the last verdict on the whole is `Approved`.
 - **For real:** `cct-data` and `cct-data --inventory` on the server. `--clean` and `--init` ran only with a throwaway home folder.
 - **Not run:** Windows, macOS.
-- **Self-review:** one report for v7.4.0 to v7.7.0. It is due before this release.
+- **Self-review:** one [report](docs/self-review/2026-12-27.md) for v7.4.0 to v7.7.0. Its items 1 and 2 are fixed here, the others wait for a decision.
 
 ## v7.6.0 — 2026-12-27
 

@@ -172,7 +172,7 @@ Every hook gets JSON on stdin with `session_id`, `transcript_path`, `cwd`, `hook
 | Event | Fields |
 |---|---|
 | `PreToolUse` | `tool_name`, `tool_input`, `tool_use_id`, `effort`. Inside an agent also `agent_id` and `agent_type`; without `agent_id` the call comes from the main session |
-| `SubagentStop` | `agent_id`, `agent_type`, `agent_transcript_path` (the agent's own record), `last_assistant_message` |
+| `SubagentStop` | `agent_id`, `agent_type`, `agent_transcript_path` (the agent's own record), `last_assistant_message` (the report, also one handed over with `SubagentHandback`), `model`, `effort`. Measured on 2.1.358 |
 | `Stop` | `stop_hook_active`, `last_assistant_message`, `background_tasks`, `effort`, `session_crons` |
 | `TaskCreated`, `TaskCompleted` | `task_id`, `task_subject`, `task_description`, but no result |
 | `PostToolUse` of Bash | `tool_response` with `stdout`, `stderr`, `interrupted`, `isImage`, `noOutputExpected` |
@@ -191,4 +191,4 @@ From the [Claude Code documentation](https://code.claude.com/docs/en/hooks), rea
 | Which model ran? | `resolvedModel`. It can differ from `tool_input.model` |
 | How does a hook add a note? | `{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "..."}}`. Over 10,000 characters only a preview is passed |
 
-**`SubagentStop` is no replacement:** it names no model, and what it returns goes to the agent, not to the main session.
+**`SubagentStop` is no replacement:** what it returns goes to the agent, not to the main session.

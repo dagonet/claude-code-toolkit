@@ -97,6 +97,7 @@ flowchart LR
 
 - **In every repository:** `no-push-main`, `deny-secret-reads`, `deny-hang-shapes`, `model-floor`, `merge-consent`, `verify-hooks`, `bash-output-guard`, the session markers, and the hooks for Codex and Jev when those are in use.
 - **Only in a toolkit project,** one with `.claude/template-manifest.json`: all others.
+- **The toolkit's own repository** has no such file. It registers these hooks in its `.claude/settings.json`; consistency check 92 names the ones left out, with the reason.
 - A plugin hook steps aside when the project or the user still registers its own copy, so that none runs twice.
 
 ### When a hook itself is broken

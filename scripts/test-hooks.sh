@@ -258,6 +258,10 @@ mkstop() { # <cwd> <agent_type> <agent_id> <transcript_path>
     "$(jesc "$(natpath "$4")")" "$(jesc "$(natpath "$4")")"
 }
 
+rootcmd() { # <hook name> -> the command .claude/settings.json of this repository registers for it, empty when none
+  grep "/hooks/$1\.sh" "$ROOT/.claude/settings.json" | sed -n '1{s/^ *"command": "//;s/",\{0,1\}$//;s/\\"/"/g;p;}'
+}
+
 mkstart() { # <cwd>
   printf '{"session_id":"t","hook_event_name":"SessionStart","source":"startup","cwd":"%s"}\n' "$(jesc "$1")"
 }
@@ -5503,6 +5507,16 @@ RV_KEEP=
 rvrow "a newer commit approved is not the older one's record" code-reviewer "clean
 Approved: $RVNEW" 0 wrong
 
+# v7.7.0 (B-52): the plugin's project hooks stay silent in this repository, so its own registration has to run the hook.
+rm -rf "$RVGATE"; rm -f "$TMPROOT/rv-tmp/".contract-prod-*
+rv_own() { # <agent type> <report> -> exit code of the registered command
+  trow_hand "$2" > "$HB"
+  mkstop "$RVREPO" "$1" rv-own "$HB" | env -u CLAUDE_PLUGIN_ROOT TMPDIR="$TMPROOT/rv-tmp" CLAUDE_PROJECT_DIR="$ROOT" bash -c "$(rootcmd enforce-agent-contract)" >/dev/null 2>&1
+  echo $?
+}
+expect "record: this repository's own registration writes it" "0 yes" "$(rv_own cct:code-reviewer "clean
+$RVYES") $([ -f "$RVGATE/review.$RVID" ] && echo yes || echo no)"
+expect "record: this repository's own registration sends an incomplete report back" 2 "$(rv_own cct:coder 'Done.')"
 rvrow "no record: a coder's report"         coder "$CONTRACT_OK
 $RVYES" 0 no
 rvrow "no record: cwd is no repository"     code-reviewer "clean
@@ -5675,7 +5689,7 @@ elig "R17: pipeline: yes is an invalid value, ineligible" \
   "$TMPROOT/el14" yesval "$ELIG_NODELIV" 0 "" "PIPELINE:"
 
 else
-skip "enforce-agent-contract verdict + loop guard" "no node on this host" 89
+skip "enforce-agent-contract verdict + loop guard" "no node on this host" 91
 skip "enforce-agent-contract derived eligibility" "no node on this host" 14
 fi
 
@@ -11993,6 +12007,7 @@ Commit: abc1234
 Gate: GATE PASS abc1234def
 PR: none
 Concerns: none'
+B2_HEAD="$(printf -- '- [pass] 1. X\nCommit: abc1234\nGate: GATE PASS abc1234')"
 b2 "B2 short form passes"                  0 "$B2_SHORT" s1 "$TMPROOT/b2t1"
 b2 "B2 bold keys + backticked sha pass"    0 "$(printf -- '- [pass] 1. X\n**Commit:** `abc1234def`\n**Gate:** GATE PASS abc1234def\n**Concerns:** none')" s2 "$TMPROOT/b2t2"
 b2 "B2 list-marker keys pass"              0 "$(printf -- '- [pass] 1. X\n- Commit: abc1234\n- Gate: GATE PASS abc1234\n- Concerns: none')" s3 "$TMPROOT/b2t3"
@@ -12012,6 +12027,12 @@ b2 "B2 no Commit line -> prod"             2 "$(printf -- '- [pass] 1. X\nGate: 
 b2 "B2 Commit with no sha or none -> prod" 2 "$(printf -- '- [pass] 1. X\nCommit: pending\nGate: GATE PASS abc1234\nConcerns: none')" s8 "$TMPROOT/b2t8" "a 'Commit: <sha>|none' line"
 b2 "B2 no Gate line -> prod"               2 "$(printf -- '- [pass] 1. X\nCommit: abc1234\nConcerns: none')" s9 "$TMPROOT/b2t9" "a 'Gate:' line"
 b2 "B2 no Concerns line -> prod"           2 "$(printf -- '- [pass] 1. X\nCommit: abc1234\nGate: GATE PASS abc1234')" s10 "$TMPROOT/b2t10" "a 'Concerns:' line"
+# v7.7.0 (B-53): the agent files ask for one line per concern, so a third of the coders write them below the word.
+b2 "B2 concerns as a list below the word pass"  0 "$(printf '%s\nConcerns:\n- no Windows run\n- the docs are thin' "$B2_HEAD")" s13 "$TMPROOT/b2t13"
+b2 "B2 concerns below a blank line pass"        0 "$(printf '%s\nConcerns:\n\n1. no Windows run' "$B2_HEAD")" s14 "$TMPROOT/b2t14"
+b2 "B2 concerns as a sentence below pass"       0 "$(printf '%s\nConcerns:\nThe docs are thin.' "$B2_HEAD")" s15 "$TMPROOT/b2t15"
+b2 "B2 Concerns with nothing below -> prod"     2 "$(printf '%s\nConcerns:\n\n \n' "$B2_HEAD")" s16 "$TMPROOT/b2t16" "a 'Concerns:' line"
+b2 "B2 Concerns, then another field -> prod"    2 "$(printf '%s\nConcerns:\n- PR: none' "$B2_HEAD")" s17 "$TMPROOT/b2t17" "a 'Concerns:' line"
 b2 "B2 [done] is not a checklist state"    2 "$(printf -- '- [done] 1. X\nCommit: abc1234\nGate: GATE PASS abc1234\nConcerns: none')" s11 "$TMPROOT/b2t11" "CONTRACT VIOLATION"
 b2 "B2 empty final text -> prod"           2 "" s12 "$TMPROOT/b2t12" "End with the short report"
 expect "B2 the prod never says to run the gate" 0 "$(grep -c 'run-gate' "$TMPROOT/b2.err")"
@@ -12020,7 +12041,7 @@ b2 "B2 loop guard: stop 1 prods"           2 "$B2_PART" loop "$TMPROOT/b2loop" "
 b2 "B2 loop guard: stop 2 lets through"    0 "$B2_PART" loop "$TMPROOT/b2loop" "CONTRACT-ENFORCER"
 b2 "B2 loop guard: stop 3 lets through"    0 "$B2_PART" loop "$TMPROOT/b2loop" "CONTRACT-ENFORCER"
 else
-skip "v4.5.0 B2 short-form contract" "no node on this host" 17
+skip "v4.5.0 B2 short-form contract" "no node on this host" 22
 fi
 # ---- end v4.5.0 B2
 
@@ -16673,6 +16694,9 @@ gn_hooked() { gn_payload "$1" '/goal win' | env -u CCT_CODEX_LAUNCHER CLAUDE_PRO
 GN_KIT=$(gn_repo gn-kit plan-files); mkdir -p "$GN_KIT/.claude"; printf '{}\n' > "$GN_KIT/.claude/template-manifest.json"
 expect "goal-note: run-hook, toolkit project: the note" UserPromptSubmit "$(jfield "$(gn_hooked "$GN_KIT")" hookSpecificOutput.hookEventName)"
 expect "goal-note: run-hook, other project: nothing" "" "$(gn_hooked "$GN_FILE")"
+# v7.7.0 (B-52): this repository has no template manifest, so its own registration has to run the hook.
+GN_OUT=$(gn_payload "$ROOT" '/goal win' | CLAUDE_PROJECT_DIR="$ROOT" bash -c "$(rootcmd goal-note)" 2>/dev/null)
+expect "goal-note: this repository's own registration gives the note" yes "$(case $(gn_ctx) in *PROJECT_STATE.md*) echo yes ;; *) echo no ;; esac)"
 # ---- end v7.5.0 B-44 goal-note
 
 # ---- v7.0.0: sync-template's old-name warning (skills/sync-template/old-names.sh). It reports each pre-v7 part name that a

@@ -6017,6 +6017,52 @@ elif [ "${c91_n:-0}" -lt 50 ]; then ko "check 91: only ${c91_n:-0} documents rea
 elif [ -n "$c91_over" ]; then ko "check 91: lines over 400 bytes, split them into steps, a table or bullets: $c91_over find them with: LC_ALL=C awk 'length > 400 { print FNR }' <file>"
 else ok "check 91: $c91_n documents hold no more lines over 400 bytes than their number; controls fire"; fi
 
+# ---------------------------------------------------------------------------
+# Check 92 (v7.7.0, B-52): the plugin's project hooks run only beside a template manifest. This repository has none and
+# registers them itself, so a new one is silent here until somebody notices: v7.4.0's review record and v7.5.0's goal
+# note were. Every project hook is registered in .claude/settings.json, or left out below with its reason.
+# Controls: a missing registration, a hook that is both, a name that is no project hook and a line without a reason.
+# ---------------------------------------------------------------------------
+echo
+note "Check 92: every project hook of the plugin is registered in this repository or left out with a reason"
+C92_OUT='
+agent-result-notes its event comes before a background agent reports, so it has never fired (self-review 2026-12-27, item 8)
+backlog-finish finishes open-brain items only; the backlog here is PROJECT_STATE.md
+deny-claude-md-writes guards a CLAUDE.md that the next sync overwrites; this repository has no sync
+enforce-delegation the main session edits the hooks here itself
+now-brief backlog-brief and order-brief run here after a compaction too
+'
+c92_eval() { # <settings.json> <left out: "name reason" lines> -> one line per fault, then "HOOKS <number>"
+  c92_all=$(grep 'cls=project;' hooks/lib/hook-class.sh | sed 's/).*//' | tr '|' '\n' | tr -d ' ')
+  for c92_h in $c92_all; do
+    c92_reg=0; grep -qF "}/hooks/$c92_h.sh" "$1" && c92_reg=1
+    c92_left=0; printf '%s\n' "$2" | grep -q "^$c92_h [^ ]" && c92_left=1
+    case $c92_reg$c92_left in 00) echo "$c92_h is neither registered nor left out with a reason" ;; 11) echo "$c92_h is registered and left out" ;; esac
+  done
+  printf '%s\n' "$2" | while read -r c92_h c92_why; do
+    [ -z "$c92_h" ] || printf '%s\n' "$c92_all" | grep -qx "$c92_h" || echo "$c92_h is no project hook"
+  done
+  echo "HOOKS $(printf '%s\n' "$c92_all" | grep -c .)"
+}
+c92_tmp=$(mktemp -d); c92_bad=""
+grep -v 'hooks/goal-note\.sh' .claude/settings.json > "$c92_tmp/s.json"
+c92_ctl() { c92_eval "$1" "$2" | grep -qx "$3" || c92_bad="$c92_bad [$3]"; } # <settings.json> <left out> <the fault it must name>
+c92_ctl "$c92_tmp/s.json" "$C92_OUT" "goal-note is neither registered nor left out with a reason"
+c92_ctl .claude/settings.json "$C92_OUT
+goal-note control" "goal-note is registered and left out"
+c92_ctl .claude/settings.json "$C92_OUT
+no-such-hook control" "no-such-hook is no project hook"
+c92_ctl "$c92_tmp/s.json" "$C92_OUT
+goal-note" "goal-note is neither registered nor left out with a reason"
+rm -rf "$c92_tmp"
+c92_out=$(c92_eval .claude/settings.json "$C92_OUT")
+c92_n=$(printf '%s\n' "$c92_out" | sed -n 's/^HOOKS //p')
+c92_why=$(printf '%s\n' "$c92_out" | grep -v '^HOOKS ' | tr '\n' ';')
+if [ -n "$c92_bad" ]; then ko "check 92: CONTROL failed:$c92_bad"
+elif [ "${c92_n:-0}" -lt 12 ]; then ko "check 92: only ${c92_n:-0} project hooks read from hooks/lib/hook-class.sh, expected at least 12"
+elif [ -n "$c92_why" ]; then ko "check 92: $c92_why register it in .claude/settings.json and in $C71_FIXTURE, or add it to C92_OUT with the reason"
+else ok "check 92: $c92_n project hooks, each registered here or left out with a reason; controls fire"; fi
+
 
 # ---------------------------------------------------------------------------
 echo
