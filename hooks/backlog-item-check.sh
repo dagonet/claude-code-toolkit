@@ -17,6 +17,11 @@
 #   repository come from tool_input.pullNumber/owner/repo. The auto-merge tools and every merge through the gh command
 #   are refused: the one way for an agent is the GitHub MCP tool merge_pull_request.
 #
+# THE DOCS ANSWER (v7.6.0), creations only, every mode: when <base>...HEAD changes no document (README*, docs/, *.md
+#   except PROJECT_STATE.md) and more than PROJECT_STATE.md, the PR body needs a line `Docs: none, <reason>` (two words
+#   or more; not in a quote, code or a comment). A refusal of the item check names a missing line too.
+#   ISSUE MODE compares only when the line is missing, so it then needs the PR's own checkout, pushed.
+#
 # MODE is `Task source` in the repo root's PROJECT_CONTEXT.md, read by hooks/lib/backlog.sh: exactly `plan-files` = file
 #   mode, `github-issues` = issue mode, `open-brain` = brain mode, anything else or missing = refuse.
 # ISSUE MODE: the PR body holds a closing keyword plus `#<n>` (close/closes/closed, fix/fixes/fixed,
@@ -116,8 +121,10 @@ JSON_PARSER=$_np_jp
 command -v gc_current_branch >/dev/null 2>&1 || { echo "BLOCKED: backlog-item-check: $lib is present but corrupt (gc_current_branch undefined) -- refusing" >&2; exit 2; }
 
 # bic_refuse <text>: the one refusal shape. exit 2, stderr starts with the hook name, the text names the fix.
+# BIC_DOCS holds the missing docs line of a create (see bic_docs_check), so that one refusal names both.
+BIC_DOCS=""
 bic_refuse() {
-  printf 'BLOCKED: backlog-item-check: %s\n' "$1" >&2
+  printf 'BLOCKED: backlog-item-check: %s%s\n' "$1" "${BIC_DOCS:+ Also: $BIC_DOCS}" >&2
   exit 2
 }
 
@@ -256,6 +263,54 @@ bic_body_ok() {
 }
 
 
+# bic_docs_line <body>: 0 when the body has a line `Docs: none, <reason>` of two words or more. Fenced code and HTML
+# comments are dropped first; a quote, inline code and an indented block fail the line's own start.
+bic_docs_line() {
+  printf '%s\n' "$1" | tr -d '\r' | LC_ALL=C awk '
+    fence != "" { s = $0; sub(/^ ? ? ?/, "", s); if (index(s, fence) == 1 && s ~ /^(````*|~~~~*)[ \t]*$/) fence = ""; next }
+    com { i = index($0, "-->"); if (!i) next; $0 = "x" substr($0, i + 3); com = 0 }   # "x": not at a line start
+    /^ ? ? ?(```[^`]*$|~~~)/ { match($0, /(````*|~~~~*)/); fence = substr($0, RSTART, RLENGTH); next }
+    { while (i = index($0, "<!--")) {
+        rest = substr($0, i + 4); j = index(rest, "-->")
+        if (!j) { $0 = substr($0, 1, i - 1); com = 1; break }
+        $0 = substr($0, 1, i - 1) substr(rest, j + 3) }
+      print }' |
+    LC_ALL=C grep -Eq '^ {0,3}[Dd][Oo][Cc][Ss]:[[:space:]]*[Nn][Oo][Nn][Ee][[:space:]]*,[[:space:]]*[^[:space:]]*[[:alnum:]][^[:space:]]*[[:space:]]+[^[:space:]]*[[:alnum:]]'
+}
+
+# bic_docs_check <body>: a create, after bic_refs. Sets BIC_DOCS when the diff needs a docs line and the body has none.
+# --no-renames: a moved or deleted document counts as a change.
+bic_docs_check() {
+  local names
+  bic_docs_line "$1" && return 0
+  names=$(git -C "$CWD" -c core.quotepath=false diff --no-renames --name-only "$BIC_BASE_REF...HEAD" 2>/dev/null) ||
+    bic_refuse "cannot list the changed files of HEAD against $BIC_BASE_REF: run from the PR's own checkout."
+  [ "$names" != PROJECT_STATE.md ] || return 0
+  printf '%s\n' "$names" | grep -vx 'PROJECT_STATE.md' | grep -qE '(^|/)README[^/]*$|(^|/)docs/|\.md$' && return 0
+  BIC_DOCS="this PR changes no document (README*, docs/, *.md other than PROJECT_STATE.md): update the document it affects, or give the PR body a line of its own \`Docs: none, <reason>\`, the reason two words or more, for example \`Docs: none, tests only\` (not in a quote, code block or comment)."
+}
+
+# bic_docs_done: the item check has passed, so a missing docs line is now the refusal.
+bic_docs_done() {
+  [ -n "$BIC_DOCS" ] || return 0
+  local BIC_MSG=$BIC_DOCS
+  BIC_DOCS=""
+  bic_refuse "$BIC_MSG"
+}
+
+# bic_issue_create <base> <head> <body>: issue mode. The body answers the item check by itself; the docs answer needs
+# the local comparison only without its line. An item refusal is never hidden by a comparison that cannot be made.
+bic_issue_create() {
+  local item=""
+  bic_body_ok "$3" || item=1   # BIC_MSG keeps its text
+  if ! bic_docs_line "$3" && { [ -z "$item" ] || (bic_refs create "$1" "$2") 2>/dev/null; }; then
+    bic_refs create "$1" "$2"
+    bic_docs_check "$3"
+  fi
+  [ -z "$item" ] || bic_refuse "$BIC_MSG"
+  bic_docs_done
+}
+
 # bic_issue_merge: issue mode, after bic_consent. MC_CLOSES holds the issues of this repository that GitHub closes with
 # the merge, MC_BODY the body GitHub has. An unreadable issue may be the goal, so it refuses.
 bic_issue_merge() {
@@ -326,13 +381,15 @@ bic_consent() {
 bic_judge() {
   [ "$1" != merge ] || bic_consent
   if [ "$BIC_MODE" = issue ]; then
-    if [ "$1" = merge ]; then bic_issue_merge; else bic_body_ok "$4" || bic_refuse "$BIC_MSG"; fi
+    if [ "$1" = merge ]; then bic_issue_merge; else bic_issue_create "$2" "$3" "$4"; fi
     return 0
   fi
   bic_refs "$1" "$2" "$3"
   [ "$1" != merge ] || BIC_BASE_REF=$MC_TRUNK   # a stale origin/<trunk> would count another pull request's item as this one's
-  if [ "$BIC_MODE" = brain ]; then bic_brain "$1"; return 0; fi
-  bic_file_ok || bic_refuse "$BIC_MSG"
+  [ "$1" != create ] || bic_docs_check "$4"
+  if [ "$BIC_MODE" = brain ]; then bic_brain "$1"
+  else bic_file_ok || bic_refuse "$BIC_MSG"; fi
+  bic_docs_done
 }
 
 # bic_plain <segments>: Step B. Succeeds only for the ONE plain shape: exactly one segment, the literal words
@@ -491,7 +548,7 @@ if [ "$bic_op" = shell ]; then
   case $bic_bfile in *[\$\`\*\?\[]*|\~*) bic_refuse "the body file '$bic_bfile' holds a \$, a backtick, a glob character or a leading ~, so this check cannot tell which file it is: use --body-file <plain path>." ;; esac
   case $bic_bfile in /*|[A-Za-z]:[/\\]*) ;; *) bic_bfile="$CWD/$bic_bfile" ;; esac
   [ -f "$bic_bfile" ] && [ -r "$bic_bfile" ] || bic_refuse "cannot read the body file '$bic_bfile': write the PR body to a file and pass its path to --body-file."
-  [ "$BIC_MODE" = issue ] && bic_body=$(head -c 65536 "$bic_bfile")
+  bic_body=$(head -c 65536 "$bic_bfile")
   bic_judge create "$BIC_BASE" "$BIC_HEAD" "$bic_body"
   exit 0
 fi

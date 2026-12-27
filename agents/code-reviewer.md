@@ -49,6 +49,10 @@ Review all code changes for:
 - Integration tests use proper fixtures and cleanup
 - Deleted or weakened tests — any removed/replaced assertion must be justified against the OLD contract it guarded; flag test edits that mirror the implementation change (a test rewritten to affirm the new behavior hides the regression it guarded)
 
+### Documents and Unused Code
+- The docs answer is true: the changed documents describe the change. A `Docs: none, <reason>` line in the PR text is a claim; if the change makes a document wrong or incomplete, report a `warning`.
+- Code that nothing refers to after the change (search for its names): list it as a `warning`. Rarely used is not unused.
+
 ## Findings Output — Summary mode by default
 
 When presenting review findings to the user **in conversation**, default to **summary mode**. Per finding, list:

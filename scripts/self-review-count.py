@@ -78,7 +78,7 @@ NOTE_KINDS = ('helped', 'recurring_failure', 'rule_unused')
 # the hook's name) that the result holds, else `other`.
 BACKLOG_HOOK = 'backlog-item-check'
 BACKLOG_MODES = ('file', 'issue', 'brain', OTHER)
-BACKLOG_REASONS = ('no-item', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
+BACKLOG_REASONS = ('no-item', 'no-docs', 'body-unreadable', 'no-subsections', 'wrong-checkout', 'not-pushed', 'no-base', 'mode',
                    'title', 'command-shape', 'payload', 'missing-lib', 'no-consent', 'auto-merge', 'origin-unread',
                    'stale-branch', 'no-gate', 'no-review', 'ask-path', 'expected-head', 'item-unknown', 'item-done', 'item-goal',
                    'unread', OTHER)
@@ -122,6 +122,7 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('this merge would close issue', 'issue', 'item-goal'),
     ('the PR body names no item', 'issue', 'no-item'),
     ('with the subsections ### Untriaged', 'file', 'no-subsections'),
+    ('cannot list the changed files', OTHER, 'wrong-checkout'),
     ('cannot read the body file', OTHER, 'body-unreadable'),
     ('the body of this gh pr create cannot be read', OTHER, 'body-unreadable'),
     ('this check cannot tell which file it is', OTHER, 'body-unreadable'),
@@ -149,6 +150,8 @@ BACKLOG_REFUSALS = (  # (substring of the hook's refusal text, mode, reason); th
     ('is not one this guard knows', OTHER, 'payload'),
     ('missing -- run /cct:sync-template', OTHER, 'missing-lib'),
     ('is present but corrupt', OTHER, 'missing-lib'),
+    # last: a refusal that names an item fault and the docs line counts as the item's
+    ('this PR changes no document', OTHER, 'no-docs'),
 )
 # Hang shapes (hooks/deny-hang-shapes.sh prints one fixed text per shape). `hang_shape_refusals` keys are from HANG_REASONS.
 HANG_HOOK = 'deny-hang-shapes'
@@ -163,7 +166,7 @@ MACHINE_LOAD = 'machine-load'
 MACHINE_LOAD_NEEDLE = 'System under resource pressure'
 # The refusal texts the REAL hooks print, read by the self-test (a `dh_refuse "..."` / `bic_refuse "..."` call, a BIC_MSG= / BIC_FIX= text).
 DH_REFUSE_RE = re.compile(r'\bdh_refuse "((?:[^"\\]|\\.)*)"')
-BIC_REFUSE_RE = re.compile(r'\bbic_refuse "(?!\$\w+")((?:[^"\\]|\\.)*)"|\bBIC_(?:MSG|FIX)="((?:[^"\\]|\\.)*)"'
+BIC_REFUSE_RE = re.compile(r'\bbic_refuse "(?!\$\w+")((?:[^"\\]|\\.)*)"|\bBIC_(?:MSG|FIX|DOCS)="((?:[^"\\]|\\.)*)"'
                            r'|echo "BLOCKED: backlog-item-check: ((?:[^"\\]|\\.)*)"')
 BIC_REFUSE_VAR_RE = re.compile(r'\bbic_refuse "\$(\w+)"')  # a whole-variable argument, which BIC_REFUSE_RE skips
 MC_MSG_RE = re.compile(r'\bMC_MSG="((?:[^"\\]|\\.)+)"')  # mc_judge's texts: the hook refuses with "$MC_MSG"
@@ -1513,6 +1516,11 @@ def self_test():
             ("base 'x' is not a branch name (no revision expressions such as ~ or @{}): pass --base <branch>.", 'other/no-base'),
             ('cannot read the diff of HEAD against refs/remotes/origin/main: run from the PR\'s own checkout.', 'file/wrong-checkout'),
             ('cannot read the commits of refs/remotes/origin/main..HEAD: run from the PR\'s own checkout.', 'file/wrong-checkout'),
+            ('this PR changes no document (README*, docs/)', 'other/no-docs'),
+            ('this PR moves no backlog item. Also: this PR changes no document', 'file/no-item'),
+            ('x has no `## Backlog` with the subsections ### Untriaged. Also: this PR changes no document', 'file/no-subsections'),
+            ('cannot read the commits of x..HEAD. Also: this PR changes no document', 'file/wrong-checkout'),
+            ('cannot list the changed files of HEAD against refs/remotes/origin/main.', 'other/wrong-checkout'),
             ('/x is not inside a git checkout: run from the PR\'s own checkout.', 'other/wrong-checkout'),
             ("the body of this gh pr create cannot be read from the command (--body, -b)", 'other/body-unreadable'),
             ("the body file '/x' holds a $, a backtick, a glob character or a leading ~, so this check cannot tell which file it is: use a plain path.",

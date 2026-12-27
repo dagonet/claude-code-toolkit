@@ -14246,7 +14246,12 @@ bic_mk() { # <name> <Task source line value|-> <full|bare> <originhead|noorigin>
   git -C "$r" checkout -q -b feat >/dev/null 2>&1
   printf '%s\n' "$r"
 }
-bic_commit() { # <repo> <message> -- commits the working tree on top (adds work.txt, so the diff is not PROJECT_STATE.md-only)
+bic_commit() { # <repo> <message> -- commits the working tree on top (adds work.txt, so the diff is not PROJECT_STATE.md-only,
+  # and notes.md, so the docs answer is not asked for; bic_code commits without a document)
+  printf 'note\n' >> "$1/notes.md"
+  bic_code "$1" "$2"
+}
+bic_code() { # <repo> <message> -- like bic_commit, without a document
   printf 'work\n' >> "$1/work.txt"
   git -C "$1" add -A >/dev/null 2>&1
   printf '%b' "$2" > "$TMPROOT/bic-msg.txt"
@@ -14378,6 +14383,72 @@ BIC_R=$(bic_mk bic-nl "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: work\n\nItem: none\n\nSigned-off-by: T <t@t.t>\n'; bic_push "$BIC_R"
 check_msg "backlog-item-check: Item: none outside the last paragraph is not a trailer: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main -)" '### Done'
 
+# ---- v7.6.0: the docs answer. A creation whose diff changes no document needs a line `Docs: none, <reason>`.
+BIC_DR=$(bic_mk bic-docs "\`plan-files\`" full originhead)
+bic_code "$BIC_DR" "$BIC_TRAILER"; bic_push "$BIC_DR"
+bic_docs() { bic_create "$BIC_DR" feat main "$1"; }   # <body|->
+check_msg "backlog-item-check: docs: code only, no body: refused" "$BIC_HOOK" 2 "$(bic_docs -)" 'changes no document'
+for bic_t in 'Docs: none, tests only' 'DOCS: None, tests only' '  docs:   none , internal refactor'; do
+  check_nomsg "backlog-item-check: docs: the line passes: $bic_t" "$BIC_HOOK" 0 "$(bic_docs "$bic_t")" "BLOCKED"
+done
+check_nomsg "backlog-item-check: docs: a CRLF body" "$BIC_HOOK" 0 "$(bic_docs $'summary\n\nDocs: none, tests only\n' | sed 's/\\n/\\r\\n/g')" "BLOCKED"
+check_nomsg "backlog-item-check: docs: after a closed comment and a closed code block" "$BIC_HOOK" 0 "$(bic_docs $'<!-- a\nnote -->\n```sh\nmake\n```\nDocs: none, tests only')" "BLOCKED"
+for bic_t in 'Docs: none' 'Docs: none, tests' 'Docs: none,' $'Docs: none,\ntests only' 'Docs: none, <!-- two words -->' \
+  '> Docs: none, tests only' '"Docs: none, tests only"' '`Docs: none, tests only`' '    Docs: none, tests only' 'see Docs: none, tests only' \
+  $'```\nDocs: none, tests only\n```' $'~~~~\n~~~\nDocs: none, tests only\n~~~~' $'<!--\nDocs: none, tests only\n-->'; do
+  check_msg "backlog-item-check: docs: does not count: $bic_t" "$BIC_HOOK" 2 "$(bic_docs "$bic_t")" 'for example `Docs: none, tests only`'
+done
+check_msg "codex: backlog-item-check create without the docs line refused" "$BIC_HOOK" 2 "$(cxj "$(bic_docs -)")" 'changes no document'
+printf 'summary\n' > "$TMPROOT/bic-docs-no.md"; printf 'summary\r\n\r\nDocs: none, tests only\r\n' > "$TMPROOT/bic-docs-yes.md"
+check_msg "backlog-item-check: docs: gh form, body file without the line: refused" "$BIC_HOOK" 2 "$(mkjson Bash "gh pr create --base main --title t --body-file $TMPROOT/bic-docs-no.md" "$BIC_DR")" 'changes no document'
+check_nomsg "backlog-item-check: docs: gh form, body file with the line: allowed" "$BIC_HOOK" 0 "$(mkjson Bash "gh pr create --base main --title t --body-file $TMPROOT/bic-docs-yes.md" "$BIC_DR")" "BLOCKED"
+mc_ready "$BIC_DR"
+check_nomsg "backlog-item-check: docs: a merge asks for no docs line" "$BIC_HOOK" 0 "$(mkjson_mcp mcp__MCP_DOCKER__merge_pull_request "$BIC_DR")" "BLOCKED"
+
+# both missing: one refusal names both
+BIC_DR=$(bic_mk bic-docs2 "\`plan-files\`" full originhead)
+bic_code "$BIC_DR" 'feat: work\n'; bic_push "$BIC_DR"
+check_msg "backlog-item-check: docs: no item and no docs line: the item is named" "$BIC_HOOK" 2 "$(bic_docs -)" '### Done'
+check_msg "backlog-item-check: docs: no item and no docs line: the docs line is named too" "$BIC_HOOK" 2 "$(bic_docs -)" 'Docs: none, <reason>'
+check_msg "backlog-item-check: docs: the docs line does not replace the item" "$BIC_HOOK" 2 "$(bic_docs 'Docs: none, tests only')" '### Done'
+check_nomsg "backlog-item-check: docs: with the docs line the refusal names the item only" "$BIC_HOOK" 2 "$(bic_docs 'Docs: none, tests only')" 'changes no document'
+
+# what is a document: one commit on a fresh branch per path
+BIC_DR=$(bic_mk bic-docs3 "\`plan-files\`" full originhead)
+mkdir -p "$BIC_DR/docs" "$BIC_DR/sub/docs" "$BIC_DR/src"
+printf 'old\n' > "$BIC_DR/docs/old.txt"; printf 'keep\n' > "$BIC_DR/docs/move.txt"
+git -C "$BIC_DR" add -A >/dev/null 2>&1; git -C "$BIC_DR" commit -q -m docs >/dev/null 2>&1
+git -C "$BIC_DR" update-ref refs/remotes/origin/main HEAD
+BIC_DBASE=$(git -C "$BIC_DR" rev-parse HEAD)
+bic_path() { # <sh command run in the repo> -- the branch holds exactly this change plus a code file
+  git -C "$BIC_DR" reset -q --hard "$BIC_DBASE"; mkdir -p "$BIC_DR/docs" "$BIC_DR/sub/docs" "$BIC_DR/src"; ( cd "$BIC_DR" && eval "$1" ); bic_code "$BIC_DR" "$BIC_TRAILER"; bic_push "$BIC_DR"
+}
+for bic_t in 'echo x > README' 'echo x > src/README.rst' 'echo x > docs/x.txt' 'echo x > sub/docs/x' 'echo x > src/x.md' \
+  'rm docs/old.txt' 'mv docs/move.txt src/move.txt'; do
+  bic_path "$bic_t"
+  check_nomsg "backlog-item-check: docs: a document changed, no line needed: $bic_t" "$BIC_HOOK" 0 "$(bic_docs -)" "BLOCKED"
+done
+check_nomsg "backlog-item-check: docs: documents and a line: fine" "$BIC_HOOK" 0 "$(bic_docs 'Docs: none, tests only')" "BLOCKED"
+for bic_t in 'echo x >> PROJECT_STATE.md' 'echo x > src/x.mdx' 'echo x > src/mydocs'; do
+  bic_path "$bic_t"
+  check_msg "backlog-item-check: docs: not a document: $bic_t" "$BIC_HOOK" 2 "$(bic_docs -)" 'changes no document'
+done
+
+# issue and brain mode
+BIC_DR=$(bic_mk bic-docs4 "\`github-issues\`" full originhead)
+check_nomsg "backlog-item-check: docs: issue mode, item and line need no local comparison" "$BIC_HOOK" 0 "$(bic_docs $'Fixes #1\nDocs: none, tests only')" "BLOCKED"
+check_msg "backlog-item-check: docs: issue mode, no line and nothing pushed: cannot judge, refused" "$BIC_HOOK" 2 "$(bic_docs 'Fixes #1')" 'push first'
+bic_code "$BIC_DR" 'feat: work\n'; bic_push "$BIC_DR"
+check_msg "backlog-item-check: docs: issue mode, code only: refused" "$BIC_HOOK" 2 "$(bic_docs 'Fixes #1')" 'changes no document'
+check_msg "backlog-item-check: docs: issue mode, both missing: the item is named" "$BIC_HOOK" 2 "$(bic_docs -)" 'the PR body names no item'
+check_msg "backlog-item-check: docs: issue mode, both missing: the docs line is named too" "$BIC_HOOK" 2 "$(bic_docs -)" 'changes no document'
+bic_commit "$BIC_DR" 'docs: note\n'; bic_push "$BIC_DR"
+check_nomsg "backlog-item-check: docs: issue mode, a document changed" "$BIC_HOOK" 0 "$(bic_docs 'Fixes #1')" "BLOCKED"
+BIC_DR=$(bic_mk bic-docs5 '`open-brain`' full originhead)
+bic_code "$BIC_DR" "$BIC_TRAILER"; bic_push "$BIC_DR"
+check_msg "backlog-item-check: docs: open-brain mode, code only: refused" "$BIC_HOOK" 2 "$(bic_docs -)" 'changes no document'
+check_nomsg "backlog-item-check: docs: open-brain mode, with the line: allowed" "$BIC_HOOK" 0 "$(bic_docs 'Docs: none, tests only')" "BLOCKED"
+
 # merge second line (file mode only)
 BIC_R=$(bic_mk bic-mg "\`plan-files\`" full originhead)
 bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
@@ -14398,6 +14469,7 @@ check_msg "codex: backlog-item-check mcp__github_tools (Codex's spelling) auto-m
 
 # issue mode
 BIC_R=$(bic_mk bic-is "github-issues" bare originhead)
+bic_commit "$BIC_R" 'docs: work\n'; bic_push "$BIC_R"   # pushed, a document changed: the docs answer is not asked
 check_nomsg "backlog-item-check: issue mode, Fixes #12: allowed" "$BIC_HOOK" 0 "$(bic_create "$BIC_R" feat main 'Fixes #12')" "BLOCKED"
 check_nomsg "backlog-item-check: issue mode, lowercase closes #5 on a later line: allowed" "$BIC_HOOK" 0 "$(bic_create "$BIC_R" feat main 'summary
 
@@ -14420,6 +14492,7 @@ check_msg "backlog-item-check: Task source jira: refused" "$BIC_HOOK" 2 "$(bic_c
 BIC_R=$(bic_mk bic-mx "\`plan-files\` and more" full originhead)
 check_msg "backlog-item-check: Task source with trailing words: refused" "$BIC_HOOK" 2 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "Task source"
 BIC_R=$(bic_mk bic-mb "github-issues  " bare originhead)
+bic_commit "$BIC_R" 'docs: work\n'; bic_push "$BIC_R"   # pushed, a document changed: the docs answer is not asked
 check_nomsg "backlog-item-check: Task source without backticks, trailing spaces: issue mode" "$BIC_HOOK" 0 "$(bic_create "$BIC_R" feat main 'Fixes #1')" "BLOCKED"
 BIC_R=$(bic_mk bic-ob '`open-brain`' full originhead)
 bic_commit "$BIC_R" 'feat: work\n'; bic_push "$BIC_R"
@@ -14669,6 +14742,7 @@ check_msg "backlog-item-check: a truncated payload is refused with the hook's ow
 
 # issue mode: the body comes ONLY from --body-file / -F, read by the hook
 BIC_IS=$(bic_mk bic-gis "github-issues" bare originhead)
+bic_commit "$BIC_IS" 'docs: work\n'; bic_push "$BIC_IS"   # pushed, a document changed: the docs answer is not asked
 check_nomsg "backlog-item-check: issue mode, --body-file with Closes #4: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_IS" "gh pr create --base main --title t --body-file $BIC_BF")" "BLOCKED"
 check_nomsg "backlog-item-check: issue mode, -F with Closes #4: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_IS" "gh pr create --title t -F $BIC_BF")" "BLOCKED"
 check_nomsg "backlog-item-check: issue mode, --body-file=<path>: allowed" "$BIC_HOOK" 0 "$(bic_sh "$BIC_IS" "gh pr create --body-file=$BIC_BF")" "BLOCKED"
