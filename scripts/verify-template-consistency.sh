@@ -5929,6 +5929,97 @@ elif [ -n "$c90_probs" ]; then ko "check 90: Codex coverage is incomplete: $c90_
 else ok "check 90: all $c90_n registered hook scripts have one line in codex-guards.txt; every applies script has a codex: assertion row in test-hooks.sh; controls fire on broken labels, a deleted line and a stale line"
 fi
 
+# ---------------------------------------------------------------------------
+# Check 91 (v7.7.0): no walls of text. A paragraph, bullet or table row is one line, so a line over 400 bytes is one
+# that nobody reads. Every tracked *.md counts, except the records of the past: docs/plans/, docs/self-review/,
+# docs/history.md and CHANGELOG.md. The number per file may only go down; a file that is not listed has 0.
+# Too long? Split it into steps, a table or bullets. Never raise a number and never add a line here.
+# Controls: 400 passes, 401 is flagged; at the number passes, one more is flagged; the excluded paths are not read.
+# ---------------------------------------------------------------------------
+echo
+note "Check 91: documents hold no more lines over 400 characters than their fixed number (0 for a file not listed)"
+C91_CAPS='
+7 .claude/skills/self-review/SKILL.md
+6 AGENTS.md
+7 CLAUDE.md
+1 CONTRIBUTING.md
+1 PROJECT_CONTEXT.md
+7 PROJECT_STATE.md
+1 README.md
+2 agents/coder.md
+4 docs/getting-started.md
+6 docs/plugin-migration-windows.md
+1 docs/setup.md
+60 docs/template-sync.md
+11 docs/templates.md
+20 docs/verification.md
+6 mcp-servers/HOWTO.md
+4 plugins/cct-jev/skills/jev/SKILL.md
+2 plugins/dotnet-tools/agents/dotnet-coder.md
+2 plugins/java-tools/agents/java-coder.md
+2 plugins/python-tools/agents/python-coder.md
+2 plugins/rust-tools/agents/rust-coder.md
+1 scripts/fixtures/b3-placement/base.md
+2 scripts/fixtures/b3-placement/merged.md
+1 scripts/fixtures/b3-placement/project.md
+2 scripts/fixtures/b3-placement/spliced-negative-control.md
+2 scripts/fixtures/b3-placement/template.md
+1 skills/sprint/SKILL.md
+232 skills/sync-template/SKILL.md
+1 templates/dotnet-maui/.claude/project-instructions.md
+3 templates/dotnet-maui/PROJECT_CONTEXT.md
+1 templates/dotnet/.claude/project-instructions.md
+3 templates/dotnet/PROJECT_CONTEXT.md
+1 templates/general/.claude/project-instructions.md
+3 templates/general/PROJECT_CONTEXT.md
+1 templates/java/.claude/project-instructions.md
+3 templates/java/PROJECT_CONTEXT.md
+1 templates/python/.claude/project-instructions.md
+3 templates/python/PROJECT_CONTEXT.md
+1 templates/rust-tauri/.claude/project-instructions.md
+3 templates/rust-tauri/PROJECT_CONTEXT.md
+1 user-level-reference/CLAUDE.md
+6 user-level-reference/README.md
+23 user-level-reference/settings-reference.md
+'
+c91_eval() { # <root> <caps: "number path" pairs>; paths on stdin -> "OVER|UNDER <path> <count> <cap>" lines, then "FILES <read>"
+  ( cd "$1" && grep '\.md$' | grep -vE '^(docs/plans/|docs/self-review/|docs/history\.md$|CHANGELOG\.md$)' \
+      | while IFS= read -r f; do [ -s "$f" ] && printf '%s\0' "$f"; done \
+      | C91_IN=$(printf '%s' "$2" | tr '\n' ' ') LC_ALL=C xargs -0 awk '
+          BEGIN { n = split(ENVIRON["C91_IN"], a, " "); for (i = 1; i < n; i += 2) cap[a[i + 1]] = a[i] }
+          FNR == 1 { files++ }
+          length($0) > 400 { long[FILENAME]++ }
+          END { for (f in long) if (long[f] > cap[f] + 0) print "OVER", f, long[f], cap[f] + 0
+                for (f in cap) if (long[f] + 0 < cap[f]) print "UNDER", f, long[f] + 0, cap[f]
+                print "FILES", files + 0 }' )
+}
+c91_tmp=$(mktemp -d); c91_why=""
+c91_l400=$(printf '%400s' '' | tr ' ' x)
+mkdir -p "$c91_tmp/docs/plans" "$c91_tmp/docs/self-review"
+c91_ctl() { # <file> <caps> <want: OVER lines> <label> <text>
+  printf '%s\n' "$5" > "$c91_tmp/$1"
+  [ "$(printf '%s\n' "$1" | c91_eval "$c91_tmp" "$2" | grep -c '^OVER')" = "$3" ] || c91_why="$c91_why [$4]"
+}
+c91_l401=${c91_l400}x; c91_two="$c91_l401
+$c91_l401"
+c91_ctl a.md '' 0 "a line of 400 was flagged" "$c91_l400"
+c91_ctl a.md '' 1 "a line of 401 in a file without a number passed" "$c91_l401"
+c91_ctl a.md '2 a.md' 0 "a file at its number was flagged" "$c91_two"
+c91_ctl a.md '1 a.md' 1 "one line over the number passed" "$c91_two"
+for c91_f in docs/plans/p.md docs/self-review/r.md docs/history.md CHANGELOG.md; do
+  c91_ctl "$c91_f" '' 0 "$c91_f was read" "$c91_l401"
+done
+rm -rf "$c91_tmp"
+c91_out=$(git ls-files -- '*.md' | c91_eval . "$C91_CAPS")
+c91_n=$(printf '%s\n' "$c91_out" | sed -n 's/^FILES //p')
+c91_over=$(printf '%s\n' "$c91_out" | sed -n 's/^OVER \(.*\) \([0-9]*\) \([0-9]*\)$/\1 has \2, at most \3;/p' | tr '\n' ' ')
+c91_under=$(printf '%s\n' "$c91_out" | sed -n 's/^UNDER \(.*\) \([0-9]*\) \([0-9]*\)$/\1 to \2,/p' | tr '\n' ' ')
+[ -z "$c91_under" ] || note "check 91: these numbers can go down: $c91_under"
+if [ -n "$c91_why" ]; then ko "check 91: CONTROL failed:$c91_why"
+elif [ "${c91_n:-0}" -lt 50 ]; then ko "check 91: only ${c91_n:-0} documents read, expected at least 50"
+elif [ -n "$c91_over" ]; then ko "check 91: lines over 400 characters, split them into steps, a table or bullets: $c91_over"
+else ok "check 91: $c91_n documents hold no more lines over 400 characters than their number; controls fire"; fi
+
 
 # ---------------------------------------------------------------------------
 echo
