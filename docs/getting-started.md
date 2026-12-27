@@ -32,7 +32,7 @@ You have the whole agent team, the workflow and the gate. A permission for an MC
 ### 2. Recommended
 
 4. Install the GitHub CLI and sign in: `gh auth login`.
-5. Turn on the official **github** plugin and set `GITHUB_PERSONAL_ACCESS_TOKEN`.
+5. Turn on the official **github** plugin and set `GITHUB_PERSONAL_ACCESS_TOKEN`. The toolkit's own agents use Docker's gateway or `gh` instead ([why](../mcp-servers/HOWTO.md#official-github-plugin)).
 6. Install the plugin of your language, for example `/plugin install dotnet-tools@dagonet`. It brings a coder agent.
 7. Install the `superpowers` plugin. The rules name its skills, for example for debugging and for writing tests first.
 
@@ -51,7 +51,7 @@ You have the whole agent team, the workflow and the gate. A permission for an MC
 | Git | recent | |
 | `node` 18, `python3` 3.8 or `jq` 1.6, or later | one of them | the hooks read their input with it |
 | GitHub CLI `gh` | latest | pull requests and issues |
-| Bash, or PowerShell 5.1 | | the setup script |
+| Bash 4 with `node`, or PowerShell 5.1 | | the setup script. macOS ships Bash 3.2: install a newer one |
 
 - **Without any JSON reader** every shell command and file read is refused, in every repository.
 - **Without `node`** these hooks do nothing: `enforce-delegation`, `enforce-agent-contract`, and in optional plugins `read-size-gate`, `bash-output-guard`, `retro-ledger` and `retro-brief`. A native installation of Claude Code does not bring `node`.
@@ -78,7 +78,7 @@ All of them are optional. Builds, tests, `git` and `gh` run in the shell, and th
 | `template-sync-tools` | `/cct:sync-template` | `bash server/install.sh` or `server\install.ps1` in this repository, then an entry in `~/.claude.json` |
 | `github-tools`, `ollama-tools` | releases and workflows; local models | [plugins](../README.md#mcp-server-plugins), need `uv` |
 | `dotnet-tools`, `rust-tools`, `python-tools` | build and test results in short form | plugins; setup turns the first two on for the project |
-| `git-tools` | git as MCP tools | plugin. Its work passes by the git guards, so leave it out if in doubt |
+| `git-tools` | git as MCP tools | plugin. It bypasses the git guards, so leave it out if in doubt |
 | `windows-mcp` | tests of desktop apps | setup writes it for `dotnet-maui` and `rust-tauri`; needs `uvx` |
 | `sqlite` | looking into a database | setup writes it with `--sqlite-db-path` |
 | Context7, Playwright | documentation of libraries; a browser | plugins of Claude Code |

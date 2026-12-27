@@ -30,10 +30,10 @@ All three must be green before a commit counts as done:
 - **`test-hooks.sh` clears `RUN_GATE_ACTIVE`,** which `run-gate.sh` exports. Keep it so: the suite must give the same answer whoever starts it.
 - **Counts of tests and skips** stand only in the CHANGELOG.
 
-### Before a release
+### Around a release
 
-- **`bash scripts/test-hooks-parser-matrix.sh`**, also after a change in `hooks/lib/json.sh` or in a hook with a node program. It runs the suite with node, with python3 only and with jq only, and takes about 90 minutes, so it is not part of the gate. Never do these runs by hand. A restricted run without skips proves that the restriction did not work.
-- **`bash scripts/verify-user-level-drift.sh`** compares `~/.claude/` with the release. The reference leads, the live copy follows by the CHANGELOG's migration steps. **A release is not done until it reports 0 drift.**
+- **`bash scripts/test-hooks-parser-matrix.sh`**, also after a change in `hooks/lib/json.sh` or in a hook with a node program. It runs the suite with node, with python3 only and with jq only, and takes about 12 minutes with `TEST_HOOKS_JOBS=10` (alone about 90), so it is not part of the gate. Never do these runs by hand. A restricted run without skips proves that the restriction did not work.
+- **After the release, `bash scripts/verify-user-level-drift.sh`** compares `~/.claude/` with it. The reference leads, the live copy follows by the CHANGELOG's migration steps. **A release is not done until it reports 0 drift.**
 
 ### When a hook blocks its own repair
 

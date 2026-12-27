@@ -20,7 +20,7 @@ Does the setup work, and what does this refusal mean?
 2. **The plugin:** `/plugin` shows `cct@dagonet` as enabled, and the agents are named `cct:<name>`.
 3. **A skill:** `/cct:challenge` starts.
 4. **The MCP servers:** `claude mcp list` shows those you use as connected.
-5. **The gate:** ask Claude to run `cct-gate`. It ends with `GATE PASS <commit>`.
+5. **The gate:** ask Claude to let an agent run `cct-gate`; the main session may not. It ends with `GATE PASS <commit>`. `GATE SKIP` means that `**Gate**` in `PROJECT_CONTEXT.md` is empty or still a placeholder.
 6. **One small task from start to end:** the main session plans, starts one `cct:coder`, and reads its report.
 
 What the variants need in addition:
@@ -40,11 +40,15 @@ What the variants need in addition:
 | no `cct:` agents | they come from the plugin, not from the project | check `/plugin`. An agent file of the project stands beside them |
 | `CLAUDE.md` is not loaded | the session runs in another folder | start Claude Code where `CLAUDE.md` is |
 | MCP tools fail | the server is not registered or does not start | `claude mcp list`, then [`mcp-servers/HOWTO.md`](../mcp-servers/HOWTO.md) |
+| `BLOCKED: No gate artifact found` at a merge | the gate has not passed on this commit | let an agent run `cct-gate` on the head of the pull request, then merge |
+| `Gate artifact is stale` | commits came after the pass, or the checkout is another one | run the gate again there |
+| `Gate artifact expired` | the pass is too old, or the tools changed ([limits](template-sync.md#the-gate-artifact)) | run the gate again |
+| `DELEGATE: ...` | the main session tried to edit, build or test | it starts an agent for that. To do one thing yourself: [Switches](architecture.md#switches) |
 | a hook seems to do nothing | it may act only in a toolkit project | [Is a hook active in this project?](template-sync.md#is-a-hook-active-in-this-project) |
 
 ## Merge and pull on a protected branch
 
-What `gate-before-merge` does when the checkout is on `main` or another protected branch:
+What `gate-before-merge` does when the checkout is on `main` or another protected branch. It acts only in a project with a real `**Gate**` command; without one all of this is allowed:
 
 | Command | Answer |
 |---|---|
@@ -223,8 +227,9 @@ For people who change the toolkit.
 | `bash scripts/test-server.sh` | the sync server works. It needs `bash server/install.sh` once | the gate |
 | `bash scripts/test-hooks-parser-matrix.sh` | the hooks work with node, with python3 only and with jq only | before a release |
 | `bash scripts/plugin-smoke.sh` | real sessions with the plugin work, also without any optional plugin. It calls a model | before a release |
-| `bash scripts/verify-user-level-drift.sh` | your `~/.claude` equals the release: `CLAUDE.md`, plugin version, no leftovers of v4.x, every enabled plugin installed | after a release |
+| `bash scripts/verify-user-level-drift.sh` | your `~/.claude` equals the release: `CLAUDE.md`, `autoMode.environment`, plugin version, no leftovers of v4.x, every enabled plugin installed | after a release |
 
+- **Lines of your own** in `autoMode.environment` count as drift. That is expected if you want them.
 - **Drift right after a release is normal.** It says that this machine is not updated yet: follow the CHANGELOG entry, then run it again.
 - **Side by side:** `TEST_HOOKS_JOBS=10 bash scripts/test-hooks.sh`. Alone it runs one part after the other, in the gate as many as there are processors, at most 10, and on Windows always one.
 - **Parts:** a part sees the lines before `#@part 1` and its own. What two parts need belongs before `#@part 1`. After moving rows, compare the results with a run at `TEST_HOOKS_JOBS=1`.

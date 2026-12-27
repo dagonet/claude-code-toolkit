@@ -48,7 +48,7 @@ Entries for a server that you do not have do nothing. Servers for one project ar
 
 ### Auto mode
 
-`autoMode.environment` tells the classifier in plain sentences what is normal on your machine. `$defaults` keeps the built-in text, and your lines are added.
+`autoMode.environment` tells the classifier in plain sentences what is normal on your machine. `$defaults` keeps the built-in text, and your lines are added. `verify-user-level-drift.sh` reports lines of your own as drift.
 
 ```json
 "permissions": { "defaultMode": "auto" },
@@ -137,6 +137,7 @@ All hooks of the toolkit, with what they refuse, are listed in [`docs/architectu
 | `type`, `command` | `"command"` and the shell command |
 | `timeout` | seconds, 600 without it |
 | `async`, `asyncRewake` | runs in the background; the second wakes the model on exit 2 |
+| `onFailure` | `"block"`: a hook that crashes, cannot start or runs into its time limit refuses the call (Claude Code 2.1.295 and later) |
 | `if` | a filter on the arguments, such as `Edit(*.cs)`. Not for shell commands at user level: it also blocks harmless commands of several lines |
 
 ### Exit codes
@@ -145,9 +146,9 @@ All hooks of the toolkit, with what they refuse, are listed in [`docs/architectu
 |---|---|
 | 0 | the call goes on |
 | 2 | the call is refused; Claude reads what the hook wrote to stderr |
-| any other, also 127 for a missing script | an error is logged and **the call goes on** |
+| any other, also 127 for a missing script | an error is logged and **the call goes on**, unless the hook has `"onFailure": "block"` |
 
-So the plugin starts its hooks through `hooks/run-hook.sh`, which turns a missing safety hook into exit 2: [when a hook itself is broken](../docs/architecture.md#when-a-hook-itself-is-broken). Hooks also run in the mode `bypassPermissions`.
+So the plugin's safety hooks carry `"onFailure": "block"`, and its starters `hooks/dispatch.sh` and `hooks/run-hook.sh` turn a missing safety hook into exit 2: [when a hook itself is broken](../docs/architecture.md#when-a-hook-itself-is-broken). Hooks also run in the mode `bypassPermissions`.
 
 ### Events
 

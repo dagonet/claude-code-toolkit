@@ -42,7 +42,7 @@ Look at the preview, then run it without `--dry-run`. If Bash says "permission d
 
 | Variant | Flags | Without them |
 |---|---|---|
-| `general` | `--build-cmd`, `--test-cmd`, `--gate-cmd` | the commands stay open |
+| `general` | `--build-cmd`, `--test-cmd`, `--format-cmd`, `--lint-cmd`, `--gate-cmd` | the commands stay open |
 | `dotnet` | `--solution-file MyApi.sln` | the commands stay open |
 | `dotnet-maui` | `--solution-file MyApp.sln`, with a database `--db-path <folder>` and `--db-filename <file>` | the same |
 | `rust-tauri` | none needed | |
@@ -68,7 +68,7 @@ PowerShell writes the same names as `-PascalCase`: `--dry-run` is `-DryRun`.
 | `--dry-run` | shows what would be copied and what would stay open. Writes nothing |
 | `--target-path <folder>` | the project, when you are not in it |
 | `--build-cmd`, `--test-cmd`, `--format-cmd`, `--lint-cmd`, `--gate-cmd` | set a command, for every variant. They win over what the variant derives |
-| `--default-branch <name>` | the trunk, when it is neither `main` nor `master`. Without it: the current branch of the project |
+| `--default-branch <name>` | the trunk. Without it: the default branch of `origin`, else the current branch, else `main` |
 | `--wrap-existing-claude-md` | moves your `CLAUDE.md` into `.claude/project-instructions.md` and writes the one of the template. Not together with `--force` |
 | `--force` | overwrites existing files |
 | `--sqlite-db-path <path>` | adds an MCP server for this database |

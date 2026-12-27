@@ -37,14 +37,14 @@ Thanks for your interest! This page says how to change something here.
 ## Pull requests
 
 - One concern per pull request. Say what changed and why.
-- It must work on Windows, Linux and macOS: LF line ends, Bash 3.2.
+- It must work on Windows, Linux and macOS: LF line ends; hooks run on Bash 3.2, `setup-project.sh` needs Bash 4.
 - **A change of behavior needs a CHANGELOG entry** with a part "Downstream migration": what changes for a project at the next sync, and what its user must do.
 
 ## Versioning
 
 `VERSION` holds the number, and on its second line one sentence about the release. The same number is in:
 
-- `.claude-plugin/plugin.json`
+- `.claude-plugin/plugin.json` and every `plugins/*/.claude-plugin/plugin.json`
 - `server/src/template_sync/VERSION`
 - the version marker in `skills/sync-template/SKILL.md`
 - the install lines `#v<version>` in the documentation

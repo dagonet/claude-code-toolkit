@@ -157,7 +157,7 @@ Further notes:
 |---|---|---|
 | `Agent` | `agent-result-notes` | After a failed coder names the next stronger model. Asks to file a reviewer's follow-ups |
 | MCP merge tools | `backlog-finish` | Sets the merged open-brain items to done |
-| Bash, PowerShell | `bash-output-guard` (`cct-guards`) | Shortens output over 12,000 characters and saves the full text to a file |
+| Bash, PowerShell | `bash-output-guard` (`cct-guards`) | Shortens output over 12,000 characters and saves the full text in `$TMPDIR/claude-bash-out-<user id>/`. Nothing deletes these files, and they can hold private output |
 | `Edit`, `Write` | `post-edit-build` (`cct-guards`) | Runs `**Post-edit build**` and shows the end of its output |
 
 These refuse nothing.

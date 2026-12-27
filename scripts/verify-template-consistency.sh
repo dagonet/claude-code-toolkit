@@ -5997,15 +5997,15 @@ for c91_f in docs/plans/p.md docs/self-review/r.md docs/history.md CHANGELOG.md;
   c91_ctl "$c91_f" '' 0 "$c91_f was read" "$c91_l401"
 done
 rm -rf "$c91_tmp"
-c91_out=$(git ls-files -- '*.md' | c91_eval . "$C91_CAPS")
+c91_out=$(git -c core.quotePath=false ls-files -- '*.md' | c91_eval . "$C91_CAPS")
 c91_n=$(printf '%s\n' "$c91_out" | sed -n 's/^FILES //p')
 c91_over=$(printf '%s\n' "$c91_out" | sed -n 's/^OVER \(.*\) \([0-9]*\) \([0-9]*\)$/\1 has \2, at most \3;/p' | tr '\n' ' ')
 c91_under=$(printf '%s\n' "$c91_out" | sed -n 's/^UNDER \(.*\) \([0-9]*\) \([0-9]*\)$/\1 to \2,/p' | tr '\n' ' ')
 [ -z "$c91_under" ] || note "check 91: these numbers can go down: $c91_under"
 if [ -n "$c91_why" ]; then ko "check 91: CONTROL failed:$c91_why"
 elif [ "${c91_n:-0}" -lt 50 ]; then ko "check 91: only ${c91_n:-0} documents read, expected at least 50"
-elif [ -n "$c91_over" ]; then ko "check 91: lines over 400 characters, split them into steps, a table or bullets: $c91_over"
-else ok "check 91: $c91_n documents hold no more lines over 400 characters than their number; controls fire"; fi
+elif [ -n "$c91_over" ]; then ko "check 91: lines over 400 bytes, split them into steps, a table or bullets: $c91_over find them with: LC_ALL=C awk 'length > 400 { print FNR }' <file>"
+else ok "check 91: $c91_n documents hold no more lines over 400 bytes than their number; controls fire"; fi
 
 
 # ---------------------------------------------------------------------------

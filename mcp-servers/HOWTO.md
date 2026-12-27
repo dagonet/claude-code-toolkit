@@ -14,7 +14,7 @@ How to install each MCP server, what it needs and what it offers. None is requir
 | [Windows-MCP](#windows-mcp), [SQLite](#sqlite) | setup writes them into the project | `uvx` |
 | [Godot Tools](#godot-tools) | by hand | Node, Godot 4 |
 
-The templates already hold the permissions for all of them.
+The templates already hold the permissions, except for `python-tools` and the official GitHub plugin: approve their tools when Claude asks.
 
 ## MCP server plugins (mcp-dev-servers)
 
@@ -30,7 +30,7 @@ Six servers from [mcp-dev-servers](https://github.com/dagonet/mcp-dev-servers). 
 
 | Plugin | Tools | Offers | Needs |
 |---|---:|---|---|
-| `git-tools` | 34 | git with structured answers. **Passes by the git guards,** and the toolkit does not need it | `git` |
+| `git-tools` | 34 | git with structured answers. **It bypasses the git guards,** and the toolkit does not need it | `git` |
 | `github-tools` | 17 | releases, workflow runs, checks, labels, auto-merge | `gh`, signed in |
 | `dotnet-tools` | 19 | build errors, test results, NuGet, EF migrations, code measures | .NET SDK 8 |
 | `ollama-tools` | 6 | shortens and extracts with a local model | Ollama, running |
@@ -79,7 +79,7 @@ GitHub's own server, for issues, pull requests, releases and code search.
 4. Restart Claude Code.
 
 - **No tools and no error?** The token is missing or wrong.
-- **Agents and guards of the toolkit** use the name `mcp__MCP_DOCKER__*`. That is the entry `MCP_DOCKER` in `user-level-reference/.mcp.json.template`, which starts Docker's MCP gateway.
+- **Agents and guards of the toolkit** use the name `mcp__MCP_DOCKER__*`. That is the entry `MCP_DOCKER` in `user-level-reference/.mcp.json.template`, which starts Docker's MCP gateway. The tools of the official plugin have other names, so agents do not use them; they fall back to `gh`.
 
 ## Template Sync Tools
 

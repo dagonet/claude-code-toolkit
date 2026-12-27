@@ -7,7 +7,7 @@
 | the toolkit v4.x, with its hooks copied into `~/.claude/` | [From v4.x to the plugin](#from-v4x-to-the-plugin) |
 | the plugin, and want a newer release | [Later releases](#later-releases) |
 
-On Linux `scripts/install-user-level-linux.sh` does all of this.
+On Linux `scripts/install-user-level-linux.sh` does this. Optional plugins need `--with <names>`, and it prints what is left for you: Jev and the restart.
 
 ## From v4.x to the plugin
 
@@ -67,7 +67,7 @@ Back up `~/.claude/CLAUDE.md`, then copy `user-level-reference/CLAUDE.md` over i
 
 - Move them to `~/.claude/v4-leftovers.bak-<date>/` and keep the folders.
 - **Not into `skills/` or `agents/`:** a copy there would still be loaded.
-- Delete `~/.claude/hooks/` only if it is empty. Hooks of other tools stay.
+- Delete `~/.claude/hooks/lib/` and then `~/.claude/hooks/`, each only if it is empty. Hooks of other tools stay.
 
 ### 5. Jev, if you use it
 

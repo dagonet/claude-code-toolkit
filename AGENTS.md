@@ -15,7 +15,7 @@ flowchart LR
 ## 1. Check the tools
 
 - `git` is on PATH.
-- One shell: `bash` for `./setup-project.sh`, or PowerShell 5.1 or later for `.\setup-project.ps1`. If the user is in Git Bash, take `bash`.
+- One shell: Bash 4 or later **with `node` on PATH** for `./setup-project.sh`, or PowerShell 5.1 or later for `.\setup-project.ps1`. If the user is in Git Bash, take `bash`.
 - The target folder exists or can be created.
 - The plugin `cct` is installed on the machine that will open the project ([README, Install](README.md#install)). Setup works without it, but the project then refuses every tool call.
 
@@ -41,7 +41,7 @@ If the user is not sure, show this table. Do not guess.
 | Question | Flag |
 |---|---|
 | Name of the project | `--project-name` |
-| Folder, if not the current one | `--target-path` |
+| Folder of the project. **Always pass it:** without it the script sets up the folder it runs in, which is this toolkit | `--target-path` |
 | Address of the repository, can come later | `--repo-url` |
 | Is there a `CLAUDE.md` to keep? | `--wrap-existing-claude-md` moves it into `.claude/project-instructions.md`. Without the flag it stays and the template's file is skipped |
 
@@ -74,7 +74,8 @@ Run the command **from the root of this repository**, with `--dry-run`:
 ```
 
 ```powershell
-.\setup-project.ps1 -Variant python -ProjectName MyApp -PackageManager poetry -DryRun
+.\setup-project.ps1 -Variant python -ProjectName MyApp -TargetPath ..\my-app `
+  -PackageManager poetry -DryRun
 ```
 
 Show the user:

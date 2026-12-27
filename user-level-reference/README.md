@@ -38,7 +38,7 @@ It installs the plugins, then `CLAUDE.md` with a Linux section, then `settings.j
    /plugin marketplace add dagonet/claude-code-toolkit#v<VERSION>
    /plugin install cct@dagonet
    ```
-4. **Settings:** copy `settings.json`, or [merge it](#merge-settingsjson) if you have one.
+4. **Settings:** copy `settings.json`, or [merge it](#merge-settingsjson) if you have one. In both cases decide [these settings](#settings-you-decide) before the restart.
 5. **MCP servers:** [below](#mcp-servers).
 6. **Restart** all sessions.
 
@@ -52,7 +52,7 @@ Your own file may hold a status line, model settings or hooks. Overwriting it lo
 2. Take over the entries of `permissions.deny`.
 3. Take what you want of the rest.
 
-Decide these yourself:
+### Settings you decide
 
 | Setting | Question |
 |---|---|

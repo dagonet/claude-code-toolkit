@@ -8,7 +8,7 @@ How template updates reach a project that `setup-project` created, and how to ch
 flowchart LR
   T["Toolkit checkout<br/>on a release tag"] --> S["template-sync-tools<br/>compares, merges, writes"]
   S -->|"/cct:sync-template"| P["Project files"]
-  P -->|"contribute-upstream"| S
+  P -->|"contribute-upstream"| T
   S --- M["template-manifest.json<br/>what was synced"]
 ```
 
@@ -48,7 +48,7 @@ Then:
 |---|---|
 | `stale server`: the server is older than the toolkit checkout | reconnect with `/mcp` or restart. If it stays, another checkout is registered: run `bash server/install.sh` in the right one and enter the path it prints in `~/.claude.json` |
 | the skill is older than `requires_skill`, or than the checkout's own skill | move the plugin to the tag, restart |
-| the server is below `requires_server` of the manifest | `bash server/install.sh`, restart |
+| the server is below `requires_server` of the manifest | the toolkit checkout is older than the project: move it to the newest tag, `bash server/install.sh`, restart |
 | the template folder was not found | correct `templateRepo` or `variant` in the manifest |
 
 - The skill itself needs server 5.2.0 or later and stops below that.
@@ -95,8 +95,10 @@ Put it where no sync writes:
 For a `LOCAL_EDITED` file you choose at every sync:
 
 - **Move the text** to one of these places and take the template. This is the way that lasts.
-- **Take the template.** Your version and the difference go to the backup folder first; without one the server refuses.
-- **Keep yours.** The file then stays `LOCAL_EDITED`, gets no more template improvements, and `template_verify` fails on `status_clean`. There is no lasting "keep mine" note: the server refuses `source="skip"`.
+- **Merge.** Claude shows the merged text, you correct it, and it is written. The file stays `LOCAL_EDITED`.
+- **Take the template.** Your version and the difference go to the backup folder first (`template-sync-backup-<time>/` in the temporary folder; the report names the full path). Without one the server refuses.
+
+Leaving the file alone is not a choice: the server refuses `source="skip"`, and `template_verify` fails on `status_clean`.
 
 ### Files the template no longer has
 
@@ -242,7 +244,7 @@ It sees the state at the end, not a mistake on the way there. It does not list f
 | `superseded_absent` | `lastSynced`, `lastSyncedVersion` or `lastSyncedVersionOf` is back |
 | `template_commit_known` | the toolkit checkout does not know the commit |
 | `requires_server` | the server is too old for this manifest |
-| `server_skew` | `server/` changed after the server started. INFO when only other files did, SKIP for a server from another checkout |
+| `server_skew` | `server/` changed after the server started: reconnect. Also with uncommitted changes in `server/`: commit or stash them. INFO when only other files changed, SKIP for a server from another checkout |
 | `no_errors` | the folder of the variant is missing |
 | `no_warnings` | `templates/ownership.json` has a mistake |
 | `unclassified_empty` | a template file has no class |
