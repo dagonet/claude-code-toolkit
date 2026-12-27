@@ -173,6 +173,32 @@ Without an option it lists, and updates only origin's tracking references (`git 
 - **Running programs** are seen on Linux only, and only your own. A Python environment in use is not seen, because the program itself lies elsewhere. On other systems a line says that nothing was checked.
 - **Nothing outside `tmp/`** is ever removed by a command. You decide.
 
+### The archive of `cct-data` (v7.8.0)
+
+```mermaid
+flowchart LR
+  A["copy beside<br/>the target"] --> B["compare folders<br/>and SHA-256"]
+  B --> C["give it its name,<br/>row in the archive"]
+  C --> D["mark the row here"] --> E["remove the original"]
+```
+
+A step that fails stops the move, and the original stays. Most messages say what to do. These need a word more:
+
+| It says | Means | Do this |
+|---|---|---|
+| `the archive is not connected` | the folder or its marker file `.cct-archive` is missing. An empty mount point looks like that | connect the drive; never create the marker by hand |
+| `in the archive, which is not connected` | the entries are there, nobody can look now | nothing |
+| `marked as archived, but also here` | the move stopped after the copy was complete | compare the two, then delete the one here |
+| `unfinished copies` | a move broke off; the part is named `.part-...` | run the same command again, it goes on; or delete the part |
+| `only that machine brings it back` | another machine archived the entry | read it in the archive, or fetch it there |
+| `it holds a link or a special file` | a NAS often cannot store these | pack the entry into one file first |
+| `the archive's index is locked` | another machine writes it, or broke off while writing | wait; if nothing runs there, remove the folder it names |
+| `an archive is set already` | the new folder has another marker | copy the whole old archive, marker included; or remove `~/cct-data/archive-place` when nothing is archived |
+
+- **The archive explains itself:** `<archive>/<project>/INDEX.md` has each row, with the machine that moved the entry.
+- **It takes time:** each file is read twice. Large entries can run in the background.
+- **Known limit:** the comparison may read a file from this machine's memory instead of the NAS's disk.
+
 ### Refusals of the item check
 
 The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merge check](#merge-consent-v740) first.

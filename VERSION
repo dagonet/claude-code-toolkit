@@ -1,2 +1,2 @@
-7.7.0
-v7.7.0: data has one place per project with an index, cct-data looks after it, and texts are short: answers, pull requests and documents have a length limit
+7.8.0
+v7.8.0: data can move to an archive on a NAS or a second drive and back, every file is compared before the original goes, and a line says when the drive gets full

@@ -161,10 +161,16 @@ Data that you need again but that is not for the repository (exports, databases,
 
 | Command | What happens |
 |---|---|
-| `cct-data` | size, what is missing in the index, what is past its date |
+| `cct-data` | size, free space, largest entries, what is missing in the index, what is past its date |
 | `cct-data --init` | creates the folder |
 | `cct-data --clean` | removes old entries in `tmp/`, nothing else |
 | `cct-data --inventory` | sizes and ages of what grows on this machine: session records, caches, old plugin versions. Removes nothing |
+| `cct-data --archive-to <folder>` | names the archive of this machine: a folder on a NAS or a second drive |
+| `cct-data --archive <entry>` | copies it there, compares every file, and only then removes it here |
+| `cct-data --fetch <entry>` | brings it back the same way |
+
+- **The drive gets full?** A line at session start says so. Nothing moves by itself, and an agent asks you first.
+- **An archive is not a backup:** after the move it holds the only copy.
 
 Another folder: `**Data folder**` in `PROJECT_CONTEXT.md`. [What stays, and why](docs/verification.md#cct-data-v770).
 
@@ -193,7 +199,7 @@ Without `node`, six hooks do nothing: delegation, read-size capping and the Bash
 In Claude Code, once per machine (the same on Windows, macOS and Linux), then restart the session:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.7.0
+/plugin marketplace add dagonet/claude-code-toolkit#v7.8.0
 /plugin install cct@dagonet
 ```
 
@@ -204,7 +210,7 @@ Its `settings.json` needs merging, not copying: see [`user-level-reference/READM
 - **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (see [Optional: OpenAI Codex](#optional-openai-codex)).
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
-  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.7.0 && claude plugin install cct@dagonet`
+  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.8.0 && claude plugin install cct@dagonet`
   To add MCP server plugins (next section), install `uv` first and append `&& claude plugin install <name>@dagonet` for each. `uv` is present in cloud sessions, and PyPI and GitHub are reachable from them.
 - **Moving to a new release:** a pinned install does not advance by itself: `claude plugin marketplace update` and `claude plugin update cct@dagonet` leave it where it is.
   Note every `@dagonet` plugin in `claude plugin list`, run `claude plugin marketplace remove dagonet` (this uninstalls `cct` and every other `@dagonet` plugin), add the new `#tag` the same way, run `claude plugin install cct@dagonet`, then reinstall each noted plugin by name (details: [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md), *Later releases*)
