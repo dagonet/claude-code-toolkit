@@ -15477,6 +15477,7 @@ expect "data: report: exit 0" 0 "$DA_RC"
 expect "data: report: entries without a row" ".hidden;loose file;" "$(da_sec 'not in INDEX.md')"
 expect "data: report: rows without an entry" "../Widget;gone.zip;shots/b.png;" "$(da_sec 'in INDEX.md, but missing')"
 expect "data: report: rows past their date" "old.sav (2000-01-31);" "$(da_sec 'past its date')"
+expect "data: report: a date that cannot be read: what to write" yes "$(da_has 'use YYYY-MM-DD or always')"
 expect "data: report: a date that cannot be read" "when (2026-02-30);" "$(da_sec 'date not readable')"
 expect "data: report: a size" yes "$(printf '%s' "$DA_OUT" | head -1 | grep -qE '[0-9]+(\.[0-9])? ?[KMG]' && echo yes || echo no)"
 printf '| what | why it is kept | keep until |\n|---|---|---|\n' > "$DA_D/INDEX.md"; da
@@ -15608,6 +15609,13 @@ done
 expect "data: clean: the ordinary old folder next to them goes, exit 0" "no 0" "$(da_there "$T/plain") $DA_RC"
 rm -f "$DA/mounts"; da_reset; printf 'x' > "$T/a"; da_age_tmp; dam --clean
 expect "data: clean: the mounts cannot be read: everything stays, exit 1" "1 yes yes" "$DA_RC $(da_there "$T/a") $(da_has 'cannot tell what is mounted')"
+da_reset; printf 'x' > "$T/a"; da_age_tmp; echo 'usage: mount [options]' > "$DA/mounts"; dam --clean
+expect "data: clean: mount answers without a list: everything stays, exit 1" "1 yes yes" "$DA_RC $(da_there "$T/a") $(da_has 'cannot tell what is mounted')"
+da_reset; mkdir "$T/Disk"; da_age_tmp; printf '/dev/x on / (apfs)\n/dev/y on %s (apfs)\n' "$TR/disk" > "$DA/mounts"; dam --clean
+expect "data: clean: a mount written in another letter case: kept" yes "$(da_there "$T/Disk")"
+da_reset; git init -q --bare "$T/mirror"; mkdir "$T/deep"; git init -q --bare "$T/deep/x.git"; da_age_tmp; dao --clean
+expect "data: clean: bare repositories are kept" "yes yes" "$(da_there "$T/mirror/HEAD") $(da_there "$T/deep/x.git/HEAD")"
+rm -f "$DA/mounts"
 case ${OSTYPE:-} in
   linux*)
     da_reset; mkdir -p "$T/busy one/in" "$T/busy"; da_age_tmp
@@ -15615,11 +15623,18 @@ case ${OSTYPE:-} in
     for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$da_pid/cwd") in */in) break ;; esac; sleep 0.2; done
     QUOTING_STYLE=shell-always dao --clean
     expect "data: clean: a running program works in it: kept, its neighbour goes" "yes yes no no" \
-      "$(da_there "$T/busy one/in") $(da_has 'kept: tmp/busy one (a running program works in it)') $(da_there "$T/busy") $(da_has 'not checked')"
+      "$(da_there "$T/busy one/in") $(da_has 'kept: tmp/busy one (a running program uses it)') $(da_there "$T/busy") $(da_has 'not checked')"
     kill "$da_pid"; wait "$da_pid" 2>/dev/null
     dao --clean
-    expect "data: clean: the program has ended: the entry goes" no "$(da_there "$T/busy one")" ;;
-  *) skip_host "data: clean: a running program works in it" "no Linux /proc" 2 ;;
+    expect "data: clean: the program has ended: the entry goes" no "$(da_there "$T/busy one")"
+    da_reset; printf 'x' > "$T/open.db"; mkdir "$T/prog"; cp "$(command -v sleep)" "$T/prog/sleep"; da_age_tmp
+    sleep 60 9<"$T/open.db" & da_pid=$!
+    (cd / && exec "$T/prog/sleep" 60) & da_pid2=$!
+    for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$da_pid2/exe") in */prog/*) break ;; esac; sleep 0.2; done
+    dao --clean
+    expect "data: clean: a program holds a file open, another one runs from the folder: both kept" "yes yes" "$(da_there "$T/open.db") $(da_there "$T/prog/sleep")"
+    kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null ;;
+  *) skip_host "data: clean: a running program works in it" "no Linux /proc" 3 ;;
 esac
 da_reset; printf 'x' > "$T/a"; da_age_tmp; OSTYPE=darwin20 dao
 expect "data: report: not on Linux: says that running programs were not checked" "yes a;" "$(da_has 'not checked') $(da_sec 'older than 14 days in tmp/')"
@@ -15633,6 +15648,13 @@ DA_PATH="$DA/rmx:$DA/mnt:$DA/aged:$PATH" da --clean
 expect "data: clean: a repository, a mount, a new file that came during the run: all stay" "no yes yes yes no" \
   "$(da_there "$T/a") $(da_there "$T/b/.git") $(da_there "$T/c") $(da_there "$T/d/new") $(da_there "$T/e")"
 
+# the age is looked at once more after the other checks: a file written during them keeps the entry
+da_reset; mkdir "$T/late"; da_age_tmp; echo '/dev/x on / type ext4 (rw)' > "$DA/mounts"; mkdir -p "$DA/mntw"
+printf '#!/bin/sh\necho x > "%s/late/new"\nexec cat "%s"\n' "$T" "$DA/mounts" > "$DA/mntw/mount"; chmod +x "$DA/mntw/mount"
+DA_PATH="$DA/mntw:$DA/aged:$PATH" da --clean
+expect "data: clean: a file written during the checks: kept" yes "$(da_there "$T/late/new")"
+rm -f "$DA/mounts"
+
 # -- --clean: an entry that cannot be read or removed
 if [ "$(id -u)" != 0 ] && [ "$T_MSYS" != 1 ]; then
   da_reset
@@ -15640,14 +15662,16 @@ if [ "$(id -u)" != 0 ] && [ "$T_MSYS" != 1 ]; then
   da_age 15 "$T/noread/sub/f" "$T/noread/sub" "$T/noread" "$T/noremove/sub/f" "$T/noremove/sub" "$T/noremove" "$T/plain"
   chmod 000 "$T/noread/sub"; chmod 500 "$T/noremove/sub"; dao --clean; chmod 700 "$T/noread/sub" "$T/noremove/sub"
   expect "data: clean: an unreadable entry is kept and named" "yes yes" "$(da_there "$T/noread/sub/f") $(da_has 'kept: tmp/noread (it cannot be read)')"
-  expect "data: clean: an entry that cannot be removed is named, exit 1" "yes 1" "$(da_has 'could not remove: tmp/noremove') $DA_RC"
+  expect "data: clean: an entry that cannot be removed is named, exit 1" "yes 1" "$(da_has 'not removed, or only partly: tmp/noremove') $DA_RC"
   expect "data: clean: the other entries still go" no "$(da_there "$T/plain")"
   da_reset; mkdir -p "$T/half/sub"; printf 'x' > "$T/half/sub/f"; printf 'x' > "$T/half/free"; da_age_tmp
   chmod 500 "$T/half/sub"; dao --clean; chmod 700 "$T/half/sub"
   expect "data: clean: a part is gone: said so, never 'nothing removed'" "1 no yes no" \
-    "$DA_RC $(da_there "$T/half/free") $(da_has 'only partly removed: tmp/half') $(da_has 'nothing removed')"
+    "$DA_RC $(da_there "$T/half/free") $(da_has 'not removed, or only partly: tmp/half') $(da_has 'nothing removed')"
+  da_reset; chmod 000 "$T"; da; chmod 700 "$T"
+  expect "data: report: an unreadable tmp/ is said" yes "$(da_has 'tmp/ cannot be read')"
 else
-  skip_host "data: clean: unreadable and unremovable entries" "root or no POSIX permissions" 4
+  skip_host "data: clean: unreadable and unremovable entries" "root or no POSIX permissions" 5
 fi
 
 # -- where the script is found

@@ -137,30 +137,37 @@ _dd_recent() {
 # _dd_look <entry in tmp/>: how it is now; nothing is remembered from an earlier look. Returns 1 when it is not old (or
 # gone meanwhile), else 0 with DD_KEEP: why it stays, or empty when it may go.
 _dd_look() {
-  local r p=$DD_REAL/tmp/${1##*/}
+  local r f p=$DD_REAL/tmp/${1##*/}
   DD_KEEP='it cannot be read'
   r=$(_dd_recent "$1") || { _dd_there "$1"; return; }
   [ -z "$r" ] || return 1
-  r=$(find "$1" -name .git -print 2>/dev/null) || { _dd_there "$1"; return; }
+  r=$(find "$1" \( -name .git -o -name HEAD \) -print 2>/dev/null) || { _dd_there "$1"; return; } # HEAD: a bare one
   DD_KEEP='it holds a git repository'
   [ -z "$r" ] || return 0
   DD_KEEP='cannot tell what is mounted'
-  r=$(mount 2>/dev/null) && [ -n "$r" ] || return 0
-  DD_KEEP='something is mounted in it' # mount prints ? for a control character in a name
-  case ${r//[[:cntrl:]]/?} in *" on ${p//[[:cntrl:]]/?} "*|*" on ${p//[[:cntrl:]]/?}/"*) return 0 ;; esac
-  DD_KEEP=
-  case ${OSTYPE:-} in linux*) ;; *) return 0 ;; esac # see _dd_unchecked
-  # ls fails for the programs of other users and goes on; at least this one is always there
-  r=$(QUOTING_STYLE=literal ls -l /proc/[0-9]*/cwd 2>/dev/null)$DD_NL
-  case $r in
-    *" -> $p$DD_NL"*|*" -> $p/"*) DD_KEEP='a running program works in it' ;;
-    *' -> /'*) ;;
-    *) DD_KEEP='cannot tell which programs run' ;;
+  r=$(mount 2>/dev/null)
+  r=$(_dd_fold "$r")
+  case $r in *' on / '*) ;; *) return 0 ;; esac
+  DD_KEEP='something is mounted in it'
+  f=$(_dd_fold "$p")
+  case $r in *" on $f "*|*" on $f/"*) return 0 ;; esac
+  case ${OSTYPE:-} in
+    linux*) # elsewhere see _dd_unchecked. ls fails for the programs of other users and goes on; this one is always there
+      r=$(QUOTING_STYLE=literal ls -l /proc/[0-9]*/cwd /proc/[0-9]*/exe /proc/[0-9]*/fd/ 2>/dev/null)$DD_NL
+      DD_KEEP='a running program uses it'
+      case $r in *" -> $p$DD_NL"*|*" -> $p/"*|*" -> $p (deleted)"*) return 0 ;; esac
+      DD_KEEP='cannot tell which programs run'
+      case $r in *' -> /'*) ;; *) return 0 ;; esac ;;
   esac
+  DD_KEEP=
+  r=$(_dd_recent "$1") && [ -z "$r" ] # last: something may have come during the checks
 }
 
+# _dd_fold <text>: mount prints ? for a control character in a name; letter case does not matter on every system.
+_dd_fold() { printf '%s' "${1//[[:cntrl:]]/?}" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
+
 _dd_unchecked() {
-  case ${OSTYPE:-} in linux*) ;; *) echo "not checked on this system: whether a running program works in an entry of tmp/" ;; esac
+  case ${OSTYPE:-} in linux*) ;; *) echo "not checked on this system: whether a running program uses an entry of tmp/" ;; esac
 }
 
 # _dd_section <title> <newline-separated safe lines>
@@ -182,56 +189,65 @@ _dd_missing() {
 
 dd_report() {
   _dd_missing && return 0
-  local kb rows= name until safe norow= noentry= past= unread= old= kept= at= shopts e nl=$DD_NL today
+  local kb rows= safe old= kept= at= shopts e
   kb=$(du -sk -- "$DD_REAL" 2>/dev/null) && at= || at='at least '
   printf 'data folder: %s (%s%s)\n' "$(dd_safe "$DD_DIR")" "$at" "$(_dd_human "${kb%%[!0-9]*}")"
   [ -r "$DD_REAL" ] || { echo "it cannot be read"; return 1; }
   if _dd_there "$DD_REAL/INDEX.md"; then
     rows=$(dd_rows) || { echo "INDEX.md cannot be read, or has no table with the columns what and keep until"; return 1; }
   elif _dd_there "$DD_REAL/tmp"; then
-    echo "no INDEX.md, but a tmp/: the folder may belong to something else, so nothing in it will be removed"
+    echo "no INDEX.md, but a tmp/: the folder may belong to something else, so nothing in it will be removed. For another folder set **Data folder** in PROJECT_CONTEXT.md"
   else
     echo "no INDEX.md: cct-data --init writes one"
   fi
+  _dd_index "$rows"
+  shopts=$(shopt -p dotglob nullglob)
+  shopt -s dotglob nullglob
+  if [ -d "$DD_REAL/tmp" ] && ! { [ -r "$DD_REAL/tmp" ] && [ -x "$DD_REAL/tmp" ]; }; then echo "tmp/ cannot be read"
+  elif [ -e "$DD_REAL/INDEX.md" ] && [ ! -L "$DD_REAL/tmp" ]; then
+    for e in "$DD_REAL"/tmp/*; do
+      _dd_look "$e" || continue
+      safe=$(dd_safe "${e##*/}")
+      if [ -n "$DD_KEEP" ]; then kept="$kept$safe ($DD_KEEP)$DD_NL"; else old=$old$safe$DD_NL; fi
+    done
+  fi
+  eval "$shopts"
+  _dd_section 'not in INDEX.md' "$DD_NOROW"
+  _dd_section 'in INDEX.md, but missing' "$DD_NOENTRY"
+  _dd_section 'past its date' "$DD_PAST"
+  _dd_section 'date not readable, use YYYY-MM-DD or always' "$DD_UNREAD"
+  _dd_section "older than $DD_DAYS days in tmp/, cct-data --clean removes them" "$old"
+  _dd_section 'kept in tmp/, cct-data --clean does not remove them' "$kept"
+  [ -z "$old" ] || _dd_unchecked
+  [ -n "$DD_NOROW$DD_NOENTRY$DD_PAST$DD_UNREAD$old$kept" ] || echo "nothing to note"
+}
+
+# _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST and DD_UNREAD, one safe line each.
+_dd_index() {
+  local name until safe shopts e nl=$DD_NL today norow= noentry= past= unread=
   today=$(date +%Y-%m-%d)
   while IFS=$'\t' read -r name until; do
     [ -n "$name" ] || continue
     safe=$(dd_safe "$name")
-    case /$name/ in
-      */./*|*/../*) noentry=$noentry$safe$nl ;;
-      *) _dd_there "$DD_REAL/$name" || noentry=$noentry$safe$nl ;;
-    esac
+    case /$name/ in */./*|*/../*) noentry=$noentry$safe$nl; continue ;; esac
+    _dd_there "$DD_REAL/$name" || { noentry=$noentry$safe$nl; continue; }
     case $until in
       [Aa][Ll][Ww][Aa][Yy][Ss]) ;;
       *) if ! _dd_date "$until"; then unread="$unread$safe ($(dd_safe "$until"))$nl"
         elif [[ $until < $today ]]; then past="$past$safe ($until)$nl"; fi ;;
     esac
   done <<EOF
-$rows
+$1
 EOF
   shopts=$(shopt -p dotglob nullglob)
   shopt -s dotglob nullglob
   for e in "$DD_REAL"/*; do
     name=${e##*/}
     case $name in INDEX.md|tmp) continue ;; esac
-    case $nl$rows in *"$nl$name"$'\t'*) ;; *) norow=$norow$(dd_safe "$name")$nl ;; esac
+    case $nl$1 in *"$nl$name"$'\t'*) ;; *) norow=$norow$(dd_safe "$name")$nl ;; esac
   done
-  if [ -e "$DD_REAL/INDEX.md" ] && [ ! -L "$DD_REAL/tmp" ]; then
-    for e in "$DD_REAL"/tmp/*; do
-      _dd_look "$e" || continue
-      safe=$(dd_safe "${e##*/}")
-      if [ -n "$DD_KEEP" ]; then kept="$kept$safe ($DD_KEEP)$nl"; else old=$old$safe$nl; fi
-    done
-  fi
   eval "$shopts"
-  _dd_section 'not in INDEX.md' "$norow"
-  _dd_section 'in INDEX.md, but missing' "$noentry"
-  _dd_section 'past its date' "$past"
-  _dd_section 'date not readable' "$unread"
-  _dd_section "older than $DD_DAYS days in tmp/, cct-data --clean removes them" "$old"
-  _dd_section 'kept in tmp/, cct-data --clean does not remove them' "$kept"
-  [ -z "$old" ] || _dd_unchecked
-  [ -n "$norow$noentry$past$unread$old$kept" ] || echo "nothing to note"
+  DD_NOROW=$norow DD_NOENTRY=$noentry DD_PAST=$past DD_UNREAD=$unread
 }
 
 dd_init() {
@@ -247,7 +263,7 @@ dd_init() {
 
 dd_clean() {
   _dd_missing && return 0
-  dd_rows >/dev/null || { echo "nothing removed: no INDEX.md that can be read, so this may not be a data folder"; return 1; }
+  dd_rows >/dev/null || { echo "nothing removed: INDEX.md is missing, cannot be read, or has no table with the columns what and keep until"; return 1; }
   [ ! -L "$DD_REAL/tmp" ] || { echo "nothing removed: tmp/ is a symlink"; return 1; }
   [ -d "$DD_REAL/tmp" ] || { echo "nothing to remove: no tmp/"; return 0; }
   ( # a subshell: the folder is entered once and checked, so a link put there later changes nothing
@@ -265,9 +281,8 @@ dd_clean() {
         continue
       fi
       rm -rf -- "$e" 2>/dev/null
-      if ! _dd_there "$e"; then echo "removed: $safe"; n=1
-      elif [ -n "$(_dd_recent "$e")" ]; then echo "only partly removed: $safe"; n=1 rc=1 # what is left changed just now
-      else echo "could not remove: $safe"; rc=1; fi
+      n=1
+      if _dd_there "$e"; then echo "not removed, or only partly: $safe"; rc=1; else echo "removed: $safe"; fi
     done
     [ "$n" != 0 ] || echo "nothing removed"
     exit "$rc" )
