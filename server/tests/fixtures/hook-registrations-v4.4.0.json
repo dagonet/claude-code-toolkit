@@ -32,6 +32,7 @@
     "root;PreToolUse;Agent;model-floor;O",
     "root;PostToolUse;Edit|Write;post-edit-build;U",
     "root;SessionStart;;backlog-brief;O",
+    "root;SessionStart;;order-brief;O",
     "user;PreToolUse;Bash|PowerShell;no-push-main;UF",
     "user;PreToolUse;Read|Bash;deny-secret-reads;UF",
     "user;PreToolUse;Bash;deny-hang-shapes;UO",

@@ -4800,6 +4800,7 @@ PreToolUse;mcp__.*__delete_file;no-push-main
 PreToolUse;mcp__github-tools__github_pr_auto_merge;backlog-item-check
 PreToolUse;mcp__plugin_github-tools_github-tools__github_pr_auto_merge;backlog-item-check
 SessionStart;;backlog-brief
+SessionStart;;order-brief
 UserPromptSubmit;;goal-note
 UserPromptExpansion;cct:merges;merge-consent
 SessionStart;;codex-context'
@@ -4831,7 +4832,7 @@ else
   c71_shapes() { c71_px "$1" | awk -F';' -v pol="$2" 'BEGIN { n=split(pol, L, "\n"); for (i=1; i<=n; i++) { split(L[i], a, " "); P[a[1]]=a[2] } } $3=="cct-session" || $3=="cct-jev-session" || $3 ~ /^dispatch:/ { next } { want=(P[$3]=="closed") ? "G" : "B"; if ($4 != want) printf "%s(%s) ", $3, $4 }'; }
   c71_rhall() { for c71_hf in $(c71_hcs); do c71_rhtab "$c71_hf"; done | LC_ALL=C sort; } # the union of cct's table and every plugin's; NOT deduped, so a hook listed in two tables stays a duplicate line and goes red against the frozen forms
   c71_rh=$(c71_rhall)
-  c71_rh_want=$(printf '%s\n' "$C71_TABLE" | awk -F';' '$1=="general" { print $4, ($5=="F" ? "closed" : $5=="W" ? "warn" : "open") }'; printf 'jev-route open\njev-notice open\nagent-result-notes open\nbacklog-item-check closed\nbacklog-brief open\nbacklog-finish open\ncodex-context open\nmerge-consent open\ngoal-note open\n')
+  c71_rh_want=$(printf '%s\n' "$C71_TABLE" | awk -F';' '$1=="general" { print $4, ($5=="F" ? "closed" : $5=="W" ? "warn" : "open") }'; printf 'jev-route open\njev-notice open\nagent-result-notes open\nbacklog-item-check closed\nbacklog-brief open\nbacklog-finish open\ncodex-context open\nmerge-consent open\ngoal-note open\norder-brief open\n')
   c71_rh_want=$(printf '%s\n' "$c71_rh_want" | LC_ALL=C sort -u)
   [ -n "$c71_rh" ] && [ "$c71_rh" = "$c71_rh_want" ] || c71_bad="$c71_bad [the hook-class.sh class/polarity tables (cct + every plugin) differ from the frozen forms: $(printf '%s\n' "$c71_rh_want" > "$c71_tmp/want"; printf '%s\n' "$c71_rh" > "$c71_tmp/got"; diff "$c71_tmp/want" "$c71_tmp/got" | grep '^[<>]' | tr '\n' ' ')]"
   # (1d) two-sided registration shape: a closed-class hook carries the inline existence check (G), every other one stays bare (B)
@@ -5676,12 +5677,13 @@ rm -rf "${c84_tmp:?}"
 # Check 85 (v7.0.0, backlog discipline): the backlog shape ships.
 #   (a) the six templates' PROJECT_STATE.md and this repo's root PROJECT_STATE.md carry, under "## Backlog", the
 #       three subsections "### Untriaged", "### Ranked", "### Done", in that order and nothing else at ### level;
-#   (b) templates/general/AGENT_TEAM.md carries the "## Backlog" heading, the three rules the item check
-#       (hooks/backlog-item-check.sh) enforces, and the goal item, done-needs-evidence and website-merge rules (B-44);
+#   (b) templates/general/AGENT_TEAM.md carries the "## Backlog" heading, the rules the item check
+#       (hooks/backlog-item-check.sh) enforces (items, the docs line), the clean-up after a merge, and the goal item, done-needs-evidence and website-merge rules (B-44);
 #   (d) skills/sync-template/SKILL.md does not tell a sync to create its PR with "gh pr create --fill" -- a
 #       generated body has no "Item: none" line, so the item check would refuse every sync PR; and its
 #       "gh pr create" lines name at least one --body-file, none of whose arguments holds a $ or a ~ (the item check
 #       refuses a body-file path it cannot resolve, so a "${TMPDIR:-/tmp}/..." path is refused on every sync PR);
+#       and it gives the sync PR the line "Docs: none, template sync" (v7.6.0, the docs answer);
 #   (e) controls: a temp copy of a template without "### Ranked" is reported, so (a) cannot pass vacuously; a temp
 #       copy of the skill with a "$TMPDIR" body-file path is reported, so the (d) path test cannot either.
 # ---------------------------------------------------------------------------
@@ -5701,13 +5703,16 @@ for c85_f in $(for v in $VARIANTS; do echo "templates/$v/PROJECT_STATE.md"; done
     ko "check 85 (a): $c85_f has Backlog subsections '$(c85_shape "$c85_f")', expected '$c85_want'"; c85_fail=1
   fi
 done
-for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts' 'Goal: <short title>' 'Done needs evidence' 'merge made on the website'; do
+for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts' 'Goal: <short title>' 'Done needs evidence' 'merge made on the website' 'cct-clean --do' 'Docs: none, <reason>'; do
   if ! grep -q -- "$c85_s" templates/general/AGENT_TEAM.md; then
     ko "check 85 (b): templates/general/AGENT_TEAM.md lacks '$c85_s'"; c85_fail=1
   fi
 done
 if grep -q 'gh pr create --fill' skills/sync-template/SKILL.md; then
   ko "check 85 (d): skills/sync-template/SKILL.md still creates the sync PR with 'gh pr create --fill' (use --body-file with an 'Item: none' line)"; c85_fail=1
+fi
+if ! grep -q 'Docs: none, template sync' skills/sync-template/SKILL.md; then
+  ko "check 85 (d): skills/sync-template/SKILL.md gives the sync PR no 'Docs: none, template sync' line"; c85_fail=1
 fi
 if [ -z "$(c85_bfs skills/sync-template/SKILL.md)" ]; then
   ko "check 85 (d): skills/sync-template/SKILL.md has no 'gh pr create ... --body-file' line"; c85_fail=1
