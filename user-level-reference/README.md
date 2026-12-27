@@ -67,6 +67,8 @@ Your own file may hold a status line, model settings or hooks. Overwriting it lo
 - Take the servers you want, fill in the values and merge them there. Or use `claude mcp add --scope user`, which writes to the same place.
 - How each server is installed: [`mcp-servers/HOWTO.md`](../mcp-servers/HOWTO.md). For git, GitHub, Ollama and Python there are [plugins](../README.md#mcp-server-plugins), which need no entry.
 
+### MCP Config Template
+
 | Placeholder | Value |
 |---|---|
 | `{{PYTHON_VENV_PATH}}` | the folder with the programs of a virtual environment: `.venv\Scripts` on Windows, `.venv/bin` elsewhere |
