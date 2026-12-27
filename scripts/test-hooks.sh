@@ -15614,9 +15614,9 @@ printf '| what | why it is kept | keep until |\n|---|---|---|\n' > "$DA_D/INDEX.
 expect "data: an index with a header only: every entry is without a row" "-dash \"q\" 'a';.hidden;a b;kept.bin;loose file;old.sav;shots;when;" "$(da_sec 'not in INDEX.md')"
 rm "$DA_D/INDEX.md"; da
 expect "data: no index: said, and the entries are listed" "0 yes yes" "$DA_RC $(da_has 'no INDEX.md') $(da_has 'loose file')"
-da_broken() { # <label> -- the index cannot be used: said, nothing listed, nothing removed
+da_broken() { # <label> -- the index cannot be used: said, no findings, the largest entries still, nothing removed
   printf 'x' > "$DA_D/tmp/stale"; da_age 15 "$DA_D/tmp/stale"; dao
-  expect "data: an index that is $1: said, exit 1, nothing listed" "1 yes no" "$DA_RC $(da_has 'INDEX.md cannot be read') $(da_has 'loose file')"
+  expect "data: an index that is $1: said, exit 1, no findings, the largest entries still" "1 yes no yes" "$DA_RC $(da_has 'INDEX.md cannot be read') $(da_has 'not in INDEX.md') $(da_has 'largest entries:')"
   dao --clean
   expect "data: an index that is $1: --clean removes nothing" "1 yes" "$DA_RC $(da_there "$DA_D/tmp/stale")"
 }
@@ -15874,6 +15874,111 @@ expect "inventory: one that never ends is named, the others are measured" "yes y
 DA_OUT=$(cd "$DA_P" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$IV/nothing" TMPDIR="$IVT" bash "$ROOT/bin/cct-data" --inventory 2>&1); DA_RC=$?
 expect "inventory: an empty home: exit 0, creates nothing" "0 no" "$DA_RC $(da_there "$IV/nothing")"
 
+# -- v7.8.0 B-55: the column `where`, free space and largest entries, a drive that is not there. `df` is a stand-in: the
+# suite has one drive, and the real one may be full.
+mkdir -p "$DA/df"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexec cat "%s"\n' "$DA/df.calls" "$DA/df.out" > "$DA/df/df"; chmod +x "$DA/df/df" # fails when there is no df.out
+da_df() { # <total KiB> <free KiB> [device] [mounted on]
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n%s %s 1 %s 50%% %s\n' "${3:-/dev/sda1}" "$1" "$2" "${4:-/}" > "$DA/df.out"
+}
+da_df 1048576000 524288000
+dad() { DA_PATH="$DA/df:$DA/aged:$PATH" da "$@"; }
+da_lib() { # <project> <code> -> the output of <code> after dd_locate <project>
+  HOME="$DA_H" PATH="$DA/df:$PATH" bash -c '. "$1/hooks/lib/data.sh"; dd_locate "$2" || { echo "refused: $DD_WHY"; exit 1; }; eval "$3"' _ "$ROOT" "$1" "$2" 2>&1
+}
+da_ctx -
+expect "data: name: the origin's, default folder, not set" "Widget|" "$(da_lib "$DA_P" 'echo "$DD_NAME|$DD_SET"')"
+da_ctx "$DA/abs-data"
+expect "data: name: also with the field set" "Widget|1" "$(da_lib "$DA_P" 'echo "$DD_NAME|$DD_SET"')"
+printf -- '- **Data folder**: `%s`\n' "$DA/abs-data" > "$DA/wt-a/PROJECT_CONTEXT.md"
+expect "data: name: the field set, no origin, in a worktree: the main checkout's" "Main Repo" "$(da_lib "$DA/wt-a" 'echo "$DD_NAME"')"
+rm "$DA/wt-a/PROJECT_CONTEXT.md"
+da_ctx '{{DATA_FOLDER}}'
+expect "data: name: a placeholder is not a set folder" "Widget|" "$(da_lib "$DA_P" 'echo "$DD_NAME|$DD_SET"')"
+da_ctx -
+
+# dd_rows: the third field
+da_reset
+da_rows() { da_lib "$DA_P" dd_rows | tr '\t' '~' | tr '\n' ';'; }
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| a | x | always |\n| b | x | |\n' > "$DA_D/INDEX.md"
+expect "data: rows: an index without the column where" "a~always~;b~~;" "$(da_rows)"
+printf '| Where | what | keep until |\n|---|---|---|\n| archive | a | always |\n| | b | |\n| `ARCHIVE` | c | |\n| x\ty | d | 2001\t01 |\n' > "$DA_D/INDEX.md"
+expect "data: rows: where, found by its heading; empty cells and tabs keep their places" "a~always~archive;b~~;c~~ARCHIVE;d~2001 01~x y;" "$(da_rows)"
+
+# rows marked archive
+da_reset
+printf 'x' > "$DA_D/here"; printf 'x' > "$DA_D/twice"; printf 'x' > "$DA_D/nas-note"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| here | x | always | |\n| moved | x | 2001-01-01 | archive |\n| moved too | x | | Archive |\n| twice | x | always | ARCHIVE |\n| nas-note | x | always | nas |\n| lost | x | always | nas |\n' > "$DA_D/INDEX.md"
+dad
+expect "data: archive: rows marked archive are not missing; another value counts as here" "lost;" "$(da_sec 'in INDEX.md, but missing')"
+expect "data: archive: they are listed" "moved;moved too;twice;" "$(da_sec 'in the archive')"
+expect "data: archive: marked, but also here" "twice;" "$(da_sec 'marked as archived, but also here')"
+expect "data: archive: their dates count" "moved (2001-01-01); moved too ();" "$(da_sec 'past its date') $(da_sec 'date not readable')"
+expect "data: archive: an entry that is here and archived has a row" "" "$(da_sec 'not in INDEX.md')"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| moved | x | always | archive |\n' > "$DA_D/INDEX.md"; rm "$DA_D"/here "$DA_D"/twice "$DA_D"/nas-note
+dad
+expect "data: archive: only archived entries: listed, not 'nothing to note'" "moved; no no" "$(da_sec 'in the archive') $(da_has 'nothing to note') $(da_has 'also here')"
+
+# unfinished copies
+da_reset
+mkdir "$DA_D/.part-pc-big"; printf 'x' > "$DA_D/.part-pc-big/f"; printf 'x' > "$DA_D/.part-one"; printf 'x' > "$DA_D/.partial"
+dad
+expect "data: part: unfinished copies have their own section" ".part-one;.part-pc-big;" "$(da_sec 'unfinished copies')"
+expect "data: part: they are not 'not in INDEX.md'; another dot name is" ".partial;" "$(da_sec 'not in INDEX.md')"
+rm "$DA_D/.partial"; dad
+expect "data: part: only unfinished copies: not 'nothing to note'" no "$(da_has 'nothing to note')"
+
+# free space and the largest entries
+da_reset
+da_kib() { mkdir -p "$(dirname -- "$2")"; dd if=/dev/zero of="$2" bs=1024 count="$1" 2>/dev/null; } # <KiB> <file>
+da_list() { printf '%s\n' "$DA_OUT" | awk '/^largest entries:/ { f = 1; print; next } !/^  / { f = 0 } f' | tr '\n' ';'; }
+dad
+expect "data: free: the size and the free space in the first line" "500.0 G" "$(printf '%s\n' "$DA_OUT" | sed -n '1s/^data folder: .* (.*, \(.*\) free on this drive)$/\1/p')"
+expect "data: largest: only an empty tmp/ and the index: no list" "" "$(da_list)"
+da_kib 600 "$DA_D/one big"; da_kib 300 "$DA_D/two/a"; da_kib 200 "$DA_D/two/deep/b"; da_kib 400 "$DA_D/-three"; da_kib 100 "$DA_D/tmp/c"
+da_kib 64 "$DA_D/five"; da_kib 8 "$DA_D/six"; da_kib 900 "$DA_D/.part-pc-x"; da_age 10 "$DA_D/-three"
+da_kib 4 "$DA_D/seven"; dad
+expect "data: largest: five, largest first, with files and days; INDEX.md and unfinished copies are not among them" \
+  "largest entries:;  one big: 600 K, 1 files, newest 0d, oldest 0d;  two: 500 K, 2 files, newest 0d, oldest 0d;  -three: 400 K, 1 files, newest 10d, oldest 10d;  tmp: 100 K, 1 files, newest 0d, oldest 0d;  five: 64 K, 1 files, newest 0d, oldest 0d;  2 more: 12 K;" "$(da_list)"
+rm "$DA/df.out"; dad
+expect "data: free: df fails: the first line without it, the rest as before" "0 no yes" "$DA_RC $(da_has 'free on this drive') $(da_has 'largest entries:')"
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nnone 0 0 0 - /x\n' > "$DA/df.out"; dad
+expect "data: free: an answer that cannot be read" no "$(da_has 'free on this drive')"
+da_df 1048576000 524288000 "//nas/my 100% share 1 2 3" "/mnt/my nas"; dad
+expect "data: free: a device name with blanks and numbers" yes "$(da_has ', 500.0 G free on this drive)')"
+da_df 1048576000 524288000; : > "$DA/df.calls"; dad
+expect "data: free: df is asked once, in its portable form" "1 -Pk" "$(grep -c '' "$DA/df.calls") $(cut -c1-3 "$DA/df.calls")"
+mkdir -p "$DA/slow"; printf '#!/bin/sh\ncase "$*" in *"-type f"*) exec sleep 30 ;; esac\nexec "%s" "$@"\n' "$(command -v find)" > "$DA/slow/find"; chmod +x "$DA/slow/find"
+da_start=$SECONDS; CCT_DATA_SECONDS=2 DA_PATH="$DA/slow:$DA/df:$PATH" da
+expect "data: largest: it takes too long: said, within the limit, the rest is there" "0 yes yes yes" \
+  "$DA_RC $(da_has 'largest entries: not measured, it takes too long') $(da_has 'not in INDEX.md') $([ $((SECONDS - da_start)) -lt 15 ] && echo yes || echo no)"
+mkdir -p "$DA/badfind"; printf '#!/bin/sh\ncase "$*" in *"-type f"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v find)" > "$DA/badfind/find"; chmod +x "$DA/badfind/find"
+DA_PATH="$DA/badfind:$DA/df:$PATH" da
+expect "data: largest: the scan fails: said, the rest is there" "0 yes yes" "$DA_RC $(da_has 'largest entries: not measured, the scan failed') $(da_has 'not in INDEX.md')"
+TMPDIR="$DA/no such tmp" dad
+expect "data: largest: no scratch folder: said, the rest is there" "0 yes yes" "$DA_RC $(da_has 'largest entries: not measured, no scratch folder') $(da_has 'not in INDEX.md')"
+mkdir -p "$DA/scratch"; TMPDIR="$DA/scratch" dad
+expect "data: largest: no scratch folder stays" "yes 0" "$(da_has 'largest entries:') $(find "$DA/scratch" -mindepth 1 | wc -l | tr -d ' ')"
+
+# a set folder that is not there
+da_ctx "$DA/unmounted/data"
+da_gone="the data folder $DA/unmounted/data is not there. Is its drive connected? For a new folder: cct-data --init"
+dad
+expect "data: gone: a set folder: is its drive connected" "0 $da_gone" "$DA_RC $DA_OUT"
+dad --clean
+expect "data: gone: the same from --clean, nothing created" "0 $da_gone no" "$DA_RC $DA_OUT $(da_there "$DA/unmounted")"
+da_ctx '{{DATA_FOLDER}}'; rm -rf "$DA_D"; dad
+expect "data: gone: the default folder keeps its text" "no data folder: $DA_H/cct-data/Widget;start one with: cct-data --init;" "$(printf '%s\n' "$DA_OUT" | tr '\n' ';')"
+da_ctx -
+
+# --clean and rows marked archive
+da_reset
+printf 'x' > "$DA_D/top"; printf 'x' > "$DA_H/cct-data/outside"; printf 'x' > "$DA_D/tmp/x"; printf 'x' > "$DA_D/tmp/free"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| top | x | 2001-01-01 | archive |\n| ../outside | x | 2001-01-01 | archive |\n| tmp/x | x | 2001-01-01 | archive |\n' > "$DA_D/INDEX.md"
+da_age 99 "$DA_D/top" "$DA_H/cct-data/outside"; da_age_tmp; dad --clean
+expect "data: clean: rows marked archive change nothing: outside tmp/ and a listed tmp/ entry stay" "0 yes yes yes no" \
+  "$DA_RC $(da_there "$DA_D/top") $(da_there "$DA_H/cct-data/outside") $(da_there "$DA_D/tmp/x") $(da_there "$DA_D/tmp/free")"
+
 # -- enforce-agent-contract.sh: its markers in the temporary folder do not pile up. Without node the hook does nothing.
 if have_backend node; then
 CM="$DA/cm"; mkdir -p "$CM/proj" "$CM/tmp/.contract-prod-dir" "$CM/tmp/sub"
@@ -16097,8 +16202,15 @@ lov_run() { # <dir> [args...] -> LOV_OUT (stdout and stderr), LOV_RC
   local d=$1; shift
   LOV_OUT=$(cd "$d" && PATH="$LOV/bin:$PATH" bash "$ROOT/bin/cct-clean" "$@" 2>&1); LOV_RC=$?
 }
+# v7.8.0: the session line asks df; the stand-in has plenty of space unless a row says otherwise
+mkdir -p "$LOV/df"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexec cat "%s"\n' "$LOV/df.calls" "$LOV/df.out" > "$LOV/df/df"; chmod +x "$LOV/df/df"
+lov_df() { # <total KiB> <free KiB> [device] [mounted on]
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n%s %s 1 %s 50%% %s\n' "${3:-/dev/sda1}" "$1" "$2" "${4:-/}" > "$LOV/df.out"
+}
+lov_df 1048576000 524288000
 lov_line() { # <dir> -> LOV_OUT (the session line), LOV_RC
-  LOV_OUT=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | HOME="$LOV/home" CLAUDE_PROJECT_DIR="$1" bash "$ROOT/hooks/order-brief.sh" 2>&1); LOV_RC=$?
+  LOV_OUT=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | HOME="$LOV/home" PATH="$LOV/df:$PATH" CLAUDE_PROJECT_DIR="$1" bash "$ROOT/hooks/order-brief.sh" 2>&1); LOV_RC=$?
 }
 lov_g() { # <needle> -> safe|yours|none: the group of LOV_OUT that lists it
   printf '%s\n' "$LOV_OUT" | awk -v n="$1" '
@@ -16301,6 +16413,40 @@ expect "order-brief: 400 data entries in order: silent, under a second" " yes" "
 (cd "$LOV_DD" && awk 'BEGIN { for (i = 1; i <= 2000; i++) { f = "n" i; print "" > f; close(f) } }')
 lov_t=$(date +%s%N); lov_line "$LOV/clean"; lov_t=$((($(date +%s%N) - lov_t) / 1000000))
 expect "order-brief: 2000 data entries without a row: counted, within three seconds" "data: 2000 entries not in INDEX.md (cct-data shows them) yes" "$LOV_OUT $([ "$lov_t" -lt 3000 ] && echo yes || echo "$lov_t ms")"
+rm -rf "$LOV_DD"; git -C "$LOV/clean" branch one main
+# v7.8.0 B-55: little space, and rows marked archive
+rm -rf "$LOV_DD"; git -C "$LOV/clean" branch -q -D one; mkdir -p "$LOV_DD"
+lov_low="data: 40.0 G free on this drive (cct-data shows the largest entries)"
+lov_df 1048576000 41943040; lov_line "$LOV/clean"
+expect "order-brief: little space, also without INDEX.md" "$lov_low" "$LOV_OUT"
+printf '| nothing |\n' > "$LOV_DD/INDEX.md"; lov_line "$LOV/clean"
+expect "order-brief: little space, also with an index that cannot be read" "$lov_low" "$LOV_OUT"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| gone | x | always | archive |\n' > "$LOV_DD/INDEX.md"; lov_line "$LOV/clean"
+expect "order-brief: little space, data in order" "$lov_low" "$LOV_OUT"
+touch "$LOV_DD/a" "$LOV_DD/.part-pc-a"; : > "$LOV/df.calls"
+for v in du stat; do printf '#!/bin/sh\necho measured >> "%s"\n' "$LOV/measured" > "$LOV/df/$v"; chmod +x "$LOV/df/$v"; done
+lov_line "$LOV/clean"
+expect "order-brief: little space first, then the counts; an unfinished copy is not counted" \
+  "data: 40.0 G free on this drive, 1 entry not in INDEX.md (cct-data shows them)" "$LOV_OUT"
+expect "order-brief: df is asked once, no size is measured" "1 no" "$(grep -c '' "$LOV/df.calls") $([ -e "$LOV/measured" ] && echo yes || echo no)"
+rm "$LOV/df/du" "$LOV/df/stat" "$LOV_DD/a" "$LOV_DD/.part-pc-a"
+for v in "1048576000:0:0 K" "1048576000:-4:0 K" "524288000:41943040:40.0 G"; do
+  IFS=: read -r lov_total lov_free lov_text <<<"$v"
+  lov_df "$lov_total" "$lov_free"; lov_line "$LOV/clean"
+  expect "order-brief: full or nearly full ($lov_free of $lov_total)" "data: $lov_text free on this drive (cct-data shows the largest entries)" "$LOV_OUT"
+done
+lov_df 1048576000 41943040 "//nas/my share 1 2 3" "/mnt/my nas"; lov_line "$LOV/clean"
+expect "order-brief: little space, a device name with blanks" "$lov_low" "$LOV_OUT"
+for v in "1048576000:104857600:a tenth free" "2097152000:157286400:under a tenth, but over 100 GiB" "524288000:62914560:under 100 GiB, but over a tenth" "0:0:a size of 0"; do
+  IFS=: read -r lov_total lov_free lov_text <<<"$v"
+  lov_df "$lov_total" "$lov_free"; lov_line "$LOV/clean"
+  expect "order-brief: enough space: $lov_text: silent" "" "$LOV_OUT"
+done
+rm "$LOV/df.out"; lov_line "$LOV/clean"
+expect "order-brief: df fails: silent" "rc=0 " "rc=$LOV_RC $LOV_OUT"
+lov_df 1048576000 524288000
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| moved | x | 2001-01-01 | archive |\n' > "$LOV_DD/INDEX.md"; lov_line "$LOV/clean"
+expect "order-brief: an archived entry is not missing, its date counts" "data: 1 entry past its date (cct-data shows them)" "$LOV_OUT"
 rm -rf "$LOV_DD"; git -C "$LOV/clean" branch one main
 mkdir -p "$LOV/plain"
 lov_line "$LOV/plain"

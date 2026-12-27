@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # data.sh -- a project's data folder, for what is not for the repository (v7.7.0, B-46; design:
-# docs/plans/2026-12-27-data-design.md). Sourced: sets no options, exits only when dd_inventory is interrupted.
+# docs/plans/2026-12-27-data-design.md). Sourced: sets no options, exits only when a measuring run is interrupted.
 # bin/cct-data is its command.
 #
-#   dd_locate <dir>  finds the project of <dir> and its data folder. Sets DD_TOP, DD_DIR (as written) and DD_REAL (links
-#                    resolved; it may not exist). Returns 1 with DD_WHY when the folder may not be used.
-#   dd_rows          one line per row of DD_REAL/INDEX.md, tab-separated: name, keep until. Returns 1 when it cannot be
-#                    read or holds no table with the columns `what` and `keep until`
+#   dd_locate <dir>  finds the project of <dir> and its data folder. Sets DD_TOP, DD_NAME (the project's name; may be
+#                    empty when the folder is set), DD_SET (1 when **Data folder** is set), DD_DIR (as written) and
+#                    DD_REAL (links resolved; it may not exist). Returns 1 with DD_WHY when the folder may not be used.
+#   dd_rows          one line per row of DD_REAL/INDEX.md, tab-separated: name, keep until, where (empty without that
+#                    column). Returns 1 when it cannot be read or holds no table with the columns `what` and `keep until`
 #   dd_report | dd_init | dd_clean | dd_inventory
 #
-# Only dd_clean removes anything, and only entries directly in DD_REAL/tmp that _dd_look lets go. In doubt they stay.
+# Only dd_clean removes anything of the data, and only entries directly in DD_REAL/tmp that _dd_look lets go. In doubt
+# they stay.
 # File names and index cells are other people's text: they are printed through dd_safe.
 
 _dd_lib=${BASH_SOURCE%/*}
@@ -54,22 +56,25 @@ _dd_no() {
 
 dd_locate() {
   local f home a n rest=
-  DD_WHY= DD_DIR= DD_REAL=
+  DD_WHY= DD_DIR= DD_REAL= DD_NAME= DD_SET=
   _dd_absolute "${HOME:-}" && home=$(CDPATH='' cd -P -- "$HOME" 2>/dev/null && pwd -P) || { _dd_no "HOME is not set to a folder"; return 1; }
   a=$(CDPATH='' cd -P -- "$1" && pwd -P) || { _dd_no "the current folder cannot be read"; return 1; }
   DD_TOP=$(_dd_up "$a" _dd_repo) || DD_TOP=$a
+  n=$(_bl_origin "$DD_TOP")
+  if [ -z "$n" ]; then # the main checkout, so that every worktree has the same folder
+    n=$(git -C "$DD_TOP" rev-parse --git-common-dir 2>/dev/null)
+    n=${n%/.git}
+    case $n in ''|.|.git) n=$DD_TOP ;; esac
+    n=${n##*/} n=${n%.git}
+  fi
+  case $n in .|..) ;; *) DD_NAME=$n ;; esac
   f=$(_bl_field "$DD_TOP" 'Data folder')
+  DD_SET=1
   case $f in
     ''|*'{{'*)
-      n=$(_bl_origin "$DD_TOP")
-      if [ -z "$n" ]; then # the main checkout, so that every worktree has the same folder
-        n=$(git -C "$DD_TOP" rev-parse --git-common-dir 2>/dev/null)
-        n=${n%/.git}
-        case $n in ''|.|.git) n=$DD_TOP ;; esac
-        n=${n##*/} n=${n%.git}
-      fi
-      case $n in ''|.|..) _dd_no "the project has no name; set **Data folder** in PROJECT_CONTEXT.md"; return 1 ;; esac
-      f=$HOME/cct-data/$n ;;
+      DD_SET=
+      [ -n "$DD_NAME" ] || { _dd_no "the project has no name; set **Data folder** in PROJECT_CONTEXT.md"; return 1; }
+      f=$HOME/cct-data/$DD_NAME ;;
     '~') f=$HOME ;;
     '~/'*) f=$HOME/${f#??} ;;
   esac
@@ -96,6 +101,7 @@ dd_locate() {
 dd_rows() {
   LC_ALL=C awk '
     function trim(s) { gsub(/^[ \t`]+|[ \t`]+$/, "", s); return s }
+    function cell(s) { s = trim(s); gsub(/\t/, " ", s); return s } # a tab would move the fields behind it
     { sub(/^\357\273\277/, ""); sub(/\r$/, "") }
     /^[ \t]*\|/ {
       gsub(/\\\|/, "\001"); sub(/^[ \t]*\|/, ""); sub(/\|[ \t]*$/, "")
@@ -104,15 +110,17 @@ dd_rows() {
       for (i = 1; i <= n; i++) if (c[i] !~ /^[ \t:-]*$/) rule = 0
       if (rule) next
       if (!(what && until)) {
+        where = 0
         for (i = 1; i <= n; i++) {
           t = tolower(trim(c[i]))
           if (t == "what") what = i
           if (t == "keep until") until = i
+          if (t == "where") where = i
         }
         next
       }
       name = trim(c[what]); sub(/\/+$/, "", name); sub(/^(\.\/+)+/, "", name); gsub(/\001/, "|", name)
-      if (name != "") printf "%s\t%s\n", name, trim(c[until])
+      if (name != "") printf "%s\t%s\t%s\n", name, cell(c[until]), where ? cell(c[where]) : ""
     }
     END { exit !(what && until) }' "$DD_REAL/INDEX.md" 2>/dev/null
 }
@@ -185,18 +193,61 @@ _dd_human() {
   awk -v k="$1" 'BEGIN { if (k < 1024) printf "%d K", k; else if (k < 1048576) printf "%.1f M", k / 1024; else printf "%.1f G", k / 1048576 }'
 }
 
+# _dd_free: DD_FREE and DD_SIZE, in KiB, of the drive of DD_REAL; 1 when df's answer cannot be read. The device and the
+# mount point may hold blanks, so the numbers are found by the `%` field behind them.
+_dd_free() {
+  local out re=' ([0-9]+) +-?[0-9]+ +(-?[0-9]+) +[0-9]+% +/'
+  DD_FREE= DD_SIZE=
+  out=$(LC_ALL=C df -Pk "$DD_REAL" 2>/dev/null) && [[ $out =~ $re ]] || return 1
+  DD_SIZE=${BASH_REMATCH[1]} DD_FREE=${BASH_REMATCH[2]}
+  case $DD_FREE in -*) DD_FREE=0 ;; esac # BSD: less than nothing is left for others than root
+  [ "$DD_SIZE" -gt 0 ]
+}
+
+# _dd_low: under a tenth of the drive is free, and under 100 GiB.
+_dd_low() { _dd_free && [ $((DD_FREE * 10)) -lt "$DD_SIZE" ] && [ "$DD_FREE" -lt 104857600 ]; }
+
 _dd_missing() {
   [ -d "$DD_REAL" ] && return 1
-  printf 'no data folder: %s\nstart one with: cct-data --init\n' "$(dd_safe "$DD_DIR")"
+  if [ -n "$DD_SET" ]; then
+    printf 'the data folder %s is not there. Is its drive connected? For a new folder: cct-data --init\n' "$(dd_safe "$DD_DIR")"
+  else
+    printf 'no data folder: %s\nstart one with: cct-data --init\n' "$(dd_safe "$DD_DIR")"
+  fi
+}
+
+# _dd_largest: the five largest entries at the top of the folder, tmp/ too. INDEX.md and unfinished copies are not
+# among them.
+_dd_largest() {
+  local e rc shopts todo=()
+  shopts=$(shopt -p dotglob nullglob)
+  shopt -s dotglob nullglob
+  for e in "$DD_REAL"/*; do
+    case ${e##*/} in INDEX.md|.part-*) ;; *) todo+=("$e") ;; esac
+  done
+  eval "$shopts"
+  [ ${#todo[@]} != 0 ] || return 0
+  _dd_begin 2>/dev/null || { echo "largest entries: not measured, no scratch folder"; return 0; }
+  _dd_scan "$DD_END" "${todo[@]}"
+  rc=$?
+  if [ "$rc" = 2 ]; then echo "largest entries: not measured, it takes too long"
+  elif [ -s "$DD_SCAN" ]; then
+    echo "largest entries:"
+    DD_ROOT=$DD_REAL DD_PART=$rc DD_INDENT='  ' _dd_table group 5
+  elif [ "$rc" != 0 ]; then echo "largest entries: not measured, the scan failed"
+  fi
+  _dd_end
 }
 
 dd_report() {
   _dd_missing && return 0
-  local kb safe old= kept= at= shopts e
+  local kb safe old= kept= at= free= shopts e
   DD_ROWS=
   kb=$(du -sk -- "$DD_REAL" 2>/dev/null) && at= || at='at least '
-  printf 'data folder: %s (%s%s)\n' "$(dd_safe "$DD_DIR")" "$at" "$(_dd_human "${kb%%[!0-9]*}")"
+  ! _dd_free || free=", $(_dd_human "$DD_FREE") free on this drive"
+  printf 'data folder: %s (%s%s%s)\n' "$(dd_safe "$DD_DIR")" "$at" "$(_dd_human "${kb%%[!0-9]*}")" "$free"
   [ -r "$DD_REAL" ] || { echo "it cannot be read"; return 1; }
+  _dd_largest
   if _dd_there "$DD_REAL/INDEX.md"; then
     DD_ROWS=$(dd_rows) || { echo "INDEX.md cannot be read, or has no table with the columns what and keep until"; return 1; }
   elif _dd_there "$DD_REAL/tmp"; then
@@ -220,21 +271,34 @@ dd_report() {
   _dd_section 'in INDEX.md, but missing' "$DD_NOENTRY"
   _dd_section 'past its date' "$DD_PAST"
   _dd_section 'date not readable, use YYYY-MM-DD or always' "$DD_UNREAD"
+  _dd_section 'in the archive' "$DD_ARCHIVED"
+  _dd_section 'marked as archived, but also here' "$DD_BOTH"
+  _dd_section 'unfinished copies' "$DD_UNFINISHED"
   _dd_section "older than $DD_DAYS days in tmp/, cct-data --clean removes them" "$old"
   _dd_section 'kept in tmp/, cct-data --clean does not remove them' "$kept"
   [ -z "$old" ] || _dd_unchecked
-  [ -n "$DD_NOROW$DD_NOENTRY$DD_PAST$DD_UNREAD$old$kept" ] || echo "nothing to note"
+  [ -n "$DD_NOROW$DD_NOENTRY$DD_PAST$DD_UNREAD$DD_ARCHIVED$DD_BOTH$DD_UNFINISHED$old$kept" ] || echo "nothing to note"
 }
 
-# _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST and DD_UNREAD, one safe line per
+# _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST, DD_UNREAD, DD_ARCHIVED (rows
+# marked archive: not looked for here), DD_BOTH (those that are here too) and DD_UNFINISHED (.part-*), one safe line per
 # entry. The names are made safe together at the end: a process per name is too slow for the line at session start.
 _dd_index() {
-  local name until shopts e nl=$DD_NL today norow= noentry= past= unread=
+  local line name rest until where here shopts e nl=$DD_NL today
+  local norow= noentry= past= unread= archived= both= unfinished=
   today=$(date +%Y-%m-%d)
-  while IFS=$'\t' read -r name until; do
+  while IFS= read -r line; do # not `read` with a tab as IFS: it would drop an empty field
+    name=${line%%$'\t'*} rest=${line#*$'\t'}
+    until=${rest%%$'\t'*} where=${rest#*$'\t'}
     [ -n "$name" ] || continue
-    case /$name/ in */./*|*/../*) noentry=$noentry$name$nl; continue ;; esac
-    _dd_there "$DD_REAL/$name" || { noentry=$noentry$name$nl; continue; }
+    here=
+    case /$name/ in */./*|*/../*) ;; *) ! _dd_there "$DD_REAL/$name" || here=1 ;; esac
+    case $where in
+      [Aa][Rr][Cc][Hh][Ii][Vv][Ee])
+        archived=$archived$name$nl
+        [ -z "$here" ] || both=$both$name$nl ;;
+      *) [ -n "$here" ] || { noentry=$noentry$name$nl; continue; } ;;
+    esac
     case $until in
       [Aa][Ll][Ww][Aa][Yy][Ss]) ;;
       *) if ! _dd_date "$until"; then unread="$unread$name ($until)$nl"
@@ -247,7 +311,10 @@ EOF
   shopt -s dotglob nullglob
   for e in "$DD_REAL"/*; do
     name=${e##*/}
-    case $name in INDEX.md|tmp) continue ;; esac
+    case $name in
+      INDEX.md|tmp) continue ;;
+      .part-*) unfinished=$unfinished${name//[$'\n\r\t']/ }$nl; continue ;;
+    esac
     case $nl$1 in *"$nl$name"$'\t'*) ;; *) norow=$norow${name//[$'\n\r\t']/ }$nl ;; esac
   done
   eval "$shopts"
@@ -255,6 +322,9 @@ EOF
   DD_NOENTRY=$(printf '%s' "$noentry" | bl_safe)${noentry:+$nl}
   DD_PAST=$(printf '%s' "$past" | bl_safe)${past:+$nl}
   DD_UNREAD=$(printf '%s' "$unread" | bl_safe)${unread:+$nl}
+  DD_ARCHIVED=$(printf '%s' "$archived" | bl_safe)${archived:+$nl}
+  DD_BOTH=$(printf '%s' "$both" | bl_safe)${both:+$nl}
+  DD_UNFINISHED=$(printf '%s' "$unfinished" | bl_safe)${unfinished:+$nl}
 }
 
 dd_init() {
@@ -295,8 +365,27 @@ dd_clean() {
     exit "$rc" )
 }
 
-# ---- --inventory: names, sizes and dates only. The one file read is the list of installed plugins. Removes nothing
-# but its own scratch folder.
+# ---- measuring, for --inventory and the report: names, sizes and dates only. The one file read is the list of installed
+# plugins. Removes nothing but its own scratch folder.
+
+# _dd_begin: what _dd_scan and _dd_table need: a scratch folder, the end time and the form of stat; _dd_end removes the
+# folder. CCT_DATA_SECONDS shortens the limit (the tests use it).
+_dd_begin() {
+  local limit=${CCT_DATA_SECONDS:-55} # for measuring: the rest of the minute is for sorting and printing
+  case $limit in ''|*[!0-9]*) limit=55 ;; esac
+  DD_WORK=$(mktemp -d "${TMPDIR:-/tmp}/cct-data.XXXXXX") || return 1
+  DD_PID=
+  trap '[ -z "$DD_PID" ] || kill "$DD_PID" 2>/dev/null; rm -rf -- "$DD_WORK"; exit 130' HUP INT PIPE TERM
+  DD_SCAN=$DD_WORK/scan
+  DD_END=$((SECONDS + limit))
+  if stat -c %Y / >/dev/null 2>&1; then DD_STATOPT=-c DD_STATFMT='%h %i %b %Y %n'
+  else DD_STATOPT=-f DD_STATFMT='%l %i %b %m %N'; fi
+}
+
+_dd_end() {
+  rm -rf -- "$DD_WORK"
+  trap - HUP INT PIPE TERM
+}
 
 # _dd_run <end, in $SECONDS> <out file> <command...>: 2 when the time is up (the command is ended), else its code.
 _dd_run() {
@@ -428,19 +517,11 @@ _dd_place() { # <end> <label> <folder>
   _dd_sum "$2" $?
 }
 
-# dd_inventory: cheap places first, ~/.cache last. CCT_DATA_SECONDS shortens the limit (the tests use it).
+# dd_inventory: cheap places first, ~/.cache last.
 dd_inventory() {
   local claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude} codex=${CODEX_HOME:-$HOME/.codex} tmp=${TMPDIR:-/tmp}
-  local limit=${CCT_DATA_SECONDS:-55} work shopts rc
-  case $limit in ''|*[!0-9]*) limit=55 ;; esac
-  # 55 s for measuring: the rest of the minute is for sorting and printing
-  work=$(mktemp -d "$tmp/cct-data.XXXXXX") || return 1
-  DD_PID=
-  trap '[ -z "$DD_PID" ] || kill "$DD_PID" 2>/dev/null; rm -rf -- "$work"; exit 130' HUP INT PIPE TERM
-  DD_SCAN=$work/scan
-  DD_END=$((SECONDS + limit))
-  if stat -c %Y / >/dev/null 2>&1; then DD_STATOPT=-c DD_STATFMT='%h %i %b %Y %n'
-  else DD_STATOPT=-f DD_STATFMT='%l %i %b %m %N'; fi
+  local shopts rc
+  _dd_begin || return 1
   shopts=$(shopt -p dotglob nullglob)
   shopt -s dotglob nullglob
 
@@ -460,12 +541,11 @@ dd_inventory() {
   fi
   # this run's own scratch folder is left out of the temporary folder
   if [ -d "$tmp" ]; then
-    _dd_run "$(_dd_share 2)" "$DD_SCAN" find "$tmp/" -path "$tmp/${work##*/}" -prune -o -type f -exec stat "$DD_STATOPT" "$DD_STATFMT" {} +
+    _dd_run "$(_dd_share 2)" "$DD_SCAN" find "$tmp/" -path "$tmp/${DD_WORK##*/}" -prune -o -type f -exec stat "$DD_STATOPT" "$DD_STATFMT" {} +
     _dd_sum "temporary folder $tmp" $?
   fi
   if [ -d "$HOME/.cache" ]; then _dd_cache "$DD_END" "$HOME/.cache"; else echo "~/.cache: none"; fi
 
   eval "$shopts"
-  rm -rf -- "$work"
-  trap - HUP INT PIPE TERM
+  _dd_end
 }
