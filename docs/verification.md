@@ -161,7 +161,7 @@ Without an option it lists, and updates only origin's tracking references (`git 
 | It says | Means | Do this |
 |---|---|---|
 | `not in INDEX.md` | a file or folder without a row | add a row: what, why, keep until (`YYYY-MM-DD` or `always`) |
-| `in INDEX.md, but missing` | a row without its file | remove the row, or bring the file back |
+| `in INDEX.md, but missing` | a row without its file | look for the file first, also among unfinished copies in the archive. Remove the row only when the data is not needed |
 | `past its date` | it was to be kept until then | delete it yourself, or set a new date |
 | `older than 14 days in tmp/` | nothing in it changed for 14 days, content or status | `cct-data --clean` removes it |
 | `kept in tmp/` | old, but `INDEX.md` lists it, it holds a git repository, something is mounted in it, a program uses it, or it cannot be read | look into it; `--clean` never touches it |
@@ -170,7 +170,7 @@ Without an option it lists, and updates only origin's tracking references (`git 
 | `the data folder ... is not used` | the path is `/`, your home folder, the project, or inside a repository | correct `**Data folder**` |
 
 - **Moved or unpacked files** count as new for 14 days, also with an old date.
-- **Running programs** are seen on Linux only, and only your own. A Python environment in use is not seen, because the program itself lies elsewhere. On other systems a line says that nothing was checked.
+- **Running programs** are seen on Linux only, and only your own. A Python environment in use is seen only while it has loaded a compiled module from there, because the program itself lies elsewhere. On other systems a line says that nothing was checked.
 - **Nothing outside `tmp/`** is ever removed by a command. You decide.
 
 ### The archive of `cct-data` (v7.8.0)
@@ -188,7 +188,7 @@ A step that fails stops the move, and the original stays. Most messages say what
 |---|---|---|
 | `the archive is not connected` | the folder or its marker file `.cct-archive` is missing. An empty mount point looks like that | connect the drive; never create the marker by hand |
 | `in the archive, which is not connected` | the entries are there, nobody can look now | nothing |
-| `marked as archived, but also here` | the move stopped after the copy was complete | compare the two, then delete the one here |
+| `marked as archived, but also here` | the move was killed before the original was gone | delete the one here only if every file in it is the same in the archive. If not, the one here may be newer: keep it |
 | `unfinished copies` | a move broke off; the part is named `.part-...` | run the same command again, it goes on; or delete the part |
 | `only that machine brings it back` | another machine archived the entry | read it in the archive, or fetch it there |
 | `it holds a link or a special file` | a NAS often cannot store these | pack the entry into one file first |
