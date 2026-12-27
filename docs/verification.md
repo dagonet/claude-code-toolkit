@@ -244,7 +244,7 @@ Without an option it lists, and updates only origin's tracking references (`git 
 | `a program is running in it` | a terminal or a session is open there | close it |
 | `locked` | an agent is at work, or somebody locked it | wait, or `git worktree unlock` |
 | `its folder is missing` | deleted by hand, or a disk is not mounted | mount it, or `git worktree prune` |
-| `finished, but you are in it` | no command can remove the folder it runs in | switch to the trunk, or run `cct-clean` in another checkout |
+| `finished, but you are in it` | `cct-clean` does not remove the folder you are in | run it in another checkout |
 | `no branch is checked out`, `its state cannot be read` | nobody can tell whether it is finished | look into it |
 | `4 untracked files not changed for more than 7 days` | files that Git does not have | commit, ignore or delete them. Until then the line at session start stays |
 | `stash@{0}` | changes put aside | `git stash pop`, or `git stash drop` |
