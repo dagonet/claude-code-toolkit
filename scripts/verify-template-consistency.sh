@@ -257,11 +257,11 @@ if [ -s hooks/run-gate.sh ]; then
 else
   ko "hook-ref: hooks/run-gate.sh MISSING/empty at repo root (cct-gate has nothing to run)"
 fi
-# v7.7.0: the plugin's bin/cct-data runs hooks/lib/data.sh; on PATH it needs the exec bit in the index.
-if [ -s hooks/lib/data.sh ] && git ls-files -s bin/cct-data | grep -q '^100755'; then
-  ok "hook-ref: bin/cct-data is 100755 and hooks/lib/data.sh exists"
+# v7.7.0: the plugin's bin/cct-data runs hooks/lib/data.sh and data-archive.sh; on PATH it needs the exec bit in the index.
+if [ -s hooks/lib/data.sh ] && [ -s hooks/lib/data-archive.sh ] && git ls-files -s bin/cct-data | grep -q '^100755'; then
+  ok "hook-ref: bin/cct-data is 100755, hooks/lib/data.sh and data-archive.sh exist"
 else
-  ko "hook-ref: bin/cct-data is not tracked as 100755, or hooks/lib/data.sh is missing or empty"
+  ko "hook-ref: bin/cct-data is not tracked as 100755, or hooks/lib/data.sh or data-archive.sh is missing or empty"
 fi
 
 # ---------------------------------------------------------------------------
@@ -5951,7 +5951,7 @@ echo
 note "Check 91: documents hold no more lines over 400 characters than their fixed number (0 for a file not listed)"
 C91_CAPS='
 7 .claude/skills/self-review/SKILL.md
-7 PROJECT_STATE.md
+6 PROJECT_STATE.md
 2 agents/coder.md
 4 plugins/cct-jev/skills/jev/SKILL.md
 2 plugins/dotnet-tools/agents/dotnet-coder.md

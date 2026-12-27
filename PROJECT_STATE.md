@@ -2,10 +2,10 @@
 
 ## Now
 
-- **Goal:** the data archive (v7.8.0), up to the point where only the user can go on (B-56).
-- **Done:** v7.4.0 to v7.7.0, released and installed on the Linux server. Merge consent is on there since 2026-12-27.
-- **Current step:** the archive on `feat/archive`, in three parts, each with its own review. The Windows tests of v7.7.0 run on the PC.
-- **Next step:** the pull request of v7.8.0; after the Windows tests the installation of v7.7.0 on the PC.
+- **Goal:** none set. The last one, the data archive (B-56), is reached with the pull request of v7.8.0.
+- **Done:** v7.4.0 to v7.7.0, released and installed on the Linux server, and on the PC for Claude Code. Merge consent is on there since 2026-12-27.
+- **Current step:** the pull request of v7.8.0 waits for the user's merge. The Windows tests of v7.7.0 ended with 3 failures of 8,860 (B-60).
+- **Next step:** release and installation of v7.8.0, then a trial with the NAS.
 - **Waits for the user:** the paths of the NAS for a trial; the inventory of both machines and the data folders (B-58); ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
 
 ## Backlog
@@ -14,10 +14,6 @@
 
 ### Ranked
 
-- B-56 [p1] [2026-12-27] Goal: the data archive (v7.8.0), ready for the user to merge
-  Text: Ship the data archive (v7.8.0) up to the point where only I can continue. Done when: 1. cct-data can move an entry to the archive and bring it back, comparing every file before the original is removed. 2. A full or disconnected target loses nothing, shown by tests. 3. A real move between two drives of this server and back gave identical files. 4. Every part and the whole are reviewed, and the full test run is green on this server. 5. The v7.8.0 pull request is open with short, true documents. 6. One small change to the documents only was merged by an agent. The merge of v7.8.0, the release, the installation and the NAS trial wait for me. Do not start other features; record new ideas in the backlog. Stop and ask if you need a decision from me.
-- B-55 [p2] [in progress] [2026-12-27] An archive for data (v7.8.0): one place per machine, for example a NAS; moved data stays in the index; a line when the drive gets full
-  Helps the goal: it is the archive itself, points 1 to 5. Point 6, a merge by an agent, is pull request 240 with this change of the backlog.
 - B-21 [p4] sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 [p4] Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
 - B-29 [p4] Plugin `bin/` folder: `claude plugin validate` warns that claude.ai refuses a plugin with files in `bin/`, and `--strict` fails on it, on the missing marketplace description and on the root `CLAUDE.md` (measured 2026-12-11 on 2.1.345). Terminal sessions load the plugin unchanged. Decide before any publication on claude.ai
@@ -37,6 +33,10 @@
 - B-54 [p4] `enforce-agent-contract` lets a bold `**Gate:**` with nothing behind it pass (review of B-53)
 - B-57 [p4] A goal's text is one line by rule, so in this repository a long goal counts as a wall of text in check 91 (found 2026-12-27)
 - B-58 [p4] [waiting] [2026-12-27] Left of the goal B-48: look at the inventory of both machines with the user, and give each active project its data folder
+- B-59 [p4] Archive of `cct-data`, what its safety reviews left, no data at risk: with a full home drive the clean-up fails and a message is wrong (a tested one-line fix is in the review: compare without a scratch file)
+- B-62 [p4] Archive, more of the same: one refused attribute costs the dates of all files; a read error removes the unfinished copy; two locks can look alike without a machine id; some interrupts print nothing; a leftover full copy is not in the report
+- B-60 [p3] The line at session start (`order-brief`) takes a fixed 3.5 s on the idle PC, whatever the project; two rows with a time limit fail there. 42 process starts at 18 ms explain only a part: trace it with times first. A third row, `cct-clean: git refuses`, expects `/tmp/...` where git on Windows prints `C:/Users/...` (v7.7.0, 2026-12-27)
+- B-61 [p4] The drift check does not say that `permissions.deny` lacks entries of the reference: on the PC the five names of the `git-tools` plugin's writing tools were missing, only the old names were denied (seen at the installation of v7.7.0, 2026-12-27)
 - B-8 [p5] (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 [p5] (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 [p5] (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
@@ -45,6 +45,8 @@
 
 ### Done
 
+- B-56 Goal: the data archive (v7.8.0), ready for the user to merge. Reached: safety review and review of the whole passed, full tests green, a real move between two drives and back, one change of documents merged by an agent (#240), pull request open (v7.8.0)
+- B-55 An archive for data: `cct-data --archive-to`, `--archive` and `--fetch`; moved data stays in the index; a line when the drive gets full (v7.8.0)
 - B-48 [dropped] Goal: projects that stay in order and follow the user's goal: replaced by B-56. Its four releases v7.4.0 to v7.7.0 are out; what is left is B-58 (2026-12-27)
 - B-53 `enforce-agent-contract` accepts concerns below the word `Concerns:`, as the agent files ask for them (v7.7.0)
 - B-52 This repository runs `enforce-agent-contract` and `goal-note`, so that an approving review is recorded and a typed `/goal` reaches the backlog here; check 92 names project hooks it leaves out (v7.7.0)
@@ -63,5 +65,3 @@
 - B-22 sync-template SKILL.md: the "Already in sync" shortcut no longer finalizes without step 6b (v7.2.0)
 - B-25 sync-template SKILL.md: the hook probe takes the plugin copy the skill was loaded from, and the `Gates:` line names the copy probed (v7.2.0)
 - B-18 Once-class lines: the sync offers the changed lines of a once-class file (`PROJECT_CONTEXT.md`) that the project still holds in their old form, adopt or skip (v7.1.0)
-- B-7 Retro counter: the question flag is reset after a typed user row; two-sided fixtures pin the rows (v7.1.0)
-- B-12 Model ladder: at fable, stop and tell the user; the Jev skill names the review floor difference; the other leftovers were already fixed or moved to B-20 (v7.1.0)

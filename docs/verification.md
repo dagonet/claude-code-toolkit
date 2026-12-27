@@ -161,7 +161,7 @@ Without an option it lists, and updates only origin's tracking references (`git 
 | It says | Means | Do this |
 |---|---|---|
 | `not in INDEX.md` | a file or folder without a row | add a row: what, why, keep until (`YYYY-MM-DD` or `always`) |
-| `in INDEX.md, but missing` | a row without its file | remove the row, or bring the file back |
+| `in INDEX.md, but missing` | a row without its file | look for the file first, also among unfinished copies in the archive. Remove the row only when the data is not needed |
 | `past its date` | it was to be kept until then | delete it yourself, or set a new date |
 | `older than 14 days in tmp/` | nothing in it changed for 14 days, content or status | `cct-data --clean` removes it |
 | `kept in tmp/` | old, but `INDEX.md` lists it, it holds a git repository, something is mounted in it, a program uses it, or it cannot be read | look into it; `--clean` never touches it |
@@ -170,8 +170,37 @@ Without an option it lists, and updates only origin's tracking references (`git 
 | `the data folder ... is not used` | the path is `/`, your home folder, the project, or inside a repository | correct `**Data folder**` |
 
 - **Moved or unpacked files** count as new for 14 days, also with an old date.
-- **Running programs** are seen on Linux only, and only your own. A Python environment in use is not seen, because the program itself lies elsewhere. On other systems a line says that nothing was checked.
-- **Nothing outside `tmp/`** is ever removed by a command. You decide.
+- **Running programs** are seen on Linux only, and only your own. A Python environment in use is seen only while it has loaded a compiled module from there, because the program itself lies elsewhere. On other systems a line says that nothing was checked.
+- **Outside `tmp/`** only `--archive` and `--fetch` remove something: the original, after its copy was compared and noted. Everything else you decide.
+
+### The archive of `cct-data` (v7.8.0)
+
+```mermaid
+flowchart LR
+  A["copy beside<br/>the target"] --> B["compare folders<br/>and SHA-256"]
+  B --> C["give it its name,<br/>row in the archive"]
+  C --> D["mark the row here"] --> E["remove the original"]
+```
+
+A step that fails stops the move, and the original stays. Most messages say what to do. These need a word more:
+
+| It says | Means | Do this |
+|---|---|---|
+| `the archive is not connected` | the folder or its marker file `.cct-archive` is missing. An empty mount point looks like that | connect the drive; never create the marker by hand |
+| `in the archive, which is not connected` | the entries are there, nobody can look now | nothing |
+| `in the archive, but missing` | the archive is connected, the entry is not in it | look there under the project's former name, if it was renamed; else in an older copy of the archive |
+| `marked as archived, but also here` | the move was killed before the original was gone | delete the one here only if every file in it is the same in the archive. If not, the one here may be newer: keep it |
+| `unfinished copies` | a run was killed while copying; the part is named `.part-...`, here or in the archive | run the command again, it starts a fresh copy. Delete the part only when the entry itself is there, complete, and no run is at work |
+| `only that machine brings it back` | another machine archived the entry | read it in the archive, or fetch it there. After a renaming of this machine: change the cell that the message names |
+| `it holds a link or a special file` | a NAS often cannot store these | pack the entry into one file first |
+| `another run is at work` | a run on the machine it names, or a killed one that left its lock | wait. Only when no run and no copy works there any more, remove the folder it names |
+| `once more, without times and rights` | a NAS may refuse them; the contents are compared all the same | nothing; to keep them, pack the entry into one file first |
+| `an archive is set already` | the new folder has another marker | copy the whole old archive, marker included. Only the marker is checked: before you delete the old one, `diff -r <old> <new>` must print nothing. Or remove `~/cct-data/archive-place` when nothing is archived |
+
+- **The archive explains itself:** `<archive>/<project>/INDEX.md` has each row, with the machine that moved the entry.
+- **It takes time:** each file is read twice. Large entries can run in the background. A move that broke off starts from the beginning.
+- **Do not write into an entry while it moves.** A change is noticed and stops the move, except in the last moment before the original goes.
+- **Known limit:** the comparison may read a file from this machine's memory instead of the NAS's disk.
 
 ### Refusals of the item check
 

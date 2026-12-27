@@ -22,7 +22,7 @@ flowchart LR
 1. Install Claude Code, Git and [a JSON reader for the hooks](#what-you-need).
 2. In Claude Code, type this and restart the session:
    ```
-   /plugin marketplace add dagonet/claude-code-toolkit#v7.7.0
+   /plugin marketplace add dagonet/claude-code-toolkit#v7.8.0
    /plugin install cct@dagonet
    ```
 3. Clone this repository and [run the setup script](setup.md) for your project.

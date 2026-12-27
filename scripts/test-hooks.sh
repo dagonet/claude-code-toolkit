@@ -15614,9 +15614,9 @@ printf '| what | why it is kept | keep until |\n|---|---|---|\n' > "$DA_D/INDEX.
 expect "data: an index with a header only: every entry is without a row" "-dash \"q\" 'a';.hidden;a b;kept.bin;loose file;old.sav;shots;when;" "$(da_sec 'not in INDEX.md')"
 rm "$DA_D/INDEX.md"; da
 expect "data: no index: said, and the entries are listed" "0 yes yes" "$DA_RC $(da_has 'no INDEX.md') $(da_has 'loose file')"
-da_broken() { # <label> -- the index cannot be used: said, nothing listed, nothing removed
+da_broken() { # <label> -- the index cannot be used: said, no findings, the largest entries still, nothing removed
   printf 'x' > "$DA_D/tmp/stale"; da_age 15 "$DA_D/tmp/stale"; dao
-  expect "data: an index that is $1: said, exit 1, nothing listed" "1 yes no" "$DA_RC $(da_has 'INDEX.md cannot be read') $(da_has 'loose file')"
+  expect "data: an index that is $1: said, exit 1, no findings, the largest entries still" "1 yes no yes" "$DA_RC $(da_has 'INDEX.md cannot be read') $(da_has 'not in INDEX.md') $(da_has 'largest entries:')"
   dao --clean
   expect "data: an index that is $1: --clean removes nothing" "1 yes" "$DA_RC $(da_there "$DA_D/tmp/stale")"
 }
@@ -15763,8 +15763,25 @@ case ${OSTYPE:-} in
     for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$da_pid2/exe") in */prog/*) break ;; esac; sleep 0.2; done
     dao --clean
     expect "data: clean: a program holds a file open, another one runs from the folder: both kept" "yes yes" "$(da_there "$T/open.db") $(da_there "$T/prog/sleep")"
-    kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null ;;
-  *) skip_host "data: clean: a running program works in it" "no Linux /proc" 3 ;;
+    kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null
+    # a library is mapped and then closed: neither open file nor program
+    da_so=$(awk '$6 ~ /\/lib(tinfo|ncurses|readline)/ { print $6; exit }' "/proc/$$/maps")
+    if [ -n "$da_so" ]; then
+      da_reset; mkdir "$T/libone" "$T/lib"; cp "$da_so" "$T/libone/x.so"; printf x > "$T/lib/f"; da_age_tmp
+      LD_PRELOAD="$T/libone/x.so" sleep 60 & da_pid=$!
+      for i in 1 2 3 4 5 6 7 8 9 0; do ! grep -q 'libone' "/proc/$da_pid/maps" || break; sleep 0.2; done
+      dao --clean; kill "$da_pid"; wait "$da_pid" 2>/dev/null
+      expect "data: clean: a program has mapped a file and closed it: kept, a neighbour with a shorter name goes" "yes yes no" \
+        "$(da_there "$T/libone/x.so") $(da_has 'kept: tmp/libone (a running program uses it)') $(da_there "$T/lib")"
+      # names in an old encoding, not UTF-8: of the entry, and of a file in it
+      da_m=$(printf 'M\374ller'); da_reset; mkdir "$T/$da_m" "$T/plain"; cp "$da_so" "$T/$da_m/x.so"; cp "$da_so" "$T/plain/$da_m.so"; da_age_tmp
+      LD_PRELOAD="$T/$da_m/x.so" sleep 60 & da_pid=$!
+      LD_PRELOAD="$T/plain/$da_m.so" sleep 60 & da_pid2=$!
+      for i in 1 2 3 4 5 6 7 8 9 0; do ! LC_ALL=C grep -q 'plain/M' "/proc/$da_pid2/maps" || break; sleep 0.2; done
+      LC_ALL=C.UTF-8 dao --clean; kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null
+      expect "data: clean: a mapped file, a name that is not UTF-8: kept" "yes yes" "$(da_there "$T/$da_m/x.so") $(da_there "$T/plain/$da_m.so")"
+    else skip_host "data: clean: a program has mapped a file and closed it" "this bash has no library to borrow"; fi ;;
+  *) skip_host "data: clean: a running program works in it" "no Linux /proc" 4 ;;
 esac
 da_reset; printf 'x' > "$T/a"; da_age_tmp; OSTYPE=darwin20 dao
 expect "data: report: not on Linux: says that running programs were not checked" "yes a;" "$(da_has 'not checked') $(da_sec 'older than 14 days in tmp/')"
@@ -15873,6 +15890,837 @@ expect "inventory: one that never ends is named, the others are measured" "yes y
   "$(iv_line 'not measured, it takes' | grep -q 'big-endless' && echo yes || echo no) $(iv_line small0 | grep -q ' 1 files' && echo yes || echo no)"
 DA_OUT=$(cd "$DA_P" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$IV/nothing" TMPDIR="$IVT" bash "$ROOT/bin/cct-data" --inventory 2>&1); DA_RC=$?
 expect "inventory: an empty home: exit 0, creates nothing" "0 no" "$DA_RC $(da_there "$IV/nothing")"
+
+# -- v7.8.0 B-55: the column `where`, free space and largest entries, a drive that is not there. `df` is a stand-in: the
+# suite has one drive, and the real one may be full.
+mkdir -p "$DA/df"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexec cat "%s"\n' "$DA/df.calls" "$DA/df.out" > "$DA/df/df"; chmod +x "$DA/df/df" # fails when there is no df.out
+da_df() { # <total KiB> <free KiB> [device] [mounted on]
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n%s %s 1 %s 50%% %s\n' "${3:-/dev/sda1}" "$1" "$2" "${4:-/}" > "$DA/df.out"
+}
+da_df 1048576000 524288000
+dad() { DA_PATH="$DA/df:$DA/aged:$PATH" da "$@"; }
+da_lib() { # <project> <code> -> the output of <code> after dd_locate <project>
+  HOME="$DA_H" PATH="$DA/df:$PATH" bash -c '. "$1/hooks/lib/data.sh"; dd_locate "$2" || { echo "refused: $DD_WHY"; exit 1; }; eval "$3"' _ "$ROOT" "$1" "$2" 2>&1
+}
+da_ctx -
+expect "data: name: the origin's, default folder, not set" "Widget|" "$(da_lib "$DA_P" 'echo "$DD_NAME|$DD_SET"')"
+da_ctx "$DA/abs-data"
+expect "data: name: also with the field set" "Widget|1" "$(da_lib "$DA_P" 'echo "$DD_NAME|$DD_SET"')"
+printf -- '- **Data folder**: `%s`\n' "$DA/abs-data" > "$DA/wt-a/PROJECT_CONTEXT.md"
+expect "data: name: the field set, no origin, in a worktree: the main checkout's" "Main Repo" "$(da_lib "$DA/wt-a" 'echo "$DD_NAME"')"
+rm "$DA/wt-a/PROJECT_CONTEXT.md"
+da_ctx '{{DATA_FOLDER}}'
+expect "data: name: a placeholder is not a set folder" "Widget|" "$(da_lib "$DA_P" 'echo "$DD_NAME|$DD_SET"')"
+da_ctx -
+
+# dd_rows: the third field
+da_reset
+da_rows() { da_lib "$DA_P" dd_rows | tr '\t' '~' | tr '\n' ';'; }
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| a | x | always |\n| b | x | |\n' > "$DA_D/INDEX.md"
+expect "data: rows: an index without the column where" "a~always~;b~~;" "$(da_rows)"
+printf '| Where | what | keep until |\n|---|---|---|\n| archive | a | always |\n| | b | |\n| `ARCHIVE` | c | |\n| x\ty | d | 2001\t01 |\n' > "$DA_D/INDEX.md"
+expect "data: rows: where, found by its heading; empty cells and tabs keep their places" "a~always~archive;b~~;c~~ARCHIVE;d~2001 01~x y;" "$(da_rows)"
+
+# rows marked archive
+da_reset
+printf 'x' > "$DA_D/here"; printf 'x' > "$DA_D/twice"; printf 'x' > "$DA_D/nas-note"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| here | x | always | |\n| moved | x | 2001-01-01 | archive |\n| moved too | x | | Archive |\n| twice | x | always | ARCHIVE |\n| nas-note | x | always | nas |\n| lost | x | always | nas |\n' > "$DA_D/INDEX.md"
+dad
+expect "data: archive: rows marked archive are not missing; another value counts as here" "lost;" "$(da_sec 'in INDEX.md, but missing')"
+expect "data: archive: they are listed" "moved;moved too;twice;" "$(da_sec 'in the archive')"
+expect "data: archive: marked, but also here" "twice;" "$(da_sec 'marked as archived, but also here')"
+expect "data: archive: their dates count" "moved (2001-01-01); moved too ();" "$(da_sec 'past its date') $(da_sec 'date not readable')"
+expect "data: archive: an entry that is here and archived has a row" "" "$(da_sec 'not in INDEX.md')"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| moved | x | always | archive |\n' > "$DA_D/INDEX.md"; rm "$DA_D"/here "$DA_D"/twice "$DA_D"/nas-note
+dad
+expect "data: archive: only archived entries: listed, not 'nothing to note'" "moved; no no" "$(da_sec 'in the archive') $(da_has 'nothing to note') $(da_has 'also here')"
+
+# unfinished copies
+da_reset
+mkdir "$DA_D/.part-pc-big"; printf 'x' > "$DA_D/.part-pc-big/f"; printf 'x' > "$DA_D/.part-one"; printf 'x' > "$DA_D/.partial"
+dad
+expect "data: part: unfinished copies have their own section" ".part-one;.part-pc-big;" "$(da_sec 'unfinished copies')"
+expect "data: part: they are not 'not in INDEX.md'; another dot name is" ".partial;" "$(da_sec 'not in INDEX.md')"
+rm "$DA_D/.partial"; dad
+expect "data: part: only unfinished copies: not 'nothing to note'" no "$(da_has 'nothing to note')"
+
+# free space and the largest entries
+da_reset
+da_kib() { mkdir -p "$(dirname -- "$2")"; dd if=/dev/zero of="$2" bs=1024 count="$1" 2>/dev/null; } # <KiB> <file>
+da_list() { printf '%s\n' "$DA_OUT" | awk '/^largest entries:/ { f = 1; print; next } !/^  / { f = 0 } f' | tr '\n' ';'; }
+dad
+expect "data: free: the size and the free space in the first line" "500.0 G" "$(printf '%s\n' "$DA_OUT" | sed -n '1s/^data folder: .* (.*, \(.*\) free on this drive)$/\1/p')"
+expect "data: largest: only an empty tmp/ and the index: no list" "" "$(da_list)"
+da_kib 600 "$DA_D/one big"; da_kib 300 "$DA_D/two/a"; da_kib 200 "$DA_D/two/deep/b"; da_kib 400 "$DA_D/-three"; da_kib 100 "$DA_D/tmp/c"
+da_kib 64 "$DA_D/five"; da_kib 8 "$DA_D/six"; da_kib 900 "$DA_D/.part-pc-x"; da_age 10 "$DA_D/-three"
+da_kib 4 "$DA_D/seven"; dad
+expect "data: largest: five, largest first, with files and days; an unfinished copy too, INDEX.md not" \
+  "largest entries:;  .part-pc-x: 900 K, 1 files, newest 0d, oldest 0d;  one big: 600 K, 1 files, newest 0d, oldest 0d;  two: 500 K, 2 files, newest 0d, oldest 0d;  -three: 400 K, 1 files, newest 10d, oldest 10d;  tmp: 100 K, 1 files, newest 0d, oldest 0d;  3 more: 76 K;" "$(da_list)"
+da_nl=$'two lines\n1 5 99999998 1 INVENTED'
+if (printf x > "$DA_D/$da_nl") 2>/dev/null; then
+  dad; expect "data: largest: a name with a newline invents no entry" "yes no" "$(da_has "two lines") $(da_has " 47.7 G")"; rm "$DA_D/$da_nl"
+else skip "data: largest: a name with a newline invents no entry" "this system has no such names" 1; fi
+mkdir -p "$DA/badsort"; printf '#!/bin/sh\ncase "$*" in *1,1nr*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v sort)" > "$DA/badsort/sort"; chmod +x "$DA/badsort/sort"
+DA_PATH="$DA/badsort:$DA/df:$PATH" da
+expect "data: largest: the table cannot be written: said" "0 yes no" "$DA_RC $(da_has "not measured") $(da_has "all: nothing")"
+(cd "$DA_P" && HOME="$DA_H" PATH="$DA/df:$PATH" bash "$ROOT/bin/cct-data" 2>"$DA/pipe.err" | head -n 1 >/dev/null)
+expect "data: largest: a reader that stops after one line causes no error text" "" "$(cat "$DA/pipe.err")"
+rm "$DA/df.out"; dad
+expect "data: free: df fails: the first line without it, the rest as before" "0 no yes" "$DA_RC $(da_has 'free on this drive') $(da_has 'largest entries:')"
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nnone 0 0 0 - /x\n' > "$DA/df.out"; dad
+expect "data: free: an answer that cannot be read" no "$(da_has 'free on this drive')"
+da_df 1048576000 524288000 "//nas/my 100% share 1 2 3" "/mnt/my nas"; dad
+expect "data: free: a device name with blanks and numbers" yes "$(da_has ', 500.0 G free on this drive)')"
+da_df 1048576000 524288000; : > "$DA/df.calls"; dad
+expect "data: free: df is asked once, in its portable form" "1 -Pk" "$(grep -c '' "$DA/df.calls") $(cut -c1-3 "$DA/df.calls")"
+mkdir -p "$DA/slow"; printf '#!/bin/sh\ncase "$*" in *"-type f"*) exec sleep 30 ;; esac\nexec "%s" "$@"\n' "$(command -v find)" > "$DA/slow/find"; chmod +x "$DA/slow/find"
+da_start=$SECONDS; CCT_DATA_SECONDS=2 DA_PATH="$DA/slow:$DA/df:$PATH" da
+expect "data: largest: it takes too long: said, within the limit, the rest is there" "0 yes yes yes" \
+  "$DA_RC $(da_has 'largest entries: not measured, it takes too long') $(da_has 'not in INDEX.md') $([ $((SECONDS - da_start)) -lt 15 ] && echo yes || echo no)"
+mkdir -p "$DA/badfind"; printf '#!/bin/sh\ncase "$*" in *"-type f"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v find)" > "$DA/badfind/find"; chmod +x "$DA/badfind/find"
+DA_PATH="$DA/badfind:$DA/df:$PATH" da
+expect "data: largest: the scan fails: said, the rest is there" "0 yes yes" "$DA_RC $(da_has 'largest entries: not measured, the scan failed') $(da_has 'not in INDEX.md')"
+TMPDIR="$DA/no such tmp" dad
+expect "data: largest: no scratch folder: said, the rest is there" "0 yes yes" "$DA_RC $(da_has 'largest entries: not measured, no scratch folder') $(da_has 'not in INDEX.md')"
+mkdir -p "$DA/scratch"; TMPDIR="$DA/scratch" dad
+expect "data: largest: no scratch folder stays" "yes 0" "$(da_has 'largest entries:') $(find "$DA/scratch" -mindepth 1 | wc -l | tr -d ' ')"
+
+# a set folder that is not there, or is an empty mount point
+mkdir -p "$DA/mount point"; da_ctx "$DA/mount point"; dad
+expect "data: set folder, empty: asks for its drive" "0 yes no no" "$DA_RC $(da_has 'no INDEX.md. Is the drive of this folder connected? For a new folder: cct-data --init') $(da_has 'writes one') $(da_has 'nothing to note')"
+# connected and in use, only without an index: listed as with the default folder
+: > "$DA/mount point/one.db"; : > "$DA/mount point/.two"; dad
+expect "data: set folder with files, no INDEX.md: listed, no question about its drive" "0 yes yes yes yes no" "$DA_RC $(da_has 'no INDEX.md: cct-data --init writes one') $(da_has 'not in INDEX.md') $(da_has '  one.db') $(da_has '  .two') $(da_has 'connected?')"
+da_ctx "$DA/unmounted/data"
+da_gone="the data folder $DA/unmounted/data is not there. Is its drive connected? For a new folder: cct-data --init"
+dad
+expect "data: gone: a set folder: is its drive connected" "0 $da_gone" "$DA_RC $DA_OUT"
+dad --clean
+expect "data: gone: the same from --clean, nothing created" "0 $da_gone no" "$DA_RC $DA_OUT $(da_there "$DA/unmounted")"
+da_ctx '{{DATA_FOLDER}}'; rm -rf "$DA_D"; dad
+expect "data: gone: the default folder keeps its text" "no data folder: $DA_H/cct-data/Widget;start one with: cct-data --init;" "$(printf '%s\n' "$DA_OUT" | tr '\n' ';')"
+da_ctx -
+
+# --clean and rows marked archive
+da_reset
+printf 'x' > "$DA_D/top"; printf 'x' > "$DA_H/cct-data/outside"; printf 'x' > "$DA_D/tmp/x"; printf 'x' > "$DA_D/tmp/free"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| top | x | 2001-01-01 | archive |\n| ../outside | x | 2001-01-01 | archive |\n| tmp/x | x | 2001-01-01 | archive |\n' > "$DA_D/INDEX.md"
+da_age 99 "$DA_D/top" "$DA_H/cct-data/outside"; da_age_tmp; dad --clean
+expect "data: clean: rows marked archive change nothing: outside tmp/ and a listed tmp/ entry stay" "0 yes yes yes no" \
+  "$DA_RC $(da_there "$DA_D/top") $(da_there "$DA_H/cct-data/outside") $(da_there "$DA_D/tmp/x") $(da_there "$DA_D/tmp/free")"
+
+# -- v7.8.0 B-55: --archive-to, --archive, --fetch. These remove originals: after every break one assertion holds (arc_safe).
+# The suite has one drive, so `df` is a stand-in that puts everything under $DA/nas on a second one. cp, mv, rm and the
+# checksum tool are replaced, one at a time, by stand-ins that break at one step.
+AR="$DA/arc"; NAS="$DA/nas"; ARW="$NAS/Widget"
+mkdir -p "$AR/df" "$AR/brk" "$NAS"
+ar_nasreal=$(cd "$NAS" && pwd -P)/Widget
+printf '#!/bin/sh\nfor a; do p=$a; done\ncase $p in "%s"*) d=//nas/share f=$(cat "%s") ;; *) d=/dev/sda1 f=524288000 ;; esac\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n%%s 1048576000 1 %%s 50%%%% /x\\n" "$d" "$f"\n' \
+  "$NAS" "$AR/free" > "$AR/df/df"; chmod +x "$AR/df/df"
+ar() { DA_PATH="$AR/brk:$AR/df:$PATH" da "$@"; }
+arc_break() { # <tool> <shell text; $real is the tool, "$@" its arguments>
+  printf '#!/bin/sh\nreal="%s"\nfired="%s"\n%s\n' "$(command -v "$1")" "$AR/fired" "$2" > "$AR/brk/$1"; chmod +x "$AR/brk/$1"
+}
+arc_sync() { arc_break sync "case \"\$*\" in */cct-data.*) exec \"\$real\" \"\$@\" ;; esac; $1; exec \"\$real\" \"\$@\""; } # without the call that asks whether sync knows -f
+arc_mend() { rm -rf "${AR:?}/brk" "$AR/fired"; mkdir -p "$AR/brk"; }
+arc_index() { # writes the local INDEX.md: CRLF, an escaped pipe, a comment, a column of its own, no newline at the end
+  printf '# Data\r\n\r\n| what | why it is kept | keep until | size |\r\n|---|:--|--:|---|\r\n| set/ | a \\| b | always | 1 |\r\n| one | single | 2999-01-01 |\r\n| -d *x\\|y | odd | always | 2 |\r\n<!-- end -->' > "$DA_D/INDEX.md"
+}
+arc_reset() {
+  arc_mend; echo 524288000 > "$AR/free"
+  rm -rf "${DA_H:?}/cct-data" "${NAS:?}" "${AR:?}/ref"
+  mkdir -p "$DA_D/tmp" "$DA_D/set/empty" "$DA_D/set/sub dir" "$NAS" "$AR/ref"
+  printf 'aaaaaaaaaa\n' > "$DA_D/set/a"; printf 'bbbbbbbbbb\n' > "$DA_D/set/sub dir/-b *"; printf 'h\n' > "$DA_D/set/.hidden"
+  printf 'single\n' > "$DA_D/one"; printf 'odd\n' > "$DA_D/-d *x|y"
+  cp -Rp "$DA_D/set" "$DA_D/one" "$AR/ref/"; cp -p "$DA_D/-d *x|y" "$AR/ref/"
+  arc_index; cp "$DA_D/INDEX.md" "$AR/index0"
+  ar --archive-to "$NAS"
+}
+arc_eq() { diff -r "$AR/ref/$1" "$2" >/dev/null 2>&1; } # <name> <copy>
+arc_row() { grep -qF "| $(printf '%s' "$1" | sed 's/|/\\|/g') |" "$2" 2>/dev/null; } # <name> <index>
+arc_line() { grep -F "| $(printf '%s' "$1" | sed 's/|/\\|/g')" "$DA_D/INDEX.md" | head -n 1; } # <name>: its row here
+# The rule of the whole feature. The row here says `archive`: the archive's copy is complete, with its row there. It says
+# nothing: the entry here is complete. Which of the two it says does not matter, that it is true does.
+arc_safe() {
+  local row
+  row=$(arc_line "$1")
+  case $row in
+    '') echo "LOST: no row" ;;
+    *'| archive |'*) if arc_eq "$1" "$ARW/$1" && arc_row "$1" "$ARW/INDEX.md"; then echo safe; else echo "LOST: says archive"; fi ;;
+    *) if arc_eq "$1" "$DA_D/$1"; then echo safe; else echo "LOST: says here"; fi ;;
+  esac
+}
+arc_back() { # after a run that was taken back: safe, not marked, nothing under the final name, no row there, its part is gone
+  echo "$(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set") $(arc_row set "$ARW/INDEX.md" && echo row || echo "no row") $(arc_part) $(arc_left)"
+}
+ar_box=$(uname -n | tr -c 'A-Za-z0-9._\n-' '-') # this machine as the archive writes it
+arc_part() { if [ -n "$(find "$ARW" "$DA_D" -maxdepth 1 -name '.part-*' 2>/dev/null)" ]; then echo yes; else echo no; fi; } # an unfinished copy, there or here
+ar_known= # this system can tell its own processes from those of another machine or container
+[[ $(cat /etc/machine-id 2>/dev/null) =~ ^[0-9a-f]{32}$ ]] && readlink /proc/self/ns/pid >/dev/null 2>&1 && ar_known=1
+arc_wait() { local i; for i in $(seq 100); do [ ! -s "$1" ] || return 0; sleep 0.1; done; return 1; } # <file that will hold something>
+arc_bg() { (cd "$DA_P" && exec env HOME="$DA_H" PATH="$AR/brk:$AR/df:$PATH" bash "$ROOT/bin/cct-data" "$@" > "$AR/log" 2>&1) & ar_pid=$!; }
+arc_fired() { if [ -e "$AR/fired" ]; then echo fired; else echo "not fired"; fi; }
+arc_left() { find "$DA_D/.archiving" "$ARW/.archiving" 2>/dev/null | grep -c ''; } # locks that stayed
+arc_refused() { # <name of the row> <text of the message> [entry]: exit 1, the message, the original as it was
+  local e=${3:-set}
+  ar --archive "$e"
+  expect "data: archive refused: $1" "1 yes safe yes 0" "$DA_RC $(da_has "$2") $(arc_safe "$e") $(da_there "$DA_D/$e") $(arc_left)"
+}
+
+# the place
+arc_reset
+expect "data: place: set: path and id on this machine, the same id in the marker" "0 $(cd "$NAS" && pwd -P) same" \
+  "$DA_RC $(sed -n 1p "$DA_H/cct-data/archive-place") $([ "$(sed -n 2p "$DA_H/cct-data/archive-place")" = "$(cat "$NAS/.cct-archive")" ] && echo same)"
+ar_id=$(cat "$NAS/.cct-archive"); ar --archive-to "$NAS"
+expect "data: place: the same folder again: accepted, same id" "0 $ar_id" "$DA_RC $(cat "$NAS/.cct-archive")"
+rm "$DA_H/cct-data/archive-place"; ar --archive-to "$NAS"
+expect "data: place: a marker that is there is adopted" "0 $ar_id" "$DA_RC $(sed -n 2p "$DA_H/cct-data/archive-place")"
+mkdir -p "$NAS/other"; ar --archive-to "$NAS/other"
+expect "data: place: a folder without the marker of the place that is set: refused, nothing written" "1 no $(cd "$NAS" && pwd -P)" \
+  "$DA_RC $(da_there "$NAS/other/.cct-archive") $(sed -n 1p "$DA_H/cct-data/archive-place")"
+cp "$NAS/.cct-archive" "$NAS/other/"; ar --archive-to "$NAS/other"
+expect "data: place: a folder with the same id: accepted" "0 $(cd "$NAS/other" && pwd -P)" "$DA_RC $(sed -n 1p "$DA_H/cct-data/archive-place")"
+rm "$DA_H/cct-data/archive-place"; mkdir -p "$DA/samedrive" "$NAS/repo/.git" "$NAS/repo/in"
+for v in "relative:nas:absolute path" "not there:$NAS/nothing:not an existing folder" "on the same drive:$DA/samedrive:same drive" \
+  "in a repository:$NAS/repo/in:inside a repository" "above the data folders:$DA_H:lie in one another" "in the data folder:$DA_D/set:lie in one another"; do
+  IFS=: read -r ar_n ar_p ar_m <<<"$v"
+  ar --archive-to "$ar_p"
+  expect "data: place refused: $ar_n" "1 yes no" "$DA_RC $(da_has "$ar_m") $(da_there "$DA_H/cct-data/archive-place")"
+done
+ar --archive-to
+expect "data: place: without a folder: usage" 2 "$DA_RC"
+ar --archive one two
+expect "data: archive: two entries at once: usage" 2 "$DA_RC"
+
+# there
+arc_reset
+ar --archive set/
+expect "data: archive: a folder: says what it does" "0 yes yes yes" "$DA_RC $(da_has 'copying ') $(da_has comparing) $(da_has 'archived: set')"
+expect "data: archive: the copy is complete, hidden files and the empty folder too, the original is gone" "yes yes no" \
+  "$(arc_eq set "$ARW/set" && echo yes) $(da_there "$ARW/set/empty") $(da_there "$DA_D/set")"
+printf '# Data\r\n\r\n| what | why it is kept | keep until | size | where |\r\n|---|:--|--:|---|---|\r\n| set/ | a \\| b | always | 1 | archive |\r\n| one | single | 2999-01-01 |\r\n| -d *x\\|y | odd | always | 2 |\r\n<!-- end -->' > "$AR/want"
+expect "data: archive: INDEX.md: only the column and this cell are new, every other byte stays" same "$(cmp -s "$AR/want" "$DA_D/INDEX.md" && echo same)"
+expect "data: archive: the archive's index names the machine, the why and the date" yes \
+  "$(grep -qF "| set | a \\| b | always | $(uname -n | tr -c 'A-Za-z0-9._\n-' '-') |" "$ARW/INDEX.md" && echo yes)"
+expect "data: archive: no lock and no unfinished copy stay" "0 0" "$(arc_left) $(find "$ARW" -name '.part-*' | grep -c '')"
+ar --archive one
+expect "data: archive: one single file, a short row gets its cell" "0 yes no yes" \
+  "$DA_RC $(arc_eq one "$ARW/one" && echo yes) $(da_there "$DA_D/one") $(grep -qF '| one | single | 2999-01-01 | | archive |' "$DA_D/INDEX.md" && echo yes)"
+ar --archive '-d *x|y'
+expect "data: archive: a name with a leading dash, a blank, * and |" "0 yes no yes" \
+  "$DA_RC $(arc_eq '-d *x|y' "$ARW/-d *x|y" && echo yes) $(da_there "$DA_D/-d *x|y") $(arc_row '-d *x|y' "$ARW/INDEX.md" && echo yes)"
+ar --archive set
+expect "data: archive refused: it is in the archive already" "1 yes safe" "$DA_RC $(da_has 'in the archive already') $(arc_safe set)"
+ar
+expect "data: report: connected: in the archive, with the path" "0 yes no" "$DA_RC $(da_has "in the archive ($(cd "$NAS" && pwd -P)) (3)") $(da_has 'in INDEX.md, but missing')"
+expect "data: report: a name with | is looked for as the index has it, not as it is printed" "no yes" \
+  "$(da_has 'in the archive, but missing') $(da_has '  -d *x y')"
+mv "$ARW/one" "$AR/one.gone"; ar
+expect "data: report: an archived entry that is gone from a reachable archive: missing" "yes yes" \
+  "$(da_has 'in the archive, but missing (1)') $(da_has "in the archive ($(cd "$NAS" && pwd -P)) (2)")"
+mv "$AR/one.gone" "$ARW/one"; mv "$NAS/.cct-archive" "$AR/marker"; ar
+expect "data: report: without the marker: not connected, nothing called missing" "0 yes no" \
+  "$DA_RC $(da_has 'in the archive, which is not connected (3)') $(da_has missing)"
+expect "data: the session start never loads the moving code" 0 "$(grep -cE '^[[:space:]]*\. .*data-archive' "$ROOT/hooks/order-brief.sh" "$ROOT/hooks/lib/data.sh" | awk -F: '{ n += $NF } END { print n }')"
+
+# refused, nothing moved
+arc_reset
+for v in INDEX.md tmp .part-x . .. 'set/a'; do ar --archive "$v"; expect "data: archive refused: the name '$v'" "1 yes" "$DA_RC $(da_has 'at the top of the data folder')"; done
+ar --archive $'set\nx'
+expect "data: archive refused: a name with a newline" "1 yes" "$DA_RC $(da_has 'at the top of the data folder')"
+printf 'x' > "$DA_D/norow"; ar --archive norow
+expect "data: archive refused: no row" "1 yes yes" "$DA_RC $(da_has 'has no row') $(da_there "$DA_D/norow")"
+ar --archive SET
+expect "data: archive refused: another letter case" "1 yes" "$DA_RC $(da_there "$DA_D/set/a")"
+rm "$NAS/.cct-archive"; arc_refused "the archive is not connected" 'not connected'
+expect "data: archive: nothing is written into the folder without the marker" 0 "$(find "$NAS" -mindepth 1 | grep -c '')"
+arc_reset; rm "$DA_H/cct-data/archive-place"; arc_refused "no place is set" 'not connected, or none is set'
+arc_reset; ln -s a "$DA_D/set/link"; ar --archive set
+expect "data: archive refused: a link in it" "1 yes yes" "$DA_RC $(da_has 'a link or a special file') $(da_there "$DA_D/set/a")"
+arc_reset; mkfifo "$DA_D/set/pipe"; ar --archive set
+expect "data: archive refused: a special file" "1 yes yes" "$DA_RC $(da_has 'a link or a special file') $(da_there "$DA_D/set/a")"
+arc_reset; mkdir "$DA_D/set/.git"; ar --archive set
+expect "data: archive refused: a repository in it" "1 yes yes" "$DA_RC $(da_has 'git repository') $(da_there "$DA_D/set/a")"
+arc_reset; ln -s set "$DA_D/l"; printf '\n| l | x | always |\n' >> "$DA_D/INDEX.md"; ar --archive l
+expect "data: archive refused: the entry is a link" "1 yes yes" "$DA_RC $(da_has 'not a file or folder') $(da_there "$DA_D/set/a")"
+arc_reset
+if [ "$(id -u)" != 0 ] && case ${OSTYPE:-} in msys*|cygwin*) false ;; esac; then
+  chmod 000 "$DA_D/set/a"; ar --archive set; chmod 644 "$DA_D/set/a"
+  expect "data: archive refused: a file that cannot be read" "1 yes safe" "$DA_RC $(da_has 'cannot be read') $(arc_safe set)"
+else
+  skip_host "data: archive refused: a file that cannot be read" "everything is readable here"
+fi
+case ${OSTYPE:-} in
+  linux*)
+    arc_reset; (cd "$DA_D/set" && exec sleep 60) & ar_pid=$!
+    for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$ar_pid/cwd") in */set) break ;; esac; sleep 0.2; done
+    arc_refused "a running program uses it" 'a running program uses it'
+    expect "data: archive refused: a running program uses it: before anything is copied" no "$(da_has 'copying ')"
+    kill "$ar_pid"; wait "$ar_pid" 2>/dev/null
+    if [ -n "$da_so" ]; then
+      arc_reset; cp "$da_so" "$DA_D/set/$da_m.so"; cp -p "$DA_D/set/$da_m.so" "$AR/ref/set/"; LD_PRELOAD="$DA_D/set/$da_m.so" sleep 60 & ar_pid=$!
+      for i in 1 2 3 4 5 6 7 8 9 0; do ! LC_ALL=C grep -q 'set/M' "/proc/$ar_pid/maps" || break; sleep 0.2; done
+      LC_ALL=C.UTF-8 arc_refused "a mapped file, its name is not UTF-8" 'a running program uses it'
+      kill "$ar_pid"; wait "$ar_pid" 2>/dev/null
+    fi ;;
+  *) skip_host "data: archive refused: a running program uses it" "no /proc" ;;
+esac
+arc_reset; printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| set | x | always | server |\n' > "$DA_D/INDEX.md"
+arc_refused "the cell where holds other text" 'other text'
+arc_reset; printf '\n| set | twice | always |\n' >> "$DA_D/INDEX.md"; arc_refused "two rows" 'more than one row'
+arc_reset; mv "$DA_D/INDEX.md" "$AR/real.md"; ln -s "$AR/real.md" "$DA_D/INDEX.md"; ar --archive set
+expect "data: archive refused: INDEX.md is a link" "1 yes yes" "$DA_RC $(da_has 'INDEX.md is missing, a link') $(da_there "$DA_D/set/a")"
+arc_reset; printf '| what | why it is kept | keep until |\n|---|---|---|\n| set | x | always | extra |\n' > "$DA_D/INDEX.md"
+arc_refused "a row with more cells than the table: the mark cannot be set" 'cannot be marked'
+for v in set SET; do
+  arc_reset; mkdir -p "$ARW/$v"; printf 'theirs' > "$ARW/$v/f"; arc_refused "'$v' is in the archive already" 'nothing is overwritten'
+  expect "data: archive: what was there under '$v' is untouched" theirs "$(cat "$ARW/$v/f")"
+done
+arc_reset; mkdir -p "$ARW"; printf '| what | why it is kept | keep until | machine |\n|---|---|---|---|\n| Set | x | always | pc |\n' > "$ARW/INDEX.md"
+arc_refused "the archive's index has a row of that name" "index has a row"
+arc_reset; echo 3 > "$AR/free"; arc_refused "not enough space" 'not enough space'
+
+arc_reset; printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 1048576000 1 524288000 50%%%% /x\\n"\n' > "$AR/brk/df"; chmod +x "$AR/brk/df"
+arc_refused "the drive is not mounted, only its marker is there" 'same drive'
+for v in 'no table:just text' 'no column machine:| what | why it is kept | keep until |'; do
+  arc_reset; mkdir -p "$ARW"; printf '%s\n' "${v#*:}" > "$ARW/INDEX.md"; ar --archive set
+  expect "data: archive refused: the archive's index has ${v%%:*}: said before anything is copied" "1 yes no safe no ${v#*:}" \
+    "$DA_RC $(da_has "$ar_nasreal") $(da_has 'copying ') $(arc_safe set) $(arc_part) $(cat "$ARW/INDEX.md")"
+done
+arc_reset; arc_break awk 'case " $* " in *" mode=set "*) : > "$fired"; "$real" "$@" | sed s/2999-01-01/2998-01-01/; exit ;; esac; exec "$real" "$@"'
+arc_refused "the edit of INDEX.md would change another row" 'cannot be marked'
+expect "data: archive: an edit that changes another row: INDEX.md as it was" "fired same" "$(arc_fired) $(cmp -s "$AR/index0" "$DA_D/INDEX.md" && echo same)"
+arc_reset; arc_break awk 'case " $* " in *" mode=set "*) : > "$fired"; for a; do f=$a; done; exec cat "$f" ;; esac; exec "$real" "$@"'
+arc_refused "the edit of INDEX.md would change nothing" 'cannot be marked'
+
+# a set data folder and a project without a name: there is no folder in the archive for it
+arc_reset; mkdir -p "$AR/noname/p" "$AR/noname/data"; git -C "$AR/noname/p" init -q
+git -C "$AR/noname/p" remote add origin "https://example.invalid/x/.."
+printf -- '- **Data folder**: `%s`\n' "$AR/noname/data" > "$AR/noname/p/PROJECT_CONTEXT.md"; printf 'x' > "$AR/noname/data/f"
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| f | x | always |\n' > "$AR/noname/data/INDEX.md"
+DA_PATH="$AR/df:$PATH" da_in "$AR/noname/p" --archive f
+expect "data: archive refused: the project has no name, nothing lands beside the projects" "1 yes yes no" \
+  "$DA_RC $(da_has 'the project has no name') $(da_there "$AR/noname/data/f") $(da_there "$NAS/f")"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| g | x | always | archive |\n' > "$AR/noname/data/INDEX.md"
+DA_PATH="$AR/df:$PATH" da_in "$AR/noname/p"
+expect "data: report: no name: listed as archived, not as missing" "yes no" "$(da_has 'in the archive (1)') $(da_has missing)"
+
+# the locks of a run: one in the data folder, one in the project's folder of the archive, both held for the whole run
+ar_hold='case " $* " in */.part-*) "$real" "$@"; rc=$?; echo $$ > "$fired"; while [ ! -e "$fired.go" ]; do sleep 0.1; done; exit $rc ;; esac; exec "$real" "$@"'
+for v in "$DA_D" "$ARW"; do
+  for ar_l in "pc process 7 1:pc process 7" "$ar_box process 999999 1:$ar_box process 999999" "$ar_box process x:without a process id" ":without a process id"; do
+    arc_reset; mkdir -p "$v/.archiving"; [ -z "${ar_l%%:*}" ] || printf '%s\n' "${ar_l%%:*}" > "$v/.archiving/holder"; ar --archive set
+    expect "data: lock in ${v##*/dat/}: '${ar_l%%:*}' (another machine, one of the same name, unreadable): refused, named, not taken over" "1 yes yes safe yes" \
+      "$DA_RC $(da_has "${ar_l#*:}") $(da_has "remove $(cd "$v" && pwd -P)/.archiving") $(arc_safe set) $(da_there "$v/.archiving")"
+  done
+done
+arc_reset; arc_break cp "$ar_hold"; arc_bg --archive set; arc_wait "$AR/fired"; ar_cp=$(cat "$AR/fired")
+DA_PATH="$AR/df:$PATH" da --archive one
+expect "data: lock: another run is alive: refused, both of its locks stay" "1 yes yes yes safe" \
+  "$DA_RC $(da_has "another run") $(da_there "$DA_D/.archiving/holder") $(da_there "$ARW/.archiving/holder") $(arc_safe one)"
+kill -9 "$ar_pid"; wait "$ar_pid" 2>/dev/null; : > "$AR/fired.go"; for i in $(seq 100); do kill -0 "$ar_cp" 2>/dev/null || break; sleep 0.1; done; rm "$AR/fired.go"
+
+# a cp that outlives its killed run writes on into its part. The next run never uses that part, in either direction.
+arc_late='case " $* " in */.part-*) "$real" "$@"; for a; do d=$a; done; exec 3>>"$d/a"; echo $$ > "$fired"; while [ ! -e "$fired.go" ]; do sleep 0.1; done; echo late >&3; exit 0 ;; esac; exec "$real" "$@"'
+for v in archive fetch; do
+  arc_reset; ar_to=$ARW; [ $v = archive ] || { ar --archive set; ar_to=$DA_D; }
+  arc_break cp "$arc_late"; arc_bg --$v set; arc_wait "$AR/fired"; ar_cp=$(cat "$AR/fired"); ar_old=$(find "$ar_to" -maxdepth 1 -name '.part-*')
+  kill -9 "$ar_pid"; wait "$ar_pid" 2>/dev/null; rm -rf "${DA_D:?}/.archiving" "${ARW:?}/.archiving"
+  DA_PATH="$AR/df:$PATH" da --$v set; ar_a="$DA_RC $(arc_safe set)"
+  : > "$AR/fired.go"; for i in $(seq 100); do kill -0 "$ar_cp" 2>/dev/null || break; sleep 0.1; done; rm "$AR/fired.go"
+  expect "data: $v: the cp of a killed run writes on: the next run is complete, and stays so" "0 safe safe yes late" \
+    "$ar_a $(arc_safe set) $(arc_eq set "$ar_to/set" && echo yes) $(tail -n 1 "$ar_old/set/a")"
+done
+arc_reset; arc_break od 'echo " 01 02 03 04 05 06 07 08"'; mkdir -p "$ARW/.part-$ar_box+set.0102030405060708/set"; echo theirs > "$ARW/.part-$ar_box+set.0102030405060708/set/a"
+arc_refused "a part of the very same name is there: not used" 'the copy cannot be started'
+expect "data: archive: a part of the very same name: the reason is shown, and no other error" "1 no" "$(printf '%s' "$DA_OUT" | grep -c 'mkdir') $(da_has 'head:')"
+expect "data: archive: a part of the very same name: untouched" theirs "$(cat "$ARW/.part-$ar_box+set.0102030405060708/set/a")"
+
+arc_dead() { arc_reset; arc_break cp 'case " $* " in */.part-*) kill -9 $PPID; exit 1 ;; esac; exec "$real" "$@"'; ar --archive set; arc_mend; } # the locks of a killed run
+arc_nocat() { arc_break cat 'case "$*" in /etc/machine-id) : > "$fired"; '"$1"' ;; esac; exec "$real" "$@"'; }
+for v in 'none:exit 1' 'an empty one:exit 0' 'one that is not set up:echo uninitialized; exit 0'; do
+  arc_reset; arc_break cp 'case " $* " in */.part-*) kill -9 $PPID; exit 1 ;; esac; exec "$real" "$@"'; arc_nocat "${v#*:}"; ar --archive set
+  rm "$AR/brk/cp"; ar --archive set
+  expect "data: lock: no machine id (${v%%:*}): a second machine of this name looks the same, so nothing is taken over; the folder is named" "1 fired yes safe yes" \
+    "$DA_RC $(arc_fired) $(da_has "remove $(cd "$DA_D" && pwd -P)/.archiving") $(arc_safe set) $(da_there "$DA_D/.archiving/holder")"
+done
+if [ -n "$ar_known" ]; then
+arc_dead; ar_old=$(find "$ARW" -maxdepth 1 -name '.part-*'); ar --archive set
+expect "data: lock: the run is gone: both locks are taken over, its part is left alone" "0 safe yes 0 yes" "$DA_RC $(arc_safe set) $(arc_eq set "$ARW/set" && echo yes) $(arc_left) $(da_there "$ar_old")"
+ar; expect "data: report: the part of a killed run is named" "$(cd "$ARW" && pwd -P)/${ar_old##*/};" "$(da_sec 'unfinished copies')"
+arc_dead; mkdir "$DA_D/.archiving/takeover"; ar --archive set
+expect "data: lock: another run takes the dead one over at this moment: refused" "1 yes safe yes" "$DA_RC $(da_has 'takes over a lock') $(arc_safe set) $(da_there "$DA_D/.archiving/holder")"
+arc_dead; arc_break mkdir "case \" \$* \" in *'/.archiving/takeover ') : > \"\$fired\"; echo 'pc process 7 1' > '$DA_D/.archiving/holder' ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+expect "data: lock: another run has just taken the dead one over: refused, its lock stays" "1 fired yes safe pc process 7 1" \
+  "$DA_RC $(arc_fired) $(da_has 'another run is at work here') $(arc_safe set) $(cat "$DA_D/.archiving/holder")"
+# an awk that outlives its killed run holds the new INDEX.md open, which lies in the lock folder
+arc_reset; arc_break awk 'case " $* " in *" mode=set "*) echo x >> "$fired.n"; if [ "$(grep -c "" < "$fired.n")" = 2 ]; then "$real" "$@"; echo $$ > "$fired"; while [ ! -e "$fired.go" ]; do sleep 0.1; done; echo late; exit 0; fi ;; esac; exec "$real" "$@"'
+arc_bg --archive set; arc_wait "$AR/fired"; ar_cp=$(cat "$AR/fired"); kill -9 "$ar_pid"; wait "$ar_pid" 2>/dev/null
+DA_PATH="$AR/df:$PATH" da --archive one; cp "$DA_D/INDEX.md" "$AR/x"
+: > "$AR/fired.go"; for i in $(seq 100); do kill -0 "$ar_cp" 2>/dev/null || break; sleep 0.1; done; rm "$AR/fired.go" "$AR/fired.n"
+expect "data: lock: the awk of a killed run writes on: not into the INDEX.md of the next run" "0 safe same" "$DA_RC $(arc_safe one) $(cmp -s "$AR/x" "$DA_D/INDEX.md" && echo same)"
+else
+skip_host "data: lock: the locks of a killed run are taken over" "no machine id on this system" 5
+fi
+
+# two projects of one name with different data folders: they share the project's folder in the archive
+arc_other() { # the other project, with its own `set`
+  rm -rf "${DA:?}/proj2" "${DA:?}/data2"; mkdir -p "$DA/proj2" "$DA/data2/set"
+  git -C "$DA/proj2" init -q; git -C "$DA/proj2" remote add origin "git@github.com:Other/Widget.git"
+  printf -- '- **Data folder**: %s\n' "$DA/data2" > "$DA/proj2/PROJECT_CONTEXT.md"
+  printf 'other\n' > "$DA/data2/set/a"; printf '| what | why it is kept | keep until |\n|---|---|---|\n| set | x | always |\n' > "$DA/data2/INDEX.md"
+}
+arc_reset; arc_other; arc_break cp "$ar_hold"; arc_bg --archive set; arc_wait "$AR/fired"
+DA_PATH="$AR/df:$PATH" da_in "$DA/proj2" --archive set
+expect "data: two projects of one name at the same time: the second is refused, its original stays" "1 yes other" "$DA_RC $(da_has "$ar_box process $ar_pid") $(cat "$DA/data2/set/a")"
+: > "$AR/fired.go"; wait "$ar_pid"; ar_rc=$?; rm "$AR/fired.go"
+expect "data: two projects of one name: the archive holds the files of the first, complete" "0 yes no" "$ar_rc $(arc_eq set "$ARW/set" && echo yes) $(da_there "$DA_D/set")"
+DA_PATH="$AR/df:$PATH" da_in "$DA/proj2" --archive set
+expect "data: two projects of one name, one after the other: refused, nothing overwritten, and the copy of the other is not offered for removal" "1 yes yes other yes" \
+  "$DA_RC $(da_has 'is there already') $(da_has 'may belong to another project') $(cat "$DA/data2/set/a") $(arc_eq set "$ARW/set" && echo yes)"
+arc_reset; arc_break mkdir "case \" \$* \" in *' $ar_nasreal ') : > \"\$fired\"; \"\$real\" \"\$@\" ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+expect "data: another run makes the project's folder at the same moment: that is no failure" "0 fired safe" "$DA_RC $(arc_fired) $(arc_safe set)"
+arc_reset; mkdir -p "$ARW/.part-$ar_box-x-set"; echo theirs > "$ARW/.part-$ar_box-x-set/a"; ar --archive set
+expect "data: a part of the machine '$ar_box-x' is not taken for one of this machine" "0 theirs" "$DA_RC $(cat "$ARW/.part-$ar_box-x-set/a")"
+
+# the copy between the comparison and the removal
+for v in set one; do
+  arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*' $ar_nasreal/$v ') : > \"\$fired\"; if [ $v = set ]; then mkdir '$ARW/set'; echo theirs > '$ARW/set/f'; else echo theirs > '$ARW/one'; fi ;; esac; exec \"\$real\" \"\$@\""
+  ar --archive $v
+  expect "data: break: '$v' appears in the archive just before the rename: nothing in it changes, the original stays, the own part goes" "1 fired safe yes theirs 1 no" \
+    "$DA_RC $(arc_fired) $(arc_safe $v) $(da_there "$DA_D/$v") $(cat "$ARW/set/f" "$ARW/one" 2>/dev/null) $(find "$ARW/$v" -type f | grep -c '') $(arc_part)"
+  # theirs looks like ours: same sizes, same times; and it has a row
+  arc_reset; ar --archive "-d *x|y"; arc_break mv "case \" \$* \" in *'/.part-'*' $ar_nasreal/$v ') : > \"\$fired\"; cp -Rp '$DA_D/$v' '$ARW/$v'; printf '| $v | theirs | always | $ar_box |\\n' >> '$ARW/INDEX.md' ;; esac; exec \"\$real\" \"\$@\""
+  ar --archive $v
+  expect "data: break: '$v' appears there just before the rename, equal and with its row: both stay, only the own part goes" "1 fired safe yes yes yes no" \
+    "$DA_RC $(arc_fired) $(arc_safe $v) $(da_there "$DA_D/$v") $(arc_eq $v "$ARW/$v" && echo yes) $(grep -q '| theirs |' "$ARW/INDEX.md" && echo yes) $(arc_part)"
+done
+arc_reset; arc_break cp "case \" \$* \" in */.part-*) : > \"\$fired\"; mkdir -p '$ARW/SET'; echo theirs > '$ARW/SET/f' ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+expect "data: break: the name appears in another letter case while it is copied: the original stays, theirs too" "1 fired safe yes theirs no" \
+  "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(cat "$ARW/SET/f") $(arc_part)"
+for v in 'more bytes:echo x >> ' 'other bytes, same size:printf cccccccccc > '; do
+  arc_reset; arc_break mv "case \" \$* \" in *' $(cd "$DA_D" && pwd -P)/INDEX.md ') : > \"\$fired\"; ${v#*:}'$ARW/set/a' ;; esac; exec \"\$real\" \"\$@\""
+  ar --archive set
+  expect "data: break: the copy changes after the comparison (${v%%:*}): the original stays" "1 fired yes safe yes no" \
+    "$DA_RC $(arc_fired) $(arc_eq set "$DA_D/set" && echo yes) $(arc_safe set) $(da_there "$ARW/set") $(arc_part)"
+done
+
+# steps 6 and 7: copy and compare
+arc_reset; arc_break cp 'case " $* " in */.part-*) echo x >> "$fired"; for a; do d=$a; done; mkdir "$d"; printf aa > "${d%/}/a"; echo "cp: no luck" >&2; exit 1 ;; esac; exec "$real" "$@"'
+ar --archive set
+expect "data: break: cp fails: tried twice, its own words are shown once, original there, own part gone" "1 2 yes 1 safe yes no 0" \
+  "$DA_RC $(grep -c '' < "$AR/fired") $(da_has 'the copy failed') $(printf '%s' "$DA_OUT" | grep -c 'no luck') $(arc_safe set) $(da_there "$DA_D/set/a") $(arc_part) $(arc_left)"
+arc_reset; arc_break cp "case \" \$* \" in */.part-*) echo x >> \"\$fired\"; rm -f '$NAS/.cct-archive'; exit 1 ;; esac; exec \"\$real\" \"\$@\""
+arc_refused "cp fails because the archive goes" 'not connected any more'
+expect "data: break: cp fails because the archive goes: no second try there" 1 "$(grep -c '' < "$AR/fired")"
+arc_reset; ar --archive set
+expect "data: break: cp fails: the next run starts over" "0 safe yes" \
+  "$DA_RC $(arc_safe set) $(arc_eq set "$ARW/set" && echo yes)"
+arc_reset; arc_break cp 'case " $* " in */.part-*) : > "$fired"; for a; do d=$a; done; "$real" "$@"; if [ -d "$d" ]; then printf x > "${d%/}/a"; else printf x > "$d"; fi; exit 0 ;; esac; exec "$real" "$@"'
+arc_refused "a file arrives broken: named" './set/a'
+expect "data: break: a broken copy: fired, never renamed, own part gone" "fired no no" "$(arc_fired) $(da_there "$ARW/set") $(arc_part)"
+arc_reset; arc_break sha256sum "\"\$real\" \"\$@\"; rc=\$?; case \$(pwd) in *.part-*) [ -e \"\$fired\" ] || echo x >> set/a; : > \"\$fired\" ;; esac; exit \$rc"; ar --archive set
+expect "data: break: the copy changes while it is compared: stopped" "1 fired safe yes no" "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set")"
+arc_reset; echo theirs > "$AR/outside"
+for v in 'a folder with another file:mkdir "$P"; echo x > "$P/stray"' 'a folder with a link:mkdir "$P"; ln -s "$AR/outside" "$P/a"' 'a file:echo x > "$P"'; do
+  arc_reset; mkdir -p "$ARW"; P="$ARW/.part-$ar_box+set"; eval "${v#*:}"; ar_a=$(ls -lR "$P"); ar --archive set
+  expect "data: archive: an old part is there (${v%%:*}): not used, not changed" "0 safe yes same" \
+    "$DA_RC $(arc_safe set) $(arc_eq set "$ARW/set" && echo yes) $([ "$ar_a" = "$(ls -lR "$P")" ] && echo same)"
+done
+expect "data: archive: what the link in an old part points to is untouched" theirs "$(cat "$AR/outside")"
+arc_reset; mkdir -p "$ARW/.part-pc+old"; echo 3 > "$AR/free"
+arc_refused "not enough space: names the unfinished copies there" "$ar_nasreal/.part-pc+old"
+expect "data: not enough space: and when one may be removed" yes "$(da_has 'only if its original is there and complete, and no run is at work')"
+arc_reset; mkdir "$AR/elsewhere"; ln -s "$AR/elsewhere" "$ARW"; arc_refused "the project's folder in the archive is a link" 'is a link'
+expect "data: archive: nothing is written through that link" "" "$(ls -A "$AR/elsewhere")"; rmdir "$AR/elsewhere"
+arc_reset; arc_break cp 'case " $* " in */.part-*) "$real" "$@"; for a; do d=$a; done; mkdir "$d/stray"; exit 0 ;; esac; exec "$real" "$@"'
+arc_refused "the copy holds a folder the original has not" 'folders differ'
+arc_reset; arc_break sha256sum ': > "$fired"; [ $# = 0 ] && set -- -; for a; do echo "no checksum today"; done'
+arc_refused "the checksum tool prints one line per file, but no checksums: two equal lists prove nothing" 'cannot all be read or summed'
+ar --archive one
+expect "data: archive refused: lines without checksums, one single file" "1 safe yes" "$DA_RC $(arc_safe one) $(da_there "$DA_D/one")"
+arc_reset; arc_break sha256sum ': > "$fired"; exit 1'
+arc_refused "the checksum tool fails" 'cannot all be read or summed'
+arc_reset; arc_break sha256sum ': > "$fired"; cat >/dev/null 2>&1 </dev/null; exit 0'
+arc_refused "the checksum tool prints nothing: two empty lists are not equal" 'cannot all be read or summed'
+expect "data: break: the silent tool: fired" fired "$(arc_fired)"
+ar --archive one
+expect "data: break: the silent tool, one single file: refused" "1 safe yes" "$DA_RC $(arc_safe one) $(da_there "$DA_D/one")"
+arc_reset; arc_break sha256sum ": > \"\$fired\"; if [ -e '$NAS/.cct-archive' ] && [ -d '$ARW' ]; then mv '$NAS' '$AR/nas.gone'; mkdir '$NAS'; fi; exit 1"
+ar --archive set
+expect "data: break: the connection drops while comparing: original there" "1 fired safe yes" "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set/a")"
+rm -rf "$AR/nas.gone"
+
+# step 8: something changes meanwhile
+arc_reset; arc_break cp "case \" \$* \" in */.part-*) [ ! -e \"\$fired\" ] || exec \"\$real\" \"\$@\"; : > \"\$fired\"; \"\$real\" \"\$@\"; rc=\$?; echo more >> '$DA_D/set/a'; exit \$rc ;; esac; exec \"\$real\" \"\$@\""
+ar --archive set
+expect "data: break: a file changes while it is copied: the original stays, with the change" "1 fired yes more no" \
+  "$DA_RC $(arc_fired) $(da_has 'the copy differs, or the original changed meanwhile') $(tail -n 1 "$DA_D/set/a") $(da_there "$ARW/set")"
+arc_reset; arc_break sha256sum "case \$(pwd) in *.part-*) : > \"\$fired\"; touch -t 200101010000 '$DA_D/set/a' ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+expect "data: break: the original is touched after it was summed: stopped before the rename" "1 fired yes yes no" \
+  "$DA_RC $(arc_fired) $(da_has 'it changed while it was copied') $(da_there "$DA_D/set") $(da_there "$ARW/set")"
+arc_reset; arc_break cp "case \" \$* \" in */.part-*) : > \"\$fired\"; \"\$real\" \"\$@\"; rm '$NAS/.cct-archive'; exit 0 ;; esac; exec \"\$real\" \"\$@\""
+arc_refused "the marker goes while it is copied" 'not connected any more'
+
+# the drive goes while the entry is looked at: no folder is made in what is left of it
+arc_reset; arc_break mount ": > \"\$fired\"; rm -f '$NAS/.cct-archive'; exec \"\$real\" \"\$@\""
+arc_refused "the archive goes before anything is written there" 'not connected any more'
+expect "data: break: gone before the copy: fired, nothing made there" "fired no" "$(arc_fired) $(da_there "$ARW")"
+
+# step 9: rename and the archive's row
+for v in 'fails:exit 1' 'says done and does nothing:exit 0'; do
+  arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*) : > \"\$fired\"; ${v##*:} ;; esac; exec \"\$real\" \"\$@\""
+  arc_refused "the rename ${v%%:*}" 'could not be renamed'
+  expect "data: break: the rename ${v%%:*}: fired" fired "$(arc_fired)"
+done
+arc_reset; mkdir -p "$ARW"; printf '| what | why it is kept | keep until | machine |\n|---|---|---|---|\n' > "$ARW/INDEX.md"
+arc_break mv "case \" \$* \" in *' $(cd "$NAS" && pwd -P)/Widget/INDEX.md ') : > \"\$fired\"; exit 1 ;; esac; exec \"\$real\" \"\$@\""
+arc_refused "the archive's index cannot be written: the copy goes" "archive's index cannot be written"
+expect "data: break: the archive's index: fired, no final name" "fired no no" "$(arc_fired) $(da_there "$ARW/set") $(arc_part)"
+# step 10: the local index, and what goes wrong between the rename and the removal: all of it is taken back
+ar_ix=$(cd "$DA_D" && pwd -P)/INDEX.md
+arc_at_mark() { arc_break mv "case \" \$* \" in *' $ar_ix ') $1 ;; esac; exec \"\$real\" \"\$@\""; } # <shell text> when INDEX.md is written
+for v in 'fails:exit 1' 'says done and does nothing:exit 0'; do
+  arc_reset; arc_at_mark ": > \"\$fired\"; ${v##*:}"; ar --archive set
+  expect "data: break: writing INDEX.md ${v%%:*}: taken back, the original counts" "1 fired yes safe yes no no row no 0 same" \
+    "$DA_RC $(arc_fired) $(da_has 'The original counts') $(arc_back) $(cmp -s "$AR/index0" "$DA_D/INDEX.md" && echo same)"
+done
+arc_mend; ar --archive set
+expect "data: break: taken back: the next run finishes" "0 safe no yes" "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(arc_eq set "$ARW/set" && echo yes)"
+ar_late=": > \"\$fired\"; \"\$real\" \"\$@\"; rc=\$?; case \$(cat '$DA_D/set/a') in *late*) ;; *) echo late >> '$DA_D/set/a' ;; esac; exit \$rc"
+arc_reset; arc_at_mark "$ar_late"; echo late >> "$AR/ref/set/a"; ar --archive set
+expect "data: break: the original changes after the mark: the index points to it again, the old copy is gone" "1 fired safe yes no no row no 0" "$DA_RC $(arc_fired) $(arc_back)"
+arc_mend; ar --archive set
+expect "data: break: the original changed late: the next run archives the new version" "0 safe no yes" \
+  "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(arc_eq set "$ARW/set" && echo yes)"
+arc_reset; arc_break awk "case \" \$* \" in *' mode=set '*) echo x >> \"\$fired\"; [ \"\$(grep -c '' < \"\$fired\")\" != 2 ] || printf '\\nmy own line\\n' >> '$DA_D/INDEX.md' ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+expect "data: break: INDEX.md is edited while the mark is written: the edit stays, taken back" "1 fired my own line safe yes no no row no 0" \
+  "$DA_RC $(arc_fired) $(tail -n 1 "$DA_D/INDEX.md") $(arc_back)"
+for v in 1 0; do
+arc_reset; arc_at_mark "[ ! -e \"\$fired\" ] || exit $v; $ar_late"; ar --archive set
+expect "data: break: and the mark cannot be cleared (mv says $v): says which one counts and what to change, touches the copy no more" "1 yes yes late yes yes" \
+  "$DA_RC $(da_has 'The original counts') $(da_has 'the cell where of this entry must be empty') $(tail -n 1 "$DA_D/set/a") $(arc_eq set "$ARW/set" && echo yes) $(arc_row set "$ARW/INDEX.md" && echo yes)"
+arc_mend; ar --archive set
+expect "data: break: and the next run (mv said $v): never says to remove the newer one here without a condition" "1 yes yes late" \
+  "$DA_RC $(da_has 'remove it here only if every file here is the same there') $(da_has 'empty its cell where instead') $(tail -n 1 "$DA_D/set/a")"
+done
+arc_reset; arc_at_mark ": > \"\$fired\"; rm -f '$NAS/.cct-archive'"; ar --archive set
+expect "data: break: the archive goes after the mark: the original counts, nothing is written there, copy and row named" "1 safe yes yes yes yes yes" \
+  "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set") $(arc_row set "$ARW/INDEX.md" && echo yes) $(da_has 'the row of this entry') $(da_has "there is also $ar_nasreal/set")"
+for ar_sig in TERM HUP; do
+  arc_reset; arc_at_mark "if [ ! -e \"\$fired\" ]; then echo \$\$ > \"\$fired\"; while [ ! -e \"\$fired.go\" ]; do sleep 0.1; done; fi"
+  arc_bg --archive set; arc_wait "$AR/fired"; kill -"$ar_sig" "$ar_pid"; : > "$AR/fired.go"; wait "$ar_pid"; ar_rc=$?; rm "$AR/fired.go"
+  expect "data: break: $ar_sig between the rename and the removal: taken back" "130 safe yes no no row no 0" "$ar_rc $(arc_back)"
+done
+arc_reset; arc_at_mark '[ -e "$fired" ] || { : > "$fired"; exit 1; }'; arc_sync "[ ! -e '$AR/fired' ] || kill \$PPID"; ar --archive set
+expect "data: break: an interrupt while it is taken back: that is finished first, and once" "1 1 safe yes no no row no 0" \
+  "$DA_RC $(printf '%s' "$DA_OUT" | grep -c 'The original counts') $(arc_back)"
+for v in "$DA_D" "$ARW"; do
+  arc_reset; arc_break rm "case \" \$* \" in *' $(cd "$DA" && pwd -P)${v#"$DA"}/.archiving/holder ') : > \"\$fired\"; \"\$real\" \"\$@\"; kill \$PPID; exit 0 ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+  expect "data: break: an interrupt while the lock in ${v##*/dat/} is removed: no lock without a name stays" "0 fired safe 0" "$DA_RC $(arc_fired) $(arc_safe set) $(arc_left)"
+done
+
+# sync: what the next step relies on is on disk before it. The stand-in writes down how far the run is at each call.
+ar_far='echo "$([ -n "$(ls -d "@D"/.part-*/set "@W"/.part-*/set 2>/dev/null)" ] && echo part)$([ -e "@TO/set" ] && [ -e "@FROM/set" ] && echo both) $(grep -c "| archive |" "@D/INDEX.md") $(grep -c "^| set |" "@W/INDEX.md")" >> "@A/synced"'
+arc_far() { printf '%s' "$ar_far" | sed "s|@D|$DA_D|g; s|@W|$ARW|g; s|@TO|$1|g; s|@FROM|$2|g; s|@A|$AR|g"; } # <to> <from>
+arc_reset; rm -f "$AR/synced"; arc_sync "$(arc_far "$ARW" "$DA_D")"; ar --archive set
+expect "data: sync: after the copy, after the rename and the archive's row, and after the mark: always with both copies there" "0 part 0 0;both 0 1;both 1 1;" \
+  "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+rm "$AR/synced"; arc_sync "$(arc_far "$DA_D" "$ARW")"; ar --fetch set
+expect "data: sync: fetch: after the copy, after the rename, and after the mark and the archive's row" "0 part 1 1;both 1 1;both 0 0;" \
+  "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+arc_reset; rm -f "$AR/synced"; arc_sync "$(arc_far "$ARW" "$DA_D")"; arc_at_mark "$ar_late"; ar --archive set
+expect "data: sync: taken back: the cleared mark is on disk before the copy loses its name" "1 part 0 0;both 0 1;both 1 1;both 0 0;" \
+  "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+arc_reset; arc_sync ': > "$fired"; exit 1'; arc_refused "sync fails after the copy" 'sync failed'
+for v in 2 3; do
+  arc_reset; arc_sync 'echo x >> "$fired"; [ "$(grep -c "" < "$fired")" != '$v' ] || exit 1'; ar --archive set
+  expect "data: sync fails, call $v: taken back" "1 yes safe yes no no row no 0" "$DA_RC $(da_has 'sync failed') $(arc_back)"
+done
+
+for v in archive fetch; do
+  arc_reset; [ $v = archive ] || ar --archive set
+  rm -f "$AR/synced"; arc_sync "printf '%s\\n' \"\$*\" >> '$AR/synced'"; ar --$v set
+  if sync -f "$AR" 2>/dev/null; then ar_a="-f $(cd "$DA_D" && pwd -P) $ar_nasreal"; else ar_a=; fi
+  expect "data: sync: $v: three times, always both drives, with -f where sync knows it: only that one reports a write error" "0 $ar_a;$ar_a;$ar_a;" "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+done
+arc_reset; rm -f "$AR/synced"; arc_break sync "[ \$# = 0 ] || exit 1; echo plain >> '$AR/synced'; exec \"\$real\""; ar --archive set
+expect "data: sync: without -f: plain sync instead" "0 safe plain;plain;plain;" "$DA_RC $(arc_safe set) $(tr '\n' ';' < "$AR/synced")"
+
+# The last checks. Each change comes during the last sync (3), so only what is asked after it can see it; during the sync
+# before the mark (2), INDEX.md must never have been marked. The stand-in does it once.
+arc_at_sync() { # <number of the call> <shell text>
+  arc_sync "echo x >> \"\$fired\"; [ \"\$(grep -c '' < \"\$fired\")\" != $1 ] || { $2; }"
+}
+arc_reset; arc_at_sync 2 "echo late >> '$DA_D/set/a'"; echo late >> "$AR/ref/set/a"; ar --archive set
+expect "data: last checks: the original changes before the mark: INDEX.md was never marked" "1 safe yes no no row no 0 same" \
+  "$DA_RC $(arc_back) $(cmp -s "$AR/index0" "$DA_D/INDEX.md" && echo same)"
+while IFS='~' read -r ar_n ar_c ar_w; do
+  arc_reset; arc_at_sync 3 "$ar_c"; ar --archive set
+  expect "data: last checks: $ar_n: the original stays, and INDEX.md says so" "1 yes yes $ar_w" \
+    "$DA_RC $(arc_eq set "$DA_D/set" && echo yes) $(da_has 'The original counts') $(arc_safe set)"
+done <<EOF
+a lock here is gone~rm -r '$DA_D/.archiving'~safe
+a lock there belongs to another run~echo 'pc process 7 1' > '$ARW/.archiving/holder'~safe
+the archive's row is gone~grep -v '^| set |' '$ARW/INDEX.md' > '$AR/x'; cat '$AR/x' > '$ARW/INDEX.md'~safe
+the archive's row names another machine~sed 's/| $ar_box |/| pc |/' '$ARW/INDEX.md' > '$AR/x'; cat '$AR/x' > '$ARW/INDEX.md'~safe
+the mark here is gone~cat '$AR/index0' > '$DA_D/INDEX.md'~safe
+the copy lost a file~rm '$ARW/set/a'~safe
+the copy lost an empty folder~rmdir '$ARW/set/empty'~safe
+the copy is gone~rm -r '$ARW/set'~safe
+the place was set to another folder~mkdir -p '$NAS/o'; cp '$NAS/.cct-archive' '$NAS/o/'; sed 's|\\(.*\\)/nas\$|\\1/nas/o|' '$DA_H/cct-data/archive-place' > '$AR/x'; cat '$AR/x' > '$DA_H/cct-data/archive-place'~safe
+EOF
+case ${OSTYPE:-} in
+  linux*)
+    arc_reset; arc_at_sync 3 "(cd '$DA_D/set' && exec sleep 60 >/dev/null 2>&1) & echo \$! > '$AR/pid'; for i in 1 2 3 4 5 6 7 8 9; do case \$(readlink /proc/\$!/cwd) in */set) break ;; esac; sleep 0.2; done"
+    ar --archive set; kill "$(cat "$AR/pid")"
+    expect "data: last checks: a program uses it now: named, the original stays" "1 yes safe yes" "$DA_RC $(da_has 'a running program uses it') $(arc_safe set) $(da_there "$DA_D/set")" ;;
+  *) skip_host "data: last checks: a program uses it now: named, the original stays" "no /proc" ;;
+esac
+
+# Somebody else removes the original during the run. Before the comparison is complete, the copy may be the only one: it
+# stays and is named. After it, the copy is the entry.
+for v in archive fetch; do
+  ar_new() { arc_reset; ar_to=$ARW ar_from=$DA_D; [ $v = archive ] || { ar --archive set; ar_to=$DA_D ar_from=$ARW; }; }
+  arc_kept() { local d; d=$(find "$ar_to" -maxdepth 1 -name '.part-*'); [ -n "$d" ] && echo "$(da_has "$(cd "$ar_to" && pwd -P)/${d##*/}") $(arc_eq set "$d/set" && echo complete)"; }
+  ar_new; arc_break cp "case \" \$* \" in */.part-*) : > \"\$fired\"; \"\$real\" \"\$@\"; rm -rf '$ar_from/set'; exit 0 ;; esac; exec \"\$real\" \"\$@\""; ar --$v set
+  expect "data: vanished: $v: after the copy, before the comparison: the copy stays, is named as maybe the only one" "1 fired yes yes yes complete" \
+    "$DA_RC $(arc_fired) $(da_has 'gone, and not by this run') $(da_has 'may be the only copy') $(arc_kept)"
+  ar_new; arc_break cp "case \" \$* \" in */.part-*) echo x >> \"\$fired\"; \"\$real\" \"\$@\"; rm -rf '$ar_from/set'; exit 1 ;; esac; exec \"\$real\" \"\$@\""; ar --$v set
+  expect "data: vanished: $v: and cp fails: no second try that starts with removing the copy" "1 1 yes yes complete" \
+    "$DA_RC $(grep -c '' < "$AR/fired") $(da_has 'may be the only copy') $(arc_kept)"
+  ar_new; arc_break cp "case \" \$* \" in */.part-*) : > \"\$fired\"; \"\$real\" \"\$@\"; rm '$ar_from/set/a'; exit 0 ;; esac; exec \"\$real\" \"\$@\""; ar --$v set
+  expect "data: vanished: $v: only one file is gone: the copy stays too" "1 fired yes yes complete" "$DA_RC $(arc_fired) $(da_has 'may be the only copy') $(arc_kept)"
+  ar_new; arc_break cp "case \" \$* \" in */.part-*) rm '$ar_from/set/a' ;; esac; exec \"\$real\" \"\$@\""; arc_at_sync 2 "rm -rf '$ar_from/set'"; ar --$v set
+  expect "data: vanished: $v: a part of it before the copy, the rest later: the copy never counts as complete" "1 yes no yes" \
+    "$DA_RC $(da_has 'may be the only copy') $(da_there "$ar_to/set") $(arc_part)"
+  for i in 2 3; do
+    ar_new; arc_at_sync $i "rm -rf '$ar_from/set'"; ar --$v set
+    expect "data: vanished: $v: after the comparison, sync $i: the move is finished and says who removed it" "0 safe yes yes no 0" \
+      "$DA_RC $(arc_safe set) $(arc_eq set "$ar_to/set" && echo yes) $(da_has 'removed by somebody else') $(arc_part) $(arc_left)"
+    ar_new; arc_at_sync $i "rm '$ar_from/set/a'"; ar --$v set
+    expect "data: vanished: $v: only one file is gone, sync $i: never said that the original counts; the complete copy stays, named" "1 no yes yes complete" \
+      "$DA_RC $(da_has 'The original counts') $(da_has 'Not everything of the original is there') $(arc_kept)"
+    ar_new; arc_at_sync $i "rm -rf '$ar_from/set'; kill \$PPID"; ar --$v set
+    expect "data: vanished: $v: and an interrupt, sync $i: the index is finished, the copy keeps its name" "130 safe yes yes 0" \
+      "$DA_RC $(arc_safe set) $(arc_eq set "$ar_to/set" && echo yes) $(da_has "$(cd "$ar_to" && pwd -P)/set") $(arc_left)"
+  done
+done
+arc_reset; arc_at_sync 3 "rm -rf '$DA_D/set'; rm '$NAS/.cct-archive'"; ar --archive set
+expect "data: vanished: and the archive is not connected at the end: nothing is taken back, the copy is named" "1 yes yes yes" \
+  "$DA_RC $(arc_eq set "$ARW/set" && echo yes) $(da_has 'may be the only copy') $(da_has "$ar_nasreal/set")"
+arc_reset; arc_at_sync 2 "rm -rf '$DA_D/set'"; arc_at_mark "mkdir -p '$DA_D/set'; echo new > '$DA_D/set/n'"; ar --archive set
+expect "data: vanished: and something new gets its name: it stays, the copy too" "0 new yes" "$DA_RC $(cat "$DA_D/set/n") $(arc_eq set "$ARW/set" && echo yes)"
+# seen as gone once: something new with the same name does not make the copy superfluous
+arc_reset; mkdir -p "$ARW/.part-x/set" "$AR/w"
+da_lib "$DA_P" ". '$ROOT/hooks/lib/data-archive.sh'; DDA_WORK='$AR/w'; stat -c %s / >/dev/null 2>&1 && DDA_STAT=-c DDA_PATH=%n || DDA_STAT=-f DDA_PATH=%N
+  DDA_N=set DDA_SRC=\$DD_REAL/set DDA_PART='$ar_nasreal/.part-x'; _dda_note '$AR/w/note'; DDA_LOST=1; _dda_drop; DDA_LOST= DDA_PART='$ar_nasreal/.part-x'; [ ! -d \"\$DDA_PART/set\" ] || echo kept; _dda_drop" > "$AR/log"
+expect "data: vanished: seen as gone once: the copy stays, though the name is there again; never gone: it goes" "yes no" "$(grep -qx kept "$AR/log" && echo yes) $(arc_part)"
+
+# step 11: the removal
+arc_reset; mv "$DA_D" "$DA_D.real"; mkdir "$DA_D"; cp "$DA_D.real/INDEX.md" "$DA_D/"; cp -Rp "$DA_D.real/set" "$DA_D/"
+arc_at_sync 3 "mv '$DA_D' '$DA_D.moved'; ln -s '$DA_D.moved' '$DA_D'"; ar --archive set
+expect "data: break: a link is put in the place of the data folder: nothing is removed through it" "1 yes" "$DA_RC $(arc_eq set "$DA_D.moved/set" && echo yes)"
+rm "$DA_D"; rm -rf "${DA_D:?}.real" "${DA_D:?}.moved"
+for v in 'removes a part and fails:"$real" -f "./set/a"; exit 1' 'does nothing:exit 0'; do
+  arc_reset; arc_break rm "case \" \$* \" in *' ./set ') : > \"\$fired\"; ${v#*:} ;; esac; exec \"\$real\" \"\$@\""
+  ar --archive set
+  expect "data: break: the removal ${v%%:*}: a complete copy, indexed; what is left is named" "1 fired yes yes safe 0" \
+    "$DA_RC $(arc_fired) $(da_has 'not all of the original') $(arc_eq set "$ARW/set" && echo yes) $(arc_safe set) $(arc_left)"
+done
+
+# interrupted
+for ar_sig in TERM HUP; do
+  arc_reset; arc_break cp 'case " $* " in */.part-*) for a; do d=$a; done; printf aa > "${d%/}/a"; echo $$ > "$fired"; exec sleep 30 ;; esac; exec "$real" "$@"'
+  (cd "$DA_P" && exec env HOME="$DA_H" PATH="$AR/brk:$AR/df:$PATH" bash "$ROOT/bin/cct-data" --archive set > "$AR/log" 2>&1) & ar_pid=$!
+  for i in $(seq 100); do [ ! -s "$AR/fired" ] || break; sleep 0.1; done
+  ar_a=$SECONDS; kill -"$ar_sig" "$ar_pid"; wait "$ar_pid"; ar_rc=$?; ar_cp=$(cat "$AR/fired" 2>/dev/null); ar_gone=no
+  [ $((SECONDS - ar_a)) -lt 25 ] || ar_rc="waited for cp"
+  for i in $(seq 20); do kill -0 "$ar_cp" 2>/dev/null || { ar_gone=yes; break; }; sleep 0.1; done
+  expect "data: break: $ar_sig while copying: said, original untouched, lock gone, own part gone, cp ended" "130 yes safe yes 0 no yes" \
+    "$ar_rc $(grep -q 'interrupted. The original counts' "$AR/log" && echo yes) $(arc_safe set) $(da_there "$DA_D/set/a") $(arc_left) $(arc_part) $ar_gone"
+  [ "$ar_gone" = yes ] || kill "$ar_cp" 2>/dev/null
+done
+
+for v in one set; do
+arc_reset; arc_break sha256sum 'echo $$ > "$fired"; exec sleep 30'; arc_bg --archive $v; arc_wait "$AR/fired"
+kill -TERM "$ar_pid"; wait "$ar_pid"; ar_rc=$?; ar_cp=$(cat "$AR/fired"); ar_gone=no
+for i in $(seq 20); do kill -0 "$ar_cp" 2>/dev/null || { ar_gone=yes; break; }; sleep 0.1; done
+expect "data: break: TERM while '$v' is summed: the checksum tool ends too, nothing else is printed" "130 safe yes 1" "$ar_rc $(arc_safe $v) $ar_gone $(grep -vc '^copying\|^comparing' "$AR/log")"
+[ "$ar_gone" = yes ] || kill "$ar_cp" 2>/dev/null
+done
+
+# a mktemp that names a folder of somebody else: not used, and above all not removed
+arc_reset; mkdir -p "$AR/theirs"; echo x > "$AR/theirs/f"; arc_break mktemp "echo '$AR/theirs'"
+arc_refused "mktemp names another folder" 'no scratch folder'
+ar; expect "data: report: mktemp names another folder: not measured, and the folder stays" "yes x" "$(da_has 'no scratch folder') $(cat "$AR/theirs/f")"
+
+mkdir -p "$AR/cct-data.Ab12Cd" "$AR/cct-data./x" "$AR/cct-data.Ab12Cd2"
+da_lib "$DA_P" "for d in '$AR/cct-data.Ab12Cd' '$AR/cct-data./x/..' '$AR/cct-data.Ab12Cd2' '$AR/theirs' ''; do _dd_scrap \"\$d\"; done"
+expect "data: scratch: only a path that ends like a scratch folder is removed" "no yes yes yes" \
+  "$(da_there "$AR/cct-data.Ab12Cd") $(da_there "$AR/cct-data./x") $(da_there "$AR/cct-data.Ab12Cd2") $(da_there "$AR/theirs/f")"
+
+# messages with a way out
+arc_reset; mkdir -p "$NAS/other"; ar --archive-to "$NAS/other"
+expect "data: place refused: the message names the file to remove when the first place was wrong" "1 yes" "$DA_RC $(da_has "nothing archived there yet: remove $DA_H/cct-data/archive-place")"
+
+# back
+arc_there() { arc_reset; ar --archive set; ar --archive one; cp "$DA_D/INDEX.md" "$AR/index1"; }
+fetch_refused() { # <name of the row> <text of the message>: exit 1, the archive's copy as it was and still indexed
+  ar --fetch set
+  expect "data: fetch refused: $1" "1 yes safe yes 0" "$DA_RC $(da_has "$2") $(arc_safe set) $(arc_eq set "$ARW/set" && echo yes) $(arc_left)"
+}
+arc_there; ar --fetch set
+expect "data: fetch: a folder comes back complete and leaves the archive" "0 yes yes no no" \
+  "$DA_RC $(da_has 'fetched: set') $(arc_eq set "$DA_D/set" && echo yes) $(da_there "$ARW/set") $(arc_row set "$ARW/INDEX.md" && echo yes || echo no)"
+sed 's/| 1 | archive |/| 1 |  |/' "$AR/index1" > "$AR/want"; [ -n "$(tail -c 1 "$AR/index1")" ] && printf '%s' "$(cat "$AR/want")" > "$AR/want"
+expect "data: fetch: INDEX.md: only this cell is cleared" same "$(cmp -s "$AR/want" "$DA_D/INDEX.md" && echo same)"
+ar --fetch one
+expect "data: fetch: one single file" "0 yes no" "$DA_RC $(arc_eq one "$DA_D/one" && echo yes) $(da_there "$ARW/one")"
+ar --fetch set
+expect "data: fetch refused: the row does not say archive" "1 yes yes" "$DA_RC $(da_has 'does not say') $(da_has 'the entry here counts')"
+arc_there; cp "$AR/index0" "$DA_D/INDEX.md"; ar --fetch set
+expect "data: fetch refused: the row does not say archive, and here is none: what to write, not that the one here counts" "1 yes no yes" \
+  "$DA_RC $(da_has 'write archive into its cell where') $(da_has 'the entry here counts') $(arc_eq set "$ARW/set" && echo yes)"
+arc_there; printf '#!/bin/sh\necho other-box\n' > "$AR/brk/uname"; chmod +x "$AR/brk/uname"
+fetch_refused "another machine archived it: who, and where to read it" "$(cd "$NAS" && pwd -P)/Widget/set"
+expect "data: fetch: the other machine's message names the archiver" yes "$(da_has 'only that machine' | grep yes)"
+expect "data: fetch: and which cell to change when this machine was renamed" yes "$(da_has "write other-box into the cell machine of its row in $ar_nasreal/INDEX.md")"
+arc_there; mkdir "$DA_D/Set"; fetch_refused "something of that name is here, in another letter case" 'is here already'
+arc_there; mv "$NAS/.cct-archive" "$AR/marker"; ar --fetch set
+expect "data: fetch refused: not connected" "1 yes yes" "$DA_RC $(da_has 'not connected') $(arc_eq set "$ARW/set" && echo yes)"
+arc_there; echo 3 > "$AR/free"
+printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 1000 1 3 50%%%% /x\\n"\n' > "$AR/brk/df"; chmod +x "$AR/brk/df"
+fetch_refused "not enough space here" 'not enough space'
+arc_there; arc_break cp 'case " $* " in *.part-set*) : > "$fired"; for a; do d=$a; done; printf aa > "${d%/}/a"; exit 1 ;; esac; exec "$real" "$@"'
+fetch_refused "cp fails" 'the copy failed'
+arc_mend; ar --fetch set
+expect "data: break: fetch: the next run starts over and is complete" "0 yes no" "$DA_RC $(arc_eq set "$DA_D/set" && echo yes) $(arc_part)"
+arc_there; arc_break cp "case \" \$* \" in *.part-set*) : > \"\$fired\"; \"\$real\" \"\$@\"; echo more >> '$ARW/set/a'; exit 0 ;; esac; exec \"\$real\" \"\$@\""
+ar --fetch set
+expect "data: break: fetch: the archive's copy changes meanwhile: it stays" "1 fired more no" \
+  "$DA_RC $(arc_fired) $(tail -n 1 "$ARW/set/a") $(da_there "$DA_D/set")"
+arc_there; arc_break mv 'case " $* " in *.part-set*) : > "$fired"; exit 0 ;; esac; exec "$real" "$@"'
+fetch_refused "the rename says done and does nothing" 'could not be renamed'
+arc_there; arc_break mv "case \" \$* \" in *' $(cd "$DA_D" && pwd -P)/INDEX.md ') : > \"\$fired\"; exit 1 ;; esac; exec \"\$real\" \"\$@\""
+fetch_refused "INDEX.md cannot be written" 'INDEX.md cannot be written'
+arc_there; arc_break mv "case \" \$* \" in *' $(cd "$NAS" && pwd -P)/Widget/INDEX.md ') : > \"\$fired\"; exit 1 ;; esac; exec \"\$real\" \"\$@\""
+fetch_refused "the archive's row cannot be removed: the copy stays" "archive's index cannot be written"
+expect "data: break: fetch: taken back: what came is gone again" "archive no no" "$(arc_line set | grep -o archive) $(da_there "$DA_D/set") $(arc_part)"
+arc_mend; ar --fetch set
+expect "data: break: fetch: taken back: the next run finishes" "0 safe yes no" "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set")"
+arc_there; arc_at_mark "[ -e \"\$fired\" ] || echo late >> '$ARW/set/a'; : > \"\$fired\""; echo late >> "$AR/ref/set/a"; ar --fetch set
+expect "data: break: fetch: the archive's copy changes at the end: it counts again, with its row" "1 safe no yes no" \
+  "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set") $(arc_part)"
+arc_there; arc_at_sync 3 "rm -r '$DA_D/set'"; ar --fetch set
+expect "data: break: fetch: what came back is gone again at the end: the archive's copy counts, with its row" "1 safe no yes yes" \
+  "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(da_has 'The original counts') $(arc_row set "$ARW/INDEX.md" && echo yes)"
+arc_there; arc_at_sync 3 "rm -r '$DA_D/set'; rm '$NAS/.cct-archive'; cp '$ARW/INDEX.md' '$AR/x'"; ar --fetch set
+expect "data: break: fetch: and the archive is gone too: nothing is written there, said what must be put right" "1 yes same yes" \
+  "$DA_RC $(da_has 'must be archive') $(cmp -s "$AR/x" "$ARW/INDEX.md" && echo same) $(arc_eq set "$ARW/set" && echo yes)"
+arc_there; arc_at_mark ": > \"\$fired\"; rm -f '$NAS/.cct-archive'"; ar --fetch set
+expect "data: break: fetch: the archive goes after the mark: the entry here counts, the copy there is named" "1 safe yes yes yes" \
+  "$DA_RC $(arc_safe set) $(da_has 'The entry here counts') $(da_there "$DA_D/set") $(da_has "$ar_nasreal/set")"
+arc_there; arc_break rm 'case " $* " in *" ./set ") : > "$fired"; "$real" -f ./set/a; exit 1 ;; esac; exec "$real" "$@"'
+ar --fetch set
+expect "data: break: fetch: the removal in the archive fails: the entry is complete here, named by its row" "1 fired yes safe 0" \
+  "$DA_RC $(arc_fired) $(arc_eq set "$DA_D/set" && echo yes) $(arc_safe set) $(arc_left)"
+
+arc_there; mkdir "$ARW/.archiving"; echo 'pc process 7 1' > "$ARW/.archiving/holder"; ar --fetch set
+expect "data: fetch: another machine works in the archive: refused before anything is copied" "1 yes safe no no same yes" \
+  "$DA_RC $(da_has 'pc process 7') $(arc_safe set) $(da_there "$DA_D/set") $(arc_part) $(cmp -s "$AR/index1" "$DA_D/INDEX.md" && echo same) $(da_there "$ARW/.archiving/holder")"
+rm -rf "${ARW:?}/.archiving"; ar --fetch set
+expect "data: fetch: the lock is gone: the next run finishes" "0 yes no" "$DA_RC $(arc_eq set "$DA_D/set" && echo yes) $(da_there "$ARW/set")"
+arc_there; arc_break mv "case \" \$* \" in *' $ar_nasreal/INDEX.md ') : > \"\$fired\"; echo x >> '$DA_D/set/a' ;; esac; exec \"\$real\" \"\$@\""; ar --fetch set
+expect "data: break: fetch: what came back changes after the comparison: the archive's copy stays" "1 fired yes" "$DA_RC $(arc_fired) $(arc_eq set "$ARW/set" && echo yes)"
+arc_there; arc_break mv "case \" \$* \" in *.part-set*) : > \"\$fired\"; mkdir '$DA_D/set'; echo mine > '$DA_D/set/f' ;; esac; exec \"\$real\" \"\$@\""; ar --fetch set
+expect "data: break: fetch: the name appears here just before the rename: nothing in it changes, the archive's copy stays" "1 fired yes mine 1 no" \
+  "$DA_RC $(arc_fired) $(arc_eq set "$ARW/set" && echo yes) $(cat "$DA_D/set/f") $(find "$DA_D/set" -type f | grep -c '') $(arc_part)"
+
+# names that look like numbers are text
+arc_reset; for v in 1.1 1.10 01.1; do echo "$v" > "$DA_D/$v"; cp "$DA_D/$v" "$AR/ref/"; done
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| 1.10 | x | always |\n' > "$DA_D/INDEX.md"; ar --archive 1.1
+expect "data: names like numbers: 1.1 has no row, only 1.10 has" "1 yes yes" "$DA_RC $(da_has 'has no row') $(da_there "$DA_D/1.1")"
+printf '| 1.1 | x | always |\n| 01.1 | x | always |\n' >> "$DA_D/INDEX.md"; ar --archive 1.10; ar_a=$DA_RC; ar --archive 1.1
+expect "data: names like numbers: each has its own row" "0 0 | 1.10 | x | always | archive |;| 1.1 | x | always | archive |;| 01.1 | x | always |;" \
+  "$ar_a $DA_RC $(grep '^| [01]' "$DA_D/INDEX.md" | tr '\n' ';')"
+ar --fetch 1.1
+expect "data: names like numbers: only its own row goes in the archive" "0 1.10 1.1 no" "$DA_RC $(cat "$ARW/1.10") $(cat "$DA_D/1.1") $(arc_row 1.1 "$ARW/INDEX.md" && echo yes || echo no)"
+
+arc_reset; for v in 1.1 1.10; do echo "$v" > "$DA_D/$v"; cp "$DA_D/$v" "$AR/ref/"; done
+printf '|what|why it is kept|keep until|\n|---|---|---|\n|1.10|x|2999-01-01|\n|1.1|x|always|\n' > "$DA_D/INDEX.md"
+arc_break awk 'case " $* " in *" mode=set "*) : > "$fired"; "$real" "$@" | sed s/2999-01-01/2998-01-01/; exit ;; esac; exec "$real" "$@"'; ar --archive 1.1
+expect "data: names like numbers: a change in the row of 1.10 is a change in another row" "1 fired yes yes" "$DA_RC $(arc_fired) $(da_has 'cannot be marked') $(da_there "$DA_D/1.1")"
+arc_mend; ar --archive 1.1
+expect "data: names like numbers: cells without blanks" "0 |1.10|x|2999-01-01|;|1.1|x|always| archive |;" "$DA_RC $(grep '^|1' "$DA_D/INDEX.md" | tr '\n' ';')"
+
+# after a hard kill: the message says which one counts and what to do; a copy is never taken over by itself
+arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*' $ar_nasreal/set ') \"\$real\" \"\$@\"; kill -9 \$PPID; exit ;; esac; exec \"\$real\" \"\$@\""; ar --archive set; arc_mend; ar --archive set
+expect "data: killed between the rename and the mark: the entry here counts, and when the copy there may go" "1 yes yes safe yes yes" \
+  "$DA_RC $(da_has 'The entry here counts') $(da_has 'only if every file there is the same here') $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set")"
+rm -r "$ARW/set"; ar --archive set
+expect "data: killed between the rename and the mark: done as told, the next run finishes" "0 safe no" "$DA_RC $(arc_safe set) $(da_there "$DA_D/set")"
+arc_reset; arc_break rm 'case " $* " in *" ./set ") "$real" -f ./set/a; kill -9 $PPID; exit ;; esac; exec "$real" "$@"'; ar --archive set; arc_mend; ar --archive set
+expect "data: killed while the original is removed: what is left here may go when it is the same there" "1 yes safe" \
+  "$DA_RC $(da_has 'remove it here only if every file here is the same there') $(arc_safe set)"
+ar --fetch set
+expect "data: killed while the original is removed: fetch says the same" "1 yes safe" "$DA_RC $(da_has "The archive's copy counts") $(arc_safe set)"
+
+arc_reset; OSTYPE=darwin20 ar --archive set; ar_a=$(da_has 'not checked on this system'); OSTYPE=darwin20 ar --fetch set
+expect "data: not on Linux: archive and fetch say that running programs were not checked" "yes yes" "$ar_a $(da_has 'not checked on this system')"
+
+# rows inside an archived folder
+arc_reset; printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| set/a | x | always | |\n| set | x | always | |\n| set/sub dir/no | x | 2001-01-01 | |\n| settle/x | x | always | |\n' > "$DA_D/INDEX.md"
+ar --archive set; ar
+expect "data: report: rows inside an archived folder are archived too, their dates count" "0 settle/x; set;set/a; set/sub dir/no; set/sub dir/no (2001-01-01);" \
+  "$DA_RC $(da_sec 'in INDEX.md, but missing') $(da_sec 'in the archive (') $(da_sec 'in the archive, but missing') $(da_sec 'past its date')"
+mv "$NAS/.cct-archive" "$AR/marker"; ar
+expect "data: report: rows inside an archived folder, not connected: not missing" "settle/x; set;set/a;set/sub dir/no;" \
+  "$(da_sec 'in INDEX.md, but missing') $(da_sec 'in the archive, which is not connected')"
+
+# the report names unfinished copies there too, and leaves the lock out of the largest entries
+arc_reset; ar; expect "data: report: nothing unfinished in the archive: no such section" "" "$(da_sec 'unfinished copies')"
+mkdir -p "$ARW/.part-pc+x" "$DA_D/.archiving"; dd if=/dev/zero of="$DA_D/.archiving/holder" bs=1024 count=64 2>/dev/null; ar
+expect "data: report: an unfinished copy in the archive is named, also with nothing archived" "$ar_nasreal/.part-pc+x;" "$(da_sec 'unfinished copies')"
+expect "data: report: the lock is not among the largest entries" no "$(da_has '  .archiving')"
+mv "$NAS/.cct-archive" "$AR/marker"; ar
+expect "data: report: not connected: its unfinished copies are not looked for" "" "$(da_sec 'unfinished copies')"
+
+# A target that refuses times or rights: cp -p writes the data, then says no.
+arc_norights() { # <text of the target's path>
+  arc_break cp "case \"\$1\" in -*p*) for a; do d=\$a; done; case \$d in *'$1'*) : > \"\$fired\"; o=\$(printf %s \"\$1\" | tr -d p); shift; [ \"\$o\" != - ] || o=-f; \"\$real\" \"\$o\" \"\$@\"; echo 'cp: preserving times: Operation not permitted' >&2; exit 1 ;; esac ;; esac; exec \"\$real\" \"\$@\""
+}
+arc_reset; ar --archive one; touch -t 200101010000 "$DA_D/set/a"; arc_norights "$NAS"; ar --archive set
+expect "data: rights refused: archived all the same with a second copy, and said, also with an index there" "0 fired safe no yes no no" \
+  "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(da_has 'without times and rights') $(da_has 'not permitted') $(arc_part)"
+arc_norights "$DA_D"; ar --fetch set
+expect "data: rights refused: fetch: the data folder may lie on such a drive too" "0 fired safe yes no yes" \
+  "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set") $(da_has 'without times and rights')"
+arc_mend; ar --archive set
+expect "data: rights kept: nothing is said" "0 no" "$DA_RC $(da_has 'without times')"
+arc_reset; touch -t 200101010000 "$DA_D/one"; ar --archive one
+expect "data: rights kept: a copy has the time of its original" yes "$([ "$ARW/one" -ot "$AR/ref/one" ] && echo yes)"
+
+# two real drives, no stand-in: /dev/shm and a disk
+ar_dev() { LC_ALL=C df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $1 }'; }
+ar_two=
+for v in "$TMPROOT" /var/tmp; do
+  [ -d /dev/shm ] && [ -w /dev/shm ] && [ -d "$v" ] && [ -w "$v" ] && [ "$(ar_dev "$v")" != "$(ar_dev /dev/shm)" ] && { ar_two=$v; break; }
+done
+if [ -n "$ar_two" ] && ar_h=$(mktemp -d "$ar_two/cct-arc.XXXXXX") && ar_n=$(mktemp -d /dev/shm/cct-arc.XXXXXX); then
+  mkdir -p "$ar_h/cct-data/Widget/real/in"; printf 'r\n' > "$ar_h/cct-data/Widget/real/in/f"
+  printf '| what | why it is kept | keep until |\n|---|---|---|\n| real | x | always |\n' > "$ar_h/cct-data/Widget/INDEX.md"
+  ar_run() { (cd "$DA_P" && HOME="$ar_h" bash "$ROOT/bin/cct-data" "$@" >/dev/null 2>&1); }
+  ar_run --archive-to "$ar_n" && ar_run --archive real; ar_a="$? $(da_there "$ar_h/cct-data/Widget/real") $(cat "$ar_n/Widget/real/in/f")"
+  ar_run --fetch real; ar_b="$? $(da_there "$ar_n/Widget/real") $(cat "$ar_h/cct-data/Widget/real/in/f")"
+  expect "data: two real drives: there and back" "0 no r / 0 no r" "$ar_a / $ar_b"
+  rm -rf "${ar_h:?}" "${ar_n:?}"
+else
+  skip_host "data: two real drives: there and back" "no /dev/shm on another drive than a folder for throwaway files"
+fi
+arc_mend
+da_ctx -
 
 # -- enforce-agent-contract.sh: its markers in the temporary folder do not pile up. Without node the hook does nothing.
 if have_backend node; then
@@ -16097,8 +16945,15 @@ lov_run() { # <dir> [args...] -> LOV_OUT (stdout and stderr), LOV_RC
   local d=$1; shift
   LOV_OUT=$(cd "$d" && PATH="$LOV/bin:$PATH" bash "$ROOT/bin/cct-clean" "$@" 2>&1); LOV_RC=$?
 }
+# v7.8.0: the session line asks df; the stand-in has plenty of space unless a row says otherwise
+mkdir -p "$LOV/df"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexec cat "%s"\n' "$LOV/df.calls" "$LOV/df.out" > "$LOV/df/df"; chmod +x "$LOV/df/df"
+lov_df() { # <total KiB> <free KiB> [device] [mounted on]
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n%s %s 1 %s 50%% %s\n' "${3:-/dev/sda1}" "$1" "$2" "${4:-/}" > "$LOV/df.out"
+}
+lov_df 1048576000 524288000
 lov_line() { # <dir> -> LOV_OUT (the session line), LOV_RC
-  LOV_OUT=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | HOME="$LOV/home" CLAUDE_PROJECT_DIR="$1" bash "$ROOT/hooks/order-brief.sh" 2>&1); LOV_RC=$?
+  LOV_OUT=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | HOME="$LOV/home" PATH="$LOV/df:$PATH" CLAUDE_PROJECT_DIR="$1" bash "$ROOT/hooks/order-brief.sh" 2>&1); LOV_RC=$?
 }
 lov_g() { # <needle> -> safe|yours|none: the group of LOV_OUT that lists it
   printf '%s\n' "$LOV_OUT" | awk -v n="$1" '
@@ -16301,6 +17156,40 @@ expect "order-brief: 400 data entries in order: silent, under a second" " yes" "
 (cd "$LOV_DD" && awk 'BEGIN { for (i = 1; i <= 2000; i++) { f = "n" i; print "" > f; close(f) } }')
 lov_t=$(date +%s%N); lov_line "$LOV/clean"; lov_t=$((($(date +%s%N) - lov_t) / 1000000))
 expect "order-brief: 2000 data entries without a row: counted, within three seconds" "data: 2000 entries not in INDEX.md (cct-data shows them) yes" "$LOV_OUT $([ "$lov_t" -lt 3000 ] && echo yes || echo "$lov_t ms")"
+rm -rf "$LOV_DD"; git -C "$LOV/clean" branch one main
+# v7.8.0 B-55: little space, and rows marked archive
+rm -rf "$LOV_DD"; git -C "$LOV/clean" branch -q -D one; mkdir -p "$LOV_DD"
+lov_low="data: 40.0 G free on this drive (cct-data shows the largest entries)"
+lov_df 1048576000 41943040; lov_line "$LOV/clean"
+expect "order-brief: little space, also without INDEX.md" "$lov_low" "$LOV_OUT"
+printf '| nothing |\n' > "$LOV_DD/INDEX.md"; lov_line "$LOV/clean"
+expect "order-brief: little space, also with an index that cannot be read" "$lov_low" "$LOV_OUT"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| gone | x | always | archive |\n' > "$LOV_DD/INDEX.md"; lov_line "$LOV/clean"
+expect "order-brief: little space, data in order" "$lov_low" "$LOV_OUT"
+touch "$LOV_DD/a" "$LOV_DD/.part-pc-a"; : > "$LOV/df.calls"
+for v in du stat; do printf '#!/bin/sh\necho measured >> "%s"\n' "$LOV/measured" > "$LOV/df/$v"; chmod +x "$LOV/df/$v"; done
+lov_line "$LOV/clean"
+expect "order-brief: little space first, then the counts; an unfinished copy is not counted" \
+  "data: 40.0 G free on this drive, 1 entry not in INDEX.md (cct-data shows them)" "$LOV_OUT"
+expect "order-brief: df is asked once, no size is measured" "1 no" "$(grep -c '' "$LOV/df.calls") $([ -e "$LOV/measured" ] && echo yes || echo no)"
+rm "$LOV/df/du" "$LOV/df/stat" "$LOV_DD/a" "$LOV_DD/.part-pc-a"
+for v in "1048576000:0:0 K" "1048576000:-4:0 K" "524288000:41943040:40.0 G"; do
+  IFS=: read -r lov_total lov_free lov_text <<<"$v"
+  lov_df "$lov_total" "$lov_free"; lov_line "$LOV/clean"
+  expect "order-brief: full or nearly full ($lov_free of $lov_total)" "data: $lov_text free on this drive (cct-data shows the largest entries)" "$LOV_OUT"
+done
+lov_df 1048576000 41943040 "//nas/my share 1 2 3" "/mnt/my nas"; lov_line "$LOV/clean"
+expect "order-brief: little space, a device name with blanks" "$lov_low" "$LOV_OUT"
+for v in "1048576000:104857600:a tenth free" "2097152000:157286400:under a tenth, but over 100 GiB" "524288000:62914560:under 100 GiB, but over a tenth" "0:0:a size of 0"; do
+  IFS=: read -r lov_total lov_free lov_text <<<"$v"
+  lov_df "$lov_total" "$lov_free"; lov_line "$LOV/clean"
+  expect "order-brief: enough space: $lov_text: silent" "" "$LOV_OUT"
+done
+rm "$LOV/df.out"; lov_line "$LOV/clean"
+expect "order-brief: df fails: silent" "rc=0 " "rc=$LOV_RC $LOV_OUT"
+lov_df 1048576000 524288000
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| moved | x | 2001-01-01 | archive |\n' > "$LOV_DD/INDEX.md"; lov_line "$LOV/clean"
+expect "order-brief: an archived entry is not missing, its date counts" "data: 1 entry past its date (cct-data shows them)" "$LOV_OUT"
 rm -rf "$LOV_DD"; git -C "$LOV/clean" branch one main
 mkdir -p "$LOV/plain"
 lov_line "$LOV/plain"

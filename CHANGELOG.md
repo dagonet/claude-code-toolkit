@@ -1,5 +1,47 @@
 # Changelog
 
+## v7.8.0 — 2026-12-27
+
+Minor. Large data can move to a NAS or a second drive and come back. Backlog item: B-55. [Design](docs/plans/2026-12-27-archive-design.md) and [plan](docs/plans/2026-12-27-archive-plan.md).
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Of the template files only `AGENT_TEAM.md` changed; no manifest, ownership or server rule did. The sync server needs no reinstall.
+
+### Added
+- **`cct-data --archive-to <folder>`:** the archive of this machine, one for all projects, on another drive. A marker file in it tells a connected NAS from an empty mount point.
+- **`cct-data --archive <entry>` and `--fetch <entry>`:** copy, compare every file by SHA-256, note the new place in the index, and only then remove the original. [What it says, and what to do](docs/verification.md#the-archive-of-cct-data-v780).
+- **`INDEX.md`** knows a column `where`. Archived entries are listed, and not called missing while the archive is not connected. Old indexes stay valid.
+- **`cct-data`** shows the free space and the five largest entries.
+- **At session start,** in a project with a data folder, the line `data:` says when less than a tenth of that folder's drive is free, at most 100 GB.
+
+### Changed
+- **A set `**Data folder**` that is not there, or is empty,** makes `cct-data` ask for its drive. Before, it offered a new folder.
+- **`AGENT_TEAM.md`:** moving data to the archive or back needs the user's yes for each entry.
+
+### Known gaps
+- An archive is not a backup: after the move it holds the only copy.
+- The comparison may read a file from this machine's memory instead of the NAS's disk.
+- What is written into an entry in the last moment, between the final check and the removal of the original, is lost.
+- After a hard kill the lock may have to be removed by hand; on macOS and Windows always. The message names it.
+- Two cloned machines with the same name and the same machine id are not told apart.
+- Links, special files and repositories are refused. Hard links become separate files, extended attributes are not kept.
+- A running program that uses an entry is seen on Linux only.
+- A NAS that changes times later, or adds files of its own to the copy, stops every move. Nothing is lost, but the archive cannot be used there.
+- Not tried on a real NAS yet, nor on Windows or macOS.
+
+### Downstream migration
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.8.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project.
+3. Only if you want an archive: `cct-data --archive-to <folder on another drive>`, once per machine.
+
+### Measured
+On 592bad7, on the Linux server; the commit after it changes only documents and lowers one number of check 91.
+- **`scripts/test-hooks-parser-matrix.sh`, 1172 s:** node 9160, 0, 6; python3 8576, 0, 530; jq 8291, 0, 813 (passed, failed, skipped).
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **Safety review of the moving code:** sent back twice, each time for a way to lose an original. `Approved` in the third round: about 9,500 kills, interrupts and injected faults without a loss.
+- **For real:** 1,510 files, 442 MB, from the disk to `/dev/shm` and back: identical in SHA-256, size, time and rights. Also with the archive not connected, with a 200 MB drive that ran full, and killed while copying.
+- **Not run:** a real NAS, Windows, macOS.
+
 ## v7.7.0 — 2026-12-27
 
 Minor. Data gets one place per project, and texts get a length limit. Backlog items: B-46, B-52, B-53. [Design](docs/plans/2026-12-27-data-design.md) and [plan](docs/plans/2026-12-27-data-plan.md).
