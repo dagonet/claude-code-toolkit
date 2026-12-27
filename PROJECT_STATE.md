@@ -4,9 +4,9 @@
 
 - **Goal:** the data archive (v7.8.0), up to the point where only the user can go on (B-56).
 - **Done:** v7.4.0 to v7.7.0, released and installed on the Linux server. Merge consent is on there since 2026-12-27.
-- **Current step:** the archive on `feat/archive`: part 1 of 3 is built and in review. The Windows tests of v7.7.0 run on the PC.
-- **Next step:** part 2, the moving itself; after the Windows tests the installation on the PC.
-- **Waits for the user:** the paths of the NAS for a trial; the data folder of this project and the inventory of both machines; ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
+- **Current step:** the archive on `feat/archive`, in three parts, each with its own review. The Windows tests of v7.7.0 run on the PC.
+- **Next step:** the pull request of v7.8.0; after the Windows tests the installation of v7.7.0 on the PC.
+- **Waits for the user:** the paths of the NAS for a trial; the inventory of both machines and the data folders (B-58); ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
 
 ## Backlog
 
@@ -17,7 +17,7 @@
 - B-56 [p1] [2026-12-27] Goal: the data archive (v7.8.0), ready for the user to merge
   Text: Ship the data archive (v7.8.0) up to the point where only I can continue. Done when: 1. cct-data can move an entry to the archive and bring it back, comparing every file before the original is removed. 2. A full or disconnected target loses nothing, shown by tests. 3. A real move between two drives of this server and back gave identical files. 4. Every part and the whole are reviewed, and the full test run is green on this server. 5. The v7.8.0 pull request is open with short, true documents. 6. One small change to the documents only was merged by an agent. The merge of v7.8.0, the release, the installation and the NAS trial wait for me. Do not start other features; record new ideas in the backlog. Stop and ask if you need a decision from me.
 - B-55 [p2] [in progress] [2026-12-27] An archive for data (v7.8.0): one place per machine, for example a NAS; moved data stays in the index; a line when the drive gets full
-  Helps the goal: it is the archive itself, points 1 to 5.
+  Helps the goal: it is the archive itself, points 1 to 5. Point 6, a merge by an agent, is pull request 240 with this change of the backlog.
 - B-21 [p4] sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 [p4] Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
 - B-29 [p4] Plugin `bin/` folder: `claude plugin validate` warns that claude.ai refuses a plugin with files in `bin/`, and `--strict` fails on it, on the missing marketplace description and on the root `CLAUDE.md` (measured 2026-12-11 on 2.1.345). Terminal sessions load the plugin unchanged. Decide before any publication on claude.ai
@@ -36,15 +36,16 @@
 - B-51 [p4] `bash <path>/cct-clean` is refused by `backlog-item-check`, which reads the script and finds the words for listing merged pull requests. Started by its name it runs (found 2026-12-27)
 - B-54 [p4] `enforce-agent-contract` lets a bold `**Gate:**` with nothing behind it pass (review of B-53)
 - B-57 [p4] A goal's text is one line by rule, so in this repository a long goal counts as a wall of text in check 91 (found 2026-12-27)
+- B-58 [p4] [waiting] [2026-12-27] Left of the goal B-48: look at the inventory of both machines with the user, and give each active project its data folder
 - B-8 [p5] (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 [p5] (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 [p5] (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
 - B-14 [p5] (parked: with related work) Installer: no regression row for the marketplace-already-present path
-- B-20 [p5] (parked: with related work) Leftovers of B-10 and B-12, left open on purpose in v7.1.0: `jev_ctl.py status` prints "routing spawns in this checkout: no" in the toolkit checkout when `CLAUDE_PLUGIN_ROOT` is unset; a crashed session's marker after a `cct-jev` uninstall lets the model floor step aside with no router; the RETRO step in the template `CLAUDE.md` reads as always-on (a template change, which v7.1.0 avoids)
+- B-20 [p5] (parked: with related work) Leftovers of B-10 (plugin split) and B-12 (model ladder), left open on purpose in v7.1.0: `jev_ctl.py status` prints "routing spawns in this checkout: no" in the toolkit checkout when `CLAUDE_PLUGIN_ROOT` is unset; a crashed session's marker after a `cct-jev` uninstall lets the model floor step aside with no router; the RETRO step in the template `CLAUDE.md` reads as always-on (a template change, which v7.1.0 avoids)
 
 ### Done
 
-- B-48 Goal: projects that stay in order and follow the user's goal: reached with v7.4.0 to v7.7.0 (2026-12-27)
+- B-48 [dropped] Goal: projects that stay in order and follow the user's goal: replaced by B-56. Its four releases v7.4.0 to v7.7.0 are out; what is left is B-58 (2026-12-27)
 - B-53 `enforce-agent-contract` accepts concerns below the word `Concerns:`, as the agent files ask for them (v7.7.0)
 - B-52 This repository runs `enforce-agent-contract` and `goal-note`, so that an approving review is recorded and a typed `/goal` reaches the backlog here; check 92 names project hooks it leaves out (v7.7.0)
 - B-46 Data and short texts: one data folder per project with `cct-data`, an inventory per machine, length limits for answers, pull requests and documents (v7.7.0)
