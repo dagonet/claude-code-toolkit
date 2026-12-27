@@ -15641,6 +15641,9 @@ git -C "$LOV_R" branch worktree-agent-left main
 # untracked files in the main checkout
 echo o > "$LOV_R/old.txt"; echo o > "$LOV_R/-old file.txt"; echo n > "$LOV_R/fresh.txt"
 touch -t 202001010000 "$LOV_R/old.txt" "$LOV_R/-old file.txt"
+lov_ago() { date -d "$1 hours ago" +%Y%m%d%H%M 2>/dev/null || date -v "-$1H" +%Y%m%d%H%M; } # GNU, else BSD date
+echo n > "$LOV_R/day7.txt"; touch -t "$(lov_ago 180)" "$LOV_R/day7.txt"   # 7.5 days
+echo n > "$LOV_R/day6.txt"; touch -t "$(lov_ago 156)" "$LOV_R/day6.txt"   # 6.5 days
 
 lov_run "$LOV_R"
 expect "cct-clean: the list exits 0" 0 "$LOV_RC"
@@ -15680,6 +15683,8 @@ lov_expect "a harness branch whose worktree is gone" safe "  branch worktree-age
 lov_expect "an old untracked file" yours "old.txt"
 lov_expect "an old untracked file with a dash and a space" yours "-old file.txt"
 lov_expect "a fresh untracked file is not listed" none "fresh.txt"
+lov_expect "untracked for seven and a half days: listed" yours "day7.txt"
+lov_expect "untracked for six and a half days: not listed" none "day6.txt"
 expect "cct-clean: gh is asked for merged pull requests" yes "$(grep -q -- '^pr list --state merged --limit 1000' "$LOV/gh.args" && echo yes || echo no)"
 expect "cct-clean: the list removes nothing" "yes yes" \
   "$(git -C "$LOV_R" show-ref -q --verify refs/heads/b-merge && echo yes || echo no) $([ -d "$LOV/wt/wt-done" ] && echo yes || echo no)"
@@ -15690,7 +15695,7 @@ lov_expect "from there, another finished worktree still is" safe "/wt-done ("
 # The session line: local git only, so squash merges are not counted.
 lov_line "$LOV_R"
 expect "order-brief: the line counts merged branches, finished worktrees and old untracked files" \
-  "rc=0 out=order: 7 merged branches, 3 finished worktrees, 2 untracked files older than 7 days (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
+  "rc=0 out=order: 7 merged branches, 3 finished worktrees, 3 untracked files older than 7 days (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
 
 # gh failing and gh missing: what it could not check is yours, what git itself knows stays safe.
 : > "$LOV/gh.fail"; lov_run "$LOV_R"; rm "$LOV/gh.fail"

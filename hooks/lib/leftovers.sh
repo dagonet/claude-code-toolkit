@@ -52,7 +52,7 @@ lo_old_untracked() {
       while IFS= read -r -d '' f; do
         case $f in */) ;; *) printf './%s\0' "$f" ;; esac   # */ is a repository of its own
       done |
-      xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -maxdepth 0 -mtime +7' _ 2>/dev/null |
+      xargs -0 sh -c '[ $# -eq 0 ] || find "$@" -maxdepth 0 -mmin +10080' _ 2>/dev/null |
       sed 's|^\./||'
   )
 }
@@ -68,7 +68,7 @@ _lo_how() {
 
 lo_scan() {
   local top=$1 fast=${3:-} trees refs r path ref sha lock gone_dir name how why n=0 used="$LO_NL" paths="$LO_NL"
-  local b obj remote rref track gone="$LO_NL"
+  local b obj remote rref up remotes gone="$LO_NL"
   LO_OUT=""
   _lo_prs="$LO_NL$2$LO_NL"
   lo_trunk "$top"
@@ -77,10 +77,13 @@ lo_scan() {
   for r in $LO_REFS; do
     _lo_merged="$_lo_merged$(git -C "$top" for-each-ref --merged="$r" --format='%(refname)' refs/heads 2>/dev/null)$LO_NL"
   done
-  refs=$(git -C "$top" for-each-ref --format='%(refname)%1f%(objectname)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(upstream:track)' refs/heads 2>/dev/null)
-  # "gone": pushed under its own name, and that remote branch is no longer there.
-  while IFS=$LO_S read -r b obj remote rref track; do
-    [ -n "$remote" ] && [ "$remote" != . ] && [ "$rref" = "$b" ] && [ "$track" = '[gone]' ] && gone="$gone$b$LO_NL"
+  refs=$(git -C "$top" for-each-ref --format='%(refname)%1f%(objectname)%1f%(upstream:remotename)%1f%(upstream:remoteref)%1f%(upstream)' refs/heads 2>/dev/null)
+  # "gone": pushed under its own name, and that remote branch is no longer there. One listing of the remote refs:
+  # %(upstream:track) would count commits ahead and behind for every branch, which costs too much at session start.
+  remotes="$LO_NL$(git -C "$top" for-each-ref --format='%(refname)' refs/remotes 2>/dev/null)$LO_NL"
+  while IFS=$LO_S read -r b obj remote rref up; do
+    [ -n "$remote" ] && [ "$remote" != . ] && [ "$rref" = "$b" ] && [ -n "$up" ] || continue
+    case $remotes in *"$LO_NL$up$LO_NL"*) ;; *) gone="$gone$b$LO_NL" ;; esac
   done <<<"$refs"
 
   trees=$(git -C "$top" worktree list --porcelain 2>/dev/null | awk -v s="$LO_S" '
@@ -133,7 +136,7 @@ lo_scan() {
   done <<<"$trees"
 
   # Branches without a worktree.
-  while IFS=$LO_S read -r ref sha remote rref track; do
+  while IFS=$LO_S read -r ref sha _; do
     name=${ref#refs/heads/}
     [ -n "$ref" ] || continue
     case $used in *"$LO_NL$ref$LO_NL"*) continue ;; esac
