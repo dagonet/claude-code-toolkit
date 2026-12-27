@@ -273,6 +273,7 @@ _dda_begin() {
 
 _dda_end() {
   local d
+  trap '' HUP INT PIPE TERM # half a clean-up would leave a lock without a name
   _dda_drop
   for d in "$DDA_ALOCK" "$DDA_LOCK"; do
     [ -n "$d" ] && _dda_mine "$d" || continue

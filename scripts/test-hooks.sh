@@ -16406,6 +16406,10 @@ done
 arc_reset; arc_at_mark '[ -e "$fired" ] || { : > "$fired"; exit 1; }'; arc_sync "[ ! -e '$AR/fired' ] || kill \$PPID"; ar --archive set
 expect "data: break: an interrupt while it is taken back: that is finished first, and once" "1 1 safe yes no no row no 0" \
   "$DA_RC $(printf '%s' "$DA_OUT" | grep -c 'The original counts') $(arc_back)"
+for v in "$DA_D" "$ARW"; do
+  arc_reset; arc_break rm "case \" \$* \" in *' $(cd "$DA" && pwd -P)${v#"$DA"}/.archiving/holder ') : > \"\$fired\"; \"\$real\" \"\$@\"; kill \$PPID; exit 0 ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+  expect "data: break: an interrupt while the lock in ${v##*/dat/} is removed: no lock without a name stays" "0 fired safe 0" "$DA_RC $(arc_fired) $(arc_safe set) $(arc_left)"
+done
 
 # sync: what the next step relies on is on disk before it. The stand-in writes down how far the run is at each call.
 ar_far='echo "$([ -n "$(ls -d "@D"/.part-*/set "@W"/.part-*/set 2>/dev/null)" ] && echo part)$([ -e "@TO/set" ] && [ -e "@FROM/set" ] && echo both) $(grep -c "| archive |" "@D/INDEX.md") $(grep -c "^| set |" "@W/INDEX.md")" >> "@A/synced"'
@@ -16495,6 +16499,11 @@ expect "data: vanished: and the archive is not connected at the end: nothing is 
   "$DA_RC $(arc_eq set "$ARW/set" && echo yes) $(da_has 'may be the only copy') $(da_has "$ar_nasreal/set")"
 arc_reset; arc_at_sync 2 "rm -rf '$DA_D/set'"; arc_at_mark "mkdir -p '$DA_D/set'; echo new > '$DA_D/set/n'"; ar --archive set
 expect "data: vanished: and something new gets its name: it stays, the copy too" "0 new yes" "$DA_RC $(cat "$DA_D/set/n") $(arc_eq set "$ARW/set" && echo yes)"
+# seen as gone once: something new with the same name does not make the copy superfluous
+arc_reset; mkdir -p "$ARW/.part-x/set" "$AR/w"
+da_lib "$DA_P" ". '$ROOT/hooks/lib/data-archive.sh'; DDA_WORK='$AR/w'; stat -c %s / >/dev/null 2>&1 && DDA_STAT=-c DDA_PATH=%n || DDA_STAT=-f DDA_PATH=%N
+  DDA_N=set DDA_SRC=\$DD_REAL/set DDA_PART='$ar_nasreal/.part-x'; _dda_note '$AR/w/note'; DDA_LOST=1; _dda_drop; DDA_LOST= DDA_PART='$ar_nasreal/.part-x'; [ ! -d \"\$DDA_PART/set\" ] || echo kept; _dda_drop" > "$AR/log"
+expect "data: vanished: seen as gone once: the copy stays, though the name is there again; never gone: it goes" "yes no" "$(grep -qx kept "$AR/log" && echo yes) $(arc_part)"
 
 # step 11: the removal
 arc_reset; mv "$DA_D" "$DA_D.real"; mkdir "$DA_D"; cp "$DA_D.real/INDEX.md" "$DA_D/"; cp -Rp "$DA_D.real/set" "$DA_D/"
@@ -16513,7 +16522,8 @@ for ar_sig in TERM HUP; do
   arc_reset; arc_break cp 'case " $* " in */.part-*) for a; do d=$a; done; printf aa > "${d%/}/a"; echo $$ > "$fired"; exec sleep 30 ;; esac; exec "$real" "$@"'
   (cd "$DA_P" && exec env HOME="$DA_H" PATH="$AR/brk:$AR/df:$PATH" bash "$ROOT/bin/cct-data" --archive set > "$AR/log" 2>&1) & ar_pid=$!
   for i in $(seq 100); do [ ! -s "$AR/fired" ] || break; sleep 0.1; done
-  kill -"$ar_sig" "$ar_pid"; wait "$ar_pid"; ar_rc=$?; ar_cp=$(cat "$AR/fired" 2>/dev/null); ar_gone=no
+  ar_a=$SECONDS; kill -"$ar_sig" "$ar_pid"; wait "$ar_pid"; ar_rc=$?; ar_cp=$(cat "$AR/fired" 2>/dev/null); ar_gone=no
+  [ $((SECONDS - ar_a)) -lt 25 ] || ar_rc="waited for cp"
   for i in $(seq 20); do kill -0 "$ar_cp" 2>/dev/null || { ar_gone=yes; break; }; sleep 0.1; done
   expect "data: break: $ar_sig while copying: said, original untouched, lock gone, own part gone, cp ended" "130 yes safe yes 0 no yes" \
     "$ar_rc $(grep -q 'interrupted. The original counts' "$AR/log" && echo yes) $(arc_safe set) $(da_there "$DA_D/set/a") $(arc_left) $(arc_part) $ar_gone"
