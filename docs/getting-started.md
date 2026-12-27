@@ -32,7 +32,7 @@ You have the whole agent team, the workflow and the gate. A permission for an MC
 ### 2. Recommended
 
 4. Install the GitHub CLI and sign in: `gh auth login`.
-5. Turn on the official **github** plugin and set `GITHUB_PERSONAL_ACCESS_TOKEN`. The toolkit's own agents use Docker's gateway or `gh` instead ([why](../mcp-servers/HOWTO.md#official-github-plugin)).
+5. Turn on the official **github** plugin and set `GITHUB_PERSONAL_ACCESS_TOKEN`. The toolkit's own agents need Docker's gateway for their GitHub tools ([why](../mcp-servers/HOWTO.md#official-github-plugin)).
 6. Install the plugin of your language, for example `/plugin install dotnet-tools@dagonet`. It brings a coder agent.
 7. Install the `superpowers` plugin. The rules name its skills, for example for debugging and for writing tests first.
 

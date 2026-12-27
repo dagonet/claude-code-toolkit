@@ -48,7 +48,7 @@ What the variants need in addition:
 
 ## Merge and pull on a protected branch
 
-What `gate-before-merge` does when the checkout is on `main` or another protected branch. It acts only in a project with a real `**Gate**` command; without one all of this is allowed:
+What `gate-before-merge` does when the checkout is on `main` or another protected branch. It acts only in a project with a real `**Gate**` command; without one it allows all local ones, while a pull request stays refused for agents ([Merge consent](#merge-consent-v740)):
 
 | Command | Answer |
 |---|---|

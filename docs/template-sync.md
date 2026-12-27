@@ -96,7 +96,7 @@ For a `LOCAL_EDITED` file you choose at every sync:
 
 - **Move the text** to one of these places and take the template. This is the way that lasts.
 - **Merge.** Claude shows the merged text, you correct it, and it is written. The file stays `LOCAL_EDITED`.
-- **Take the template.** Your version and the difference go to the backup folder first (`template-sync-backup-<time>/` in the temporary folder; the report names the full path). Without one the server refuses.
+- **Take the template.** Your version and the difference go to the backup folder first (the report names its path). Without one the server refuses.
 
 Leaving the file alone is not a choice: the server refuses `source="skip"`, and `template_verify` fails on `status_clean`.
 

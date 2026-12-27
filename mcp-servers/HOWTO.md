@@ -79,7 +79,7 @@ GitHub's own server, for issues, pull requests, releases and code search.
 4. Restart Claude Code.
 
 - **No tools and no error?** The token is missing or wrong.
-- **Agents and guards of the toolkit** use the name `mcp__MCP_DOCKER__*`. That is the entry `MCP_DOCKER` in `user-level-reference/.mcp.json.template`, which starts Docker's MCP gateway. The tools of the official plugin have other names, so agents do not use them; they fall back to `gh`.
+- **Agents and guards of the toolkit** use the name `mcp__MCP_DOCKER__*`. That is the entry `MCP_DOCKER` in `user-level-reference/.mcp.json.template`, which starts Docker's MCP gateway. The tools of the official plugin have other names, so agents do not use them. Without `MCP_DOCKER`, agents lack their GitHub tools and cannot merge.
 
 ## Template Sync Tools
 
