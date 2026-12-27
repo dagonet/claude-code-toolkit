@@ -111,7 +111,7 @@ dd_rows() {
         }
         next
       }
-      name = trim(c[what]); sub(/\/+$/, "", name); gsub(/\001/, "|", name)
+      name = trim(c[what]); sub(/\/+$/, "", name); sub(/^(\.\/+)+/, "", name); gsub(/\001/, "|", name)
       if (name != "") printf "%s\t%s\n", name, trim(c[until])
     }
     END { exit !(what && until) }' "$DD_REAL/INDEX.md" 2>/dev/null
@@ -135,12 +135,15 @@ _dd_recent() {
 }
 
 # _dd_look <entry in tmp/>: how it is now; nothing is remembered from an earlier look. Returns 1 when it is not old (or
-# gone meanwhile), else 0 with DD_KEEP: why it stays, or empty when it may go.
+# gone meanwhile), else 0 with DD_KEEP: why it stays, or empty when it may go. DD_ROWS holds the rows of INDEX.md.
 _dd_look() {
   local r f p=$DD_REAL/tmp/${1##*/}
   DD_KEEP='it cannot be read'
   r=$(_dd_recent "$1") || { _dd_there "$1"; return; }
   [ -z "$r" ] || return 1
+  DD_KEEP='INDEX.md lists it'
+  case $DD_NL$DD_ROWS in *"${DD_NL}tmp/${1##*/}"[$'\t/']*) return 0 ;; esac
+  DD_KEEP='it cannot be read'
   r=$(find "$1" \( -name .git -o -name HEAD \) -print 2>/dev/null) || { _dd_there "$1"; return; } # HEAD: a bare one
   DD_KEEP='it holds a git repository'
   [ -z "$r" ] || return 0
@@ -189,18 +192,19 @@ _dd_missing() {
 
 dd_report() {
   _dd_missing && return 0
-  local kb rows= safe old= kept= at= shopts e
+  local kb safe old= kept= at= shopts e
+  DD_ROWS=
   kb=$(du -sk -- "$DD_REAL" 2>/dev/null) && at= || at='at least '
   printf 'data folder: %s (%s%s)\n' "$(dd_safe "$DD_DIR")" "$at" "$(_dd_human "${kb%%[!0-9]*}")"
   [ -r "$DD_REAL" ] || { echo "it cannot be read"; return 1; }
   if _dd_there "$DD_REAL/INDEX.md"; then
-    rows=$(dd_rows) || { echo "INDEX.md cannot be read, or has no table with the columns what and keep until"; return 1; }
+    DD_ROWS=$(dd_rows) || { echo "INDEX.md cannot be read, or has no table with the columns what and keep until"; return 1; }
   elif _dd_there "$DD_REAL/tmp"; then
     echo "no INDEX.md, but a tmp/: the folder may belong to something else, so nothing in it will be removed. For another folder set **Data folder** in PROJECT_CONTEXT.md"
   else
     echo "no INDEX.md: cct-data --init writes one"
   fi
-  _dd_index "$rows"
+  _dd_index "$DD_ROWS"
   shopts=$(shopt -p dotglob nullglob)
   shopt -s dotglob nullglob
   if [ -d "$DD_REAL/tmp" ] && ! { [ -r "$DD_REAL/tmp" ] && [ -x "$DD_REAL/tmp" ]; }; then echo "tmp/ cannot be read"
@@ -263,7 +267,7 @@ dd_init() {
 
 dd_clean() {
   _dd_missing && return 0
-  dd_rows >/dev/null || { echo "nothing removed: INDEX.md is missing, cannot be read, or has no table with the columns what and keep until"; return 1; }
+  DD_ROWS=$(dd_rows) || { echo "nothing removed: INDEX.md is missing, cannot be read, or has no table with the columns what and keep until"; return 1; }
   [ ! -L "$DD_REAL/tmp" ] || { echo "nothing removed: tmp/ is a symlink"; return 1; }
   [ -d "$DD_REAL/tmp" ] || { echo "nothing to remove: no tmp/"; return 0; }
   ( # a subshell: the folder is entered once and checked, so a link put there later changes nothing

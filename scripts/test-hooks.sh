@@ -15648,6 +15648,14 @@ DA_PATH="$DA/rmx:$DA/mnt:$DA/aged:$PATH" da --clean
 expect "data: clean: a repository, a mount, a new file that came during the run: all stay" "no yes yes yes no" \
   "$(da_there "$T/a") $(da_there "$T/b/.git") $(da_there "$T/c") $(da_there "$T/d/new") $(da_there "$T/e")"
 
+# a row in INDEX.md keeps an entry of tmp/, also when it names something inside it
+da_reset; printf 'x' > "$T/save game"; mkdir "$T/set" "$T/setup"; printf 'x' > "$T/set/f"; printf 'x' > "$T/other"; da_age_tmp
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| tmp/save game | the only one | always |\n| ./tmp/set/f | x | 2000-01-01 |\n' > "$DA_D/INDEX.md"
+dao --clean
+expect "data: clean: entries that INDEX.md lists stay, their neighbours go" "yes yes no no yes" \
+  "$(da_there "$T/save game") $(da_there "$T/set/f") $(da_there "$T/setup") $(da_there "$T/other") $(da_has 'kept: tmp/save game (INDEX.md lists it)')"
+dao
+expect "data: report: entries that INDEX.md lists are among the kept ones" "save game (INDEX.md lists it);set (INDEX.md lists it);" "$(da_sec 'kept in tmp/')"
 # the age is looked at once more after the other checks: a file written during them keeps the entry
 da_reset; mkdir "$T/late"; da_age_tmp; echo '/dev/x on / type ext4 (rw)' > "$DA/mounts"; mkdir -p "$DA/mntw"
 printf '#!/bin/sh\necho x > "%s/late/new"\nexec cat "%s"\n' "$T" "$DA/mounts" > "$DA/mntw/mount"; chmod +x "$DA/mntw/mount"
