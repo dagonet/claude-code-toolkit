@@ -280,7 +280,7 @@ Every spawn states: **Goal** (1-2 sentences), **Constraints**, **Acceptance crit
 
 **Agent budget:** one agent has about 120 tool calls. Split a large docs restructure into tasks of at most ~80 tool calls each, one file group per task.
 
-**Plan files are optional** — write one in `docs/plans/` when work spans sessions or several workstreams need a shared reference.
+**Plan files are optional** — write one in `docs/plans/` when work spans sessions or workstreams.
 
 T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T4 the architect runs it as part of its design review.
 
