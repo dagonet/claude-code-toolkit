@@ -55,5 +55,5 @@ A bug in `pre-commit-test.sh`, `hooks/lib/json.sh`, `hooks/lib/git-cmd.sh` or th
 
 ## Every release
 
-- **Measure the always-loaded files** and add a column to the table in `docs/architecture.md`, *Context Budget*, and only there. What counts and how is under *How it is measured*. Use `wc -c` at the release's commit; never carry a number forward or calculate it, never show an old column as today's.
+- **Measure the always-loaded files** and add a column to the table in `docs/architecture.md` → *Context Budget*, and only there. What counts and how: `architecture.md` → *How it is measured*. Use `wc -c` at the release's commit; never carry a number forward or calculate it, never show an old column as today's.
 - **Run `/self-review`** and ship its report, `docs/self-review/<date>.md`, in the release's pull request. Apply nothing from it without the user's approval of that item.

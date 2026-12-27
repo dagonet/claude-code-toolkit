@@ -102,7 +102,7 @@ Two fields say where the backlog lives.
 
 - Any other value, or none: agents cannot open or merge a pull request.
 - `**Backlog project**` is optional and only `open-brain` reads it. Unset, it is the last part of the origin address.
-- The rules for all three places are in `AGENT_TEAM.md`, *Backlog*.
+- The rules for all three places are in `AGENT_TEAM.md` → *Backlog*.
 
 ## Project-level MCP matrix
 
