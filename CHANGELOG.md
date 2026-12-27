@@ -14,12 +14,12 @@ Minor. Data gets one place per project, and texts get a length limit. Backlog it
 ### Changed
 - **Answers** in the report style `pm-report` have at most about 150 words and one table, unless you ask for more.
 - **Pull requests:** at most 200 words. The check gives a note over 300, never a refusal.
-- **`AGENT_TEAM.md`:** files that are not code go into the data folder, with a row in its index.
+- **`AGENT_TEAM.md`:** data that is needed again but is not for the repository goes into the data folder, with a row in its index.
 - **At session start** a second line, `data:`, names data without a row and data past its date.
-- **Thirteen documents** are written anew, 102 KB instead of 253. About two dozen statements that were no longer true are corrected.
+- **Thirteen documents** are written anew, 108 KB instead of 256. About two dozen statements that were no longer true are corrected.
 
 ### Fixed
-- **`setup-project`** refuses at the start without `node`, and when its target is the toolkit itself. Before, it stopped half-way, or changed the toolkit.
+- **Setup** refuses when its target is the toolkit itself. The Bash script also refuses at the start without `node`; before, it stopped half-way.
 - **The place of `autoMode`:** setup and the drift check named `permissions.autoMode.environment`; the key is `autoMode.environment`.
 - **`/cct-helpers:commit` and `/cct-helpers:contribute-upstream`** know the status names of manifest v3 and v4. Before, they found nothing. The second one no longer makes a call that the server refuses.
 - **`enforce-agent-contract`** removes its own markers in the temporary folder after two days.
@@ -28,6 +28,8 @@ Minor. Data gets one place per project, and texts get a length limit. Backlog it
 - `cct-data` sees running programs only on Linux, and only your own. It does not see that a Python environment is in use.
 - `skills/sync-template/SKILL.md` still has its long paragraphs (B-49).
 - No check judges whether a text is good, only whether it is long.
+- A data folder on a disk that does not answer delays the start of a session, by at most 10 seconds.
+- The PowerShell script's new refusal is not tested yet: there is no PowerShell on the server.
 
 ### Downstream migration
 **Nothing existing is moved or deleted.**

@@ -1167,6 +1167,15 @@ else
   skip "setup-project.ps1 default Gate rows" "no PowerShell on this host" 5
 fi
 
+# v7.7.0: the same refusal in the PowerShell script; without PowerShell its text is all this host can look at.
+if [ -n "$PSBIN" ]; then
+  SELF_OUT=$("$PSBIN" -NoProfile -ExecutionPolicy Bypass -File "$ROOT/setup-project.ps1" -Variant general -ProjectName Self -DryRun 2>&1); SELF_RC=$?
+  expect "ps1: the toolkit itself as target is refused" "1 yes" \
+    "$SELF_RC $(printf '%s' "$SELF_OUT" | grep -q -- '-TargetPath' && echo yes || echo no)"
+else
+  skip "ps1: the toolkit itself as target is refused" "no PowerShell on this host" 1
+fi
+
 echo "----------------------------------------------------------------"
 echo "test-setup-project.sh: $pass passed, $fail failed, $skipped skipped ($((pass + fail + skipped)) assertions)"
 [ "$fail" -eq 0 ] || exit 1

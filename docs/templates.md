@@ -110,7 +110,7 @@ Two fields say where the backlog lives.
 - **Data folder**: ~/data/pit-planner
 ```
 
-Optional. Where files go that are not code; unset, it is `~/cct-data/<project>`. It must lie outside every repository. [What `cct-data` does with it](../README.md#one-place-for-data).
+Optional. Where data goes that is not for the repository; unset, it is `~/cct-data/<project>`. It must lie outside every repository. [What `cct-data` does with it](../README.md#one-place-for-data).
 
 ## Project-level MCP matrix
 

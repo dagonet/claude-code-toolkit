@@ -131,7 +131,7 @@ goal: Ship the pit stop planner | 12 open, 2 in progress, 1 waiting | next: B-12
 
 ### A project that stays in order
 
-**One line at session start,** only when something is left over:
+**At session start,** only when something is left over:
 
 ```
 order: 2 branches already in main, 1 finished worktree (cct-clean shows them)
@@ -151,7 +151,7 @@ Everything else stays and is listed for you: unmerged work, changed or untracked
 
 ### One place for data
 
-Files that you need again but that are not code (exports, databases, recordings) get one folder per project, outside the repository:
+Data that you need again but that is not for the repository (exports, databases, recordings) gets one folder per project:
 
 ```
 ~/cct-data/my-project/

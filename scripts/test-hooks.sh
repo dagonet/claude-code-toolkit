@@ -16179,6 +16179,8 @@ expect "cct-clean: the list removes nothing" "yes yes" \
 lov_run "$LOV/wt/wt-here/sub"
 lov_expect "the finished worktree you are in: said, not offered" yours "/wt-here (w-here): finished, but you are in it: run cct-clean from another checkout"
 lov_expect "from there, another finished worktree still is" safe "/wt-done ("
+lov_repo mainco; c=$(lov_branch mainco w); lov_push mainco w; lov_merge mainco "$c"; lov_drop mainco w; git -C "$LOV/mainco" checkout -q w; lov_run "$LOV/mainco"
+lov_expect "the main checkout on a finished branch: what to do there" yours "/mainco (w): finished: switch to main, then run cct-clean again"
 
 # The session line: local git only, so squash merges are not counted.
 lov_line "$LOV_R"
@@ -16268,6 +16270,9 @@ expect "order-brief: data in order: silent" "" "$LOV_OUT"
 (cd "$LOV_DD" && awk 'BEGIN { for (i = 1; i <= 400; i++) { print "| f" i " | x | always |" >> "INDEX.md"; print "" > ("f" i); close("f" i) } }')
 lov_t=$(date +%s%N); lov_line "$LOV/clean"; lov_t=$((($(date +%s%N) - lov_t) / 1000000))
 expect "order-brief: 400 data entries in order: silent, under a second" " yes" "$LOV_OUT $([ "$lov_t" -lt 1000 ] && echo yes || echo "$lov_t ms")"
+(cd "$LOV_DD" && awk 'BEGIN { for (i = 1; i <= 2000; i++) { f = "n" i; print "" > f; close(f) } }')
+lov_t=$(date +%s%N); lov_line "$LOV/clean"; lov_t=$((($(date +%s%N) - lov_t) / 1000000))
+expect "order-brief: 2000 data entries without a row: counted, within three seconds" "data: 2000 entries not in INDEX.md (cct-data shows them) yes" "$LOV_OUT $([ "$lov_t" -lt 3000 ] && echo yes || echo "$lov_t ms")"
 rm -rf "$LOV_DD"; git -C "$LOV/clean" branch one main
 mkdir -p "$LOV/plain"
 lov_line "$LOV/plain"

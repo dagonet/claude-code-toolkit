@@ -6,7 +6,7 @@
 - **Done:** v7.4.0 (B-43) and v7.5.0 (B-44, B-47), released and installed on the Linux server. Open there: the first live merge by an agent and the first live `/goal`.
 - **Current step:** the user tries the goal and the merge consent live; one self-review for v7.4.0 to v7.7.0.
 - **Next step:** the Windows tests, then the installation on the PC.
-- **Waits for the user:** ten untracked notes from October in the server's checkout; the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
+- **Waits for the user:** the design of v7.7.0 (`docs/plans/2026-12-27-data-design.md`), the data folder of this project and the inventory of both machines; ten untracked notes from October in the server's checkout; the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
 
 ## Backlog
 
@@ -31,6 +31,7 @@
 - B-42 [p4] Moving the Codex plugins to a new release is not documented: `codex-setup.py` does not replace an existing `dagonet` marketplace entry, so a changed source needs `codex plugin marketplace remove dagonet` before the setup (done by hand on the Linux server, 2026-12-23; the cached plugins survived the removal). Measure whether `codex plugin marketplace add` accepts a `#v<version>` pin, then write the recipe or let the setup do it
 - B-49 [p4] Shorten `skills/sync-template/SKILL.md` (257 KB, 230 lines over 400 characters). It steers a dangerous process, so it is a piece of work of its own, with a real sync as its test. Its number in consistency check 91 goes down with it
 - B-50 [p4] The templates do not pre-approve `cct-clean` and `cct-data`, so Claude may ask before it runs them. Whether `cct-clean --do` and `cct-data --clean` may run without a question is the user's decision (found in the v7.6.0 review)
+- B-51 [p4] `bash <path>/cct-clean` is refused by `backlog-item-check`, which reads the script and finds the words for listing merged pull requests. Started by its name it runs (found 2026-12-27)
 - B-8 [p5] (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 [p5] (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 [p5] (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced

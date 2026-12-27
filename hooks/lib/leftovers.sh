@@ -152,8 +152,9 @@ lo_scan() {
     fi
     [ -z "$fast" ] || [ -n "$how" ] || continue
     if [ -n "$here" ]; then   # never the folder somebody stands in
-      [ -z "$how" ] || [ -n "$fast" ] ||
-        _lo_add yours worktree "$name" "$path" "$sha" "" "finished, but you are in it: run cct-clean from another checkout"
+      LO_WHY="finished, but you are in it: run cct-clean from another checkout"
+      [ "$n" -gt 1 ] || LO_WHY="finished: switch to $LO_TRUNK, then run cct-clean again"
+      [ -z "$how" ] || [ -n "$fast" ] || _lo_add yours worktree "$name" "$path" "$sha" "" "$LO_WHY"
       continue
     fi
     deep=$how; [ -z "$fast" ] || deep=""

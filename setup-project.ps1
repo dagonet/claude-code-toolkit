@@ -104,6 +104,11 @@ else {
     $TargetDir = [System.IO.Path]::GetFullPath($TargetPath)
 }
 
+if ([IO.Path]::GetFullPath($TargetDir).TrimEnd('\', '/') -eq [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\', '/')) {
+    Write-Host "Error: the target is the toolkit itself. Name the project's folder with -TargetPath. Nothing was changed." -ForegroundColor Red
+    exit 1
+}
+
 if (-not (Test-Path $TemplateDir)) {
     Write-Error "Template variant '$Variant' not found at: $TemplateDir"
     return

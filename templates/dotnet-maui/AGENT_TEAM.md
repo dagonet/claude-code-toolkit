@@ -80,7 +80,7 @@ An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> m
 
 In every mode: review findings go in a PR review, test findings in a PR comment, and `PROJECT_STATE.md` `## Current Sprint` lists the sprint's items and PRs.
 
-**Files that are not code** go into the data folder (`cct-data`), with a row in its `INDEX.md`; short-lived ones into its `tmp/`.
+**Data you need again that is not for the repository** (exports, databases, recordings) goes into the data folder (`cct-data`), its row in `INDEX.md` in the same turn; short-lived data into its `tmp/`.
 
 ---
 
@@ -165,7 +165,7 @@ The PO selects the tier by complexity:
 - **Lowest defensible tier wins**; justify escalation, not restraint. The tier table is a **cap**, not a menu.
 - **Single file/symbol => T1.** Question-shaped turns spawn at most one `cct:Explore`/`cct:ops`, never a team. Never spawn `cct:Explore` on an already-named file — hand the dev the path.
 - **Same-file rule**: 2+ fixes touching one file go to a **single dev agent**, regardless of tier.
-- **Style/config-only**: T1 unless it affects data binding or behavior. Known-root-cause bug fix: T2 single-file, T3 multi-file/needs tests. New features/refactors: T3 minimum, T4 if architectural.
+- **Style/config-only**: T1 unless it affects data binding or behavior. Known-root-cause bug fix: T2 single-file, T3 multi-file/needs tests. New features/refactors: T3 minimum.
 - **Tester**: T3 runs existing tests + log checks, no new cases; T4 full verification incl. new cases; T1-T2 skip it — the coder's gate run covers it.
 - **Visual verification, capture by agent, judgment by PO**: coder/tester captures screenshots; PO reviews and never launches the app itself.
 
@@ -183,8 +183,7 @@ Every tier: existing tests pass, build clean and formatted, no `TODO`/`FIXME`/`H
 
 ### Lean Dev Prompt Templates
 
-Both templates carry the five *Task Brief Upfront* headings — an issue link or a plan path
-is a reference, never a substitute for the brief.
+Both carry the five *Task Brief Upfront* headings; a link or a plan path never replaces them.
 
 **github-issues mode (T2-T3):**
 
@@ -227,7 +226,7 @@ git worktree add {worktree_base}/{project}-issue-{number} -b feature/issue-{numb
 git worktree add {worktree_base}/{project}-{branch-name} -b {branch-name} main             # other modes
 ```
 
-See `PROJECT_CONTEXT.md` for the worktree base path.
+Base path: `PROJECT_CONTEXT.md`.
 
 ### Rules
 

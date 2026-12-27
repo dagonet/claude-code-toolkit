@@ -226,18 +226,19 @@ dd_report() {
   [ -n "$DD_NOROW$DD_NOENTRY$DD_PAST$DD_UNREAD$old$kept" ] || echo "nothing to note"
 }
 
-# _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST and DD_UNREAD, one safe line each.
+# _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST and DD_UNREAD, one safe line per
+# entry. The names are made safe together at the end: a process per name is too slow for the line at session start.
 _dd_index() {
   local name until shopts e nl=$DD_NL today norow= noentry= past= unread=
   today=$(date +%Y-%m-%d)
   while IFS=$'\t' read -r name until; do
     [ -n "$name" ] || continue
-    case /$name/ in */./*|*/../*) noentry=$noentry$(dd_safe "$name")$nl; continue ;; esac
-    _dd_there "$DD_REAL/$name" || { noentry=$noentry$(dd_safe "$name")$nl; continue; }
+    case /$name/ in */./*|*/../*) noentry=$noentry$name$nl; continue ;; esac
+    _dd_there "$DD_REAL/$name" || { noentry=$noentry$name$nl; continue; }
     case $until in
       [Aa][Ll][Ww][Aa][Yy][Ss]) ;;
-      *) if ! _dd_date "$until"; then unread="$unread$(dd_safe "$name ($until)")$nl"
-        elif [[ $until < $today ]]; then past="$past$(dd_safe "$name ($until)")$nl"; fi ;;
+      *) if ! _dd_date "$until"; then unread="$unread$name ($until)$nl"
+        elif [[ $until < $today ]]; then past="$past$name ($until)$nl"; fi ;;
     esac
   done <<EOF
 $1
@@ -247,10 +248,13 @@ EOF
   for e in "$DD_REAL"/*; do
     name=${e##*/}
     case $name in INDEX.md|tmp) continue ;; esac
-    case $nl$1 in *"$nl$name"$'\t'*) ;; *) norow=$norow$(dd_safe "$name")$nl ;; esac
+    case $nl$1 in *"$nl$name"$'\t'*) ;; *) norow=$norow${name//[$'\n\r\t']/ }$nl ;; esac
   done
   eval "$shopts"
-  DD_NOROW=$norow DD_NOENTRY=$noentry DD_PAST=$past DD_UNREAD=$unread
+  DD_NOROW=$(printf '%s' "$norow" | bl_safe)${norow:+$nl}
+  DD_NOENTRY=$(printf '%s' "$noentry" | bl_safe)${noentry:+$nl}
+  DD_PAST=$(printf '%s' "$past" | bl_safe)${past:+$nl}
+  DD_UNREAD=$(printf '%s' "$unread" | bl_safe)${unread:+$nl}
 }
 
 dd_init() {
