@@ -127,7 +127,7 @@ Deterministic template syncing: manifest management and migration, file status c
 
 **Tools:** `template_load_manifest`, `template_migrate_manifest`, `template_compute_status`, `template_get_diff`, `template_apply_file`, `template_finalize_sync`, `template_verify`, `template_reverse_placeholders`, `template_check_cross_variant`, `template_propagate_to_variants` (the registered set is `grep -c '@mcp.tool' server/src/template_sync/mcp.py`)
 
-**Since v4.0.0 this server ships from `server/` in this repo (`claude-code-toolkit`), not from `mcp-dev-servers`.** The contract it implements lives at [`docs/template-sync-migration-contract.md`](../docs/template-sync-migration-contract.md). `mcp-dev-servers` still gates `dotnet-tools` and `rust-tools` via `--mcp-dev-servers-path` — only template-sync-tools moved.
+**Since v4.0.0 this server ships from `server/` in this repo (`claude-code-toolkit`), not from `mcp-dev-servers`.** What a caller of its migration tool may rely on is in [`docs/template-sync-migration-contract.md`](../docs/template-sync-migration-contract.md). The other servers come from `mcp-dev-servers` as marketplace plugins since v6.1.
 
 **Install (from a `claude-code-toolkit` checkout):**
 
