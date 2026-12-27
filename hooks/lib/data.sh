@@ -348,7 +348,7 @@ _dd_plugins() { # <end> <claude folder>
   _dd_scan "$1" "${gone[@]}"; rc=$?
   if [ "$rc" = 2 ]; then echo "plugin versions not installed: not measured, it takes too long"; return; fi
   echo "plugin versions not installed:"
-  DD_ROOT=$cache DD_PART=$rc DD_INDENT='  ' _dd_table version
+  DD_ROOT=$cache DD_PART=$rc DD_INDENT='  ' _dd_table version 10
 }
 
 _dd_cache() { # <end> <folder>: one scan per entry, so a huge one does not hide the others
@@ -394,8 +394,9 @@ _dd_place() { # <end> <label> <folder>
 # dd_inventory: cheap places first, ~/.cache last. CCT_DATA_SECONDS shortens the limit (the tests use it).
 dd_inventory() {
   local claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude} codex=${CODEX_HOME:-$HOME/.codex} tmp=${TMPDIR:-/tmp}
-  local limit=${CCT_DATA_SECONDS:-60} work shopts rc
-  case $limit in ''|*[!0-9]*) limit=60 ;; esac
+  local limit=${CCT_DATA_SECONDS:-55} work shopts rc
+  case $limit in ''|*[!0-9]*) limit=55 ;; esac
+  # 55 s for measuring: the rest of the minute is for sorting and printing
   work=$(mktemp -d "$tmp/cct-data.XXXXXX") || return 1
   DD_SCAN=$work/scan
   DD_END=$((SECONDS + limit))
