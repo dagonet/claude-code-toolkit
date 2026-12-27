@@ -116,8 +116,9 @@ EXP_NODE_SKIP=0
 # 21 (library), 8 (session line). Measured on 2026-12-26 before the constants were raised: 517 and 800
 # (jq had been measured at 639, one over its constant).
 # v7.7.0 (B-46): +3 in both, the markers of enforce-agent-contract (it needs node). Derived from the skip call.
-EXP_PY_SKIP=527
-EXP_JQ_SKIP=810
+# v7.7.0 (B-52, B-53): +10 in both, rows of enforce-agent-contract: the review record 2, the short report 8.
+EXP_PY_SKIP=530
+EXP_JQ_SKIP=813
 BAND=20
 
 matrix_fail=0

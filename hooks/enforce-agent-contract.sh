@@ -259,13 +259,13 @@ case "$AGENT_TYPE" in
       || gaps="${gaps:+$gaps, }a 'Commit: <sha>|none' line"
     b2_has "${b2_key}Gate(\*\*)?:(\*\*)?[[:space:]]*[^[:space:]]" \
       || gaps="${gaps:+$gaps, }a 'Gate:' line"
-    # v7.7.0 (B-53): the concerns may also stand below the word, one line each. Another field there is no concern.
-    b2_has "${b2_key}Concerns(\*\*)?:(\*\*)?[[:space:]]*[^[:space:]]" \
-      || printf '%s\n' "$LAST_TEXT" | tr -d '\r' | awk '
-           { l = tolower($0); gsub(/[*]/, "", l); sub(/^[ \t]*(-[ \t]+)?/, "", l) }
-           l ~ /^concerns:[ \t]*$/ { open = 1; next }
-           open && l != "" { found = (l !~ /^(commit|gate|pr):/); open = 0 }
-           END { exit !found }' \
+    # v7.7.0 (B-53): the concerns stand behind the word or below it, one line each. Below it, a line of marks only is
+    # skipped, and another field or a checklist line is no concern.
+    printf '%s\n' "$LAST_TEXT" | tr -d '\r' | awk '
+        { l = tolower($0); gsub(/[*`]/, "", l); sub(/^[ \t]*(-[ \t]+)?/, "", l) }
+        l ~ /^concerns:/ { open = (l ~ /^concerns:[ \t]*$/); if (!open) found = 1; next }
+        open && l ~ /[^- \t]/ { if (l !~ /^((commit|gate|pr):|\[(pass|fail|n\/a)\])/) found = 1; open = 0 }
+        END { exit !found }' \
       || gaps="${gaps:+$gaps, }a 'Concerns:' line"
     if [ -z "$gaps" ]; then
       ok=1

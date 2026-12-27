@@ -249,6 +249,8 @@ Type `/cct:merges status` in the project. It names the project and says whether 
 | `gh` merge, `--admin` or auto-merge | agents may not use these | use `merge_pull_request` |
 | name the commit you merge | the call lacks `expectedHeadSha` | repeat it with the commit the text names |
 
+**The folder counts, not the paths.** The merge check judges the folder in which the session or agent works. One that sits in the main checkout and only names paths in a worktree is refused there. Give the coder its own worktree, or start the session in it.
+
 `.claude/git-guard-off` does not open a pull request merge. The backlog item refusals are under [Backlog discipline](#backlog-discipline-v700).
 
 ## Codex (v7.3.0)

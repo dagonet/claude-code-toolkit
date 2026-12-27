@@ -12033,6 +12033,9 @@ b2 "B2 concerns below a blank line pass"        0 "$(printf '%s\nConcerns:\n\n1.
 b2 "B2 concerns as a sentence below pass"       0 "$(printf '%s\nConcerns:\nThe docs are thin.' "$B2_HEAD")" s15 "$TMPROOT/b2t15"
 b2 "B2 Concerns with nothing below -> prod"     2 "$(printf '%s\nConcerns:\n\n \n' "$B2_HEAD")" s16 "$TMPROOT/b2t16" "a 'Concerns:' line"
 b2 "B2 Concerns, then another field -> prod"    2 "$(printf '%s\nConcerns:\n- PR: none' "$B2_HEAD")" s17 "$TMPROOT/b2t17" "a 'Concerns:' line"
+b2 "B2 bold Concerns with nothing below -> prod" 2 "$(printf '%s\n**Concerns:**' "$B2_HEAD")" s18 "$TMPROOT/b2t18" "a 'Concerns:' line"
+b2 "B2 Concerns above marks and a checklist line -> prod" 2 "$(printf '%s\nConcerns:\n---\n- [pass] 2. Y' "$B2_HEAD")" s19 "$TMPROOT/b2t19" "a 'Concerns:' line"
+b2 "B2 a bold word behind Concerns passes"      0 "$(printf '%s\nConcerns: **none**' "$B2_HEAD")" s20 "$TMPROOT/b2t20"
 b2 "B2 [done] is not a checklist state"    2 "$(printf -- '- [done] 1. X\nCommit: abc1234\nGate: GATE PASS abc1234\nConcerns: none')" s11 "$TMPROOT/b2t11" "CONTRACT VIOLATION"
 b2 "B2 empty final text -> prod"           2 "" s12 "$TMPROOT/b2t12" "End with the short report"
 expect "B2 the prod never says to run the gate" 0 "$(grep -c 'run-gate' "$TMPROOT/b2.err")"
@@ -12041,7 +12044,7 @@ b2 "B2 loop guard: stop 1 prods"           2 "$B2_PART" loop "$TMPROOT/b2loop" "
 b2 "B2 loop guard: stop 2 lets through"    0 "$B2_PART" loop "$TMPROOT/b2loop" "CONTRACT-ENFORCER"
 b2 "B2 loop guard: stop 3 lets through"    0 "$B2_PART" loop "$TMPROOT/b2loop" "CONTRACT-ENFORCER"
 else
-skip "v4.5.0 B2 short-form contract" "no node on this host" 22
+skip "v4.5.0 B2 short-form contract" "no node on this host" 25
 fi
 # ---- end v4.5.0 B2
 

@@ -2,7 +2,7 @@
 
 ## v7.7.0 — 2026-12-27
 
-Minor. Data gets one place per project, and texts get a length limit. Backlog item: B-46. [Design](docs/plans/2026-12-27-data-design.md) and [plan](docs/plans/2026-12-27-data-plan.md).
+Minor. Data gets one place per project, and texts get a length limit. Backlog items: B-46, B-52, B-53. [Design](docs/plans/2026-12-27-data-design.md) and [plan](docs/plans/2026-12-27-data-plan.md).
 
 **Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Of the template files only `AGENT_TEAM.md` changed; no manifest, ownership or server rule did. The sync server needs no reinstall.
 
@@ -24,7 +24,7 @@ Minor. Data gets one place per project, and texts get a length limit. Backlog it
 - **The place of `autoMode`:** setup and the drift check named `permissions.autoMode.environment`; the key is `autoMode.environment`.
 - **`/cct-helpers:commit` and `/cct-helpers:contribute-upstream`** know the status names of manifest v3 and v4. Before, they found nothing. The second one no longer makes a call that the server refuses.
 - **`enforce-agent-contract`** removes its own markers in the temporary folder after two days.
-- **`enforce-agent-contract` accepts concerns below the word `Concerns:`** (B-53). The agent files ask for one line each, and a third of the coder reports has them there; each of those was sent back once.
+- **`enforce-agent-contract` accepts concerns below the word `Concerns:`** (B-53). The agent files ask for one line each, and a third of the coder reports has them there. Where the check runs, such a report was sent back once. A bold `**Concerns:**` with nothing behind or below it no longer passes.
 - **This repository runs `enforce-agent-contract` and `goal-note`** (B-52). Without a template manifest the plugin's project hooks are silent here. So no approving review was recorded, an agent merge would have been refused, and a typed `/goal` was not carried into the backlog. Other projects were not affected.
 
 ### Known gaps
