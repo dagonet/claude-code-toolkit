@@ -19,5 +19,6 @@ An audit of 2026-04-12 found 17 weaknesses in the agent workflow. This page keep
 - **W1**, the plan check: removed in v2.1.
 - **W4**, two merges at once: an agent merge is refused when the branch does not hold the newest trunk (v7.4.0).
 - **W8, W9:** `CLAUDE.md` names the escalation and points to the Merge Protocol.
+- **W10**, when the architect ends: clarified in April 2026. Every agent now ends with its report.
 - **W15 to W17**, overlapping skill lists: the lists are gone since v4.5.0.
-- **W7, W10, W11, W13, W14** were never taken up: the coverage rule is gone, and builds, tests and CI run through the project's own commands and the language plugins.
+- **W7, W11, W13, W14** were never taken up: the coverage rule is gone, and builds, tests and CI run through the project's own commands and the language plugins.

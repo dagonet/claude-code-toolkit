@@ -112,7 +112,7 @@ A sound hook judges the arguments of the call, not a state that the call can cha
 
 ### Switches
 
-- **`.claude/git-guard-off`** in the current folder opens the git guards and `deny-hang-shapes` for one repair. It never opens the merge of a pull request. Delete it afterwards.
+- **`.claude/git-guard-off`** in the current folder opens the git guards and `deny-hang-shapes` for one repair. It never opens the merge of a pull request, and `git-pre-push` ignores it. Delete it afterwards.
 - **`.claude/delegation-off`** lets the main session edit and build.
 
 ## Hooks
@@ -137,7 +137,12 @@ One row per hook. The comment at the top of each script has the details; the scr
 | `Read` | `read-size-gate` (`cct-guards`) | Cuts a long read to 500 lines and names the next offset | nothing |
 | every tool, agents only | `agent-budget-warn` (`cct-guards`) | Counts an agent's calls, messages excepted, and warns at 60 | call 120, 180, 240 and so on, one call each time |
 
-"Shell" means Bash and PowerShell. On Bash the guards run in this order: `no-push-main`, `deny-secret-reads`, `gate-before-merge`, `backlog-item-check`, `pre-commit-test`, `deny-hang-shapes`, `enforce-delegation`.
+"Shell" means Bash and PowerShell. The guards run in this order:
+
+- **Bash:** `no-push-main`, `deny-secret-reads`, `gate-before-merge`, `backlog-item-check`, `pre-commit-test`, `deny-hang-shapes`, `enforce-delegation`.
+- **PowerShell:** `no-push-main`, `gate-before-merge`, `backlog-item-check`, `pre-commit-test`.
+
+Further notes:
 
 - **What counts as a merge or a push** is in the [table of commands](verification.md#verifying-the-toolkit-repo-itself) and at the top of `gate-before-merge.sh`.
 - **What each refusal of a pull request means** is under [Refusals of the item check](verification.md#refusals-of-the-item-check) and [Merge consent](verification.md#merge-consent-v740).
@@ -169,7 +174,7 @@ These refuse nothing.
 | session start and end | `cct-jev-session` (`cct-jev`) | Writes and removes a marker, so that `model-floor` knows Jev is there | nothing |
 | a typed `/goal` | `goal-note` | Asks the agent to record the goal and sort the backlog by it | nothing |
 | a typed `/cct:merges` | `merge-consent` | Turns agent merges on or off, without a model call | `on` outside an attended terminal |
-| end of an agent | `enforce-agent-contract` | Tells the main session what comes next; stores a reviewer's verdict | a coder without its report or a reviewer without findings, once |
+| end of an agent | `enforce-agent-contract` | Tells the main session what comes next; stores a reviewer's verdict | a coder without its report, or a reviewer with neither findings nor the word `clean`; once |
 | end of an agent | `retro-ledger` (`cct-learning`) | Records failed tool calls in the project's `retro.md` | nothing |
 
 ### Outside the plugin's registrations
@@ -298,7 +303,7 @@ What moved:
 - **Harness-injected at session start** is what Claude Code loads by itself: the five files above that line.
 - **At the end of bootstrap** adds `PROJECT_CONTEXT.md`. Claude reads it because it is told to, so it may be missing after `/clear`.
 - What a project adds to its own files is not counted, nor is the output of hooks.
-- Every release adds a column. The table keeps four; the oldest one and its line under "What moved" go to [`history.md`](history.md#from-docsarchitecturemd), where all older ones are.
+- Every release adds a column. The table keeps four; the oldest one goes to [`history.md`](history.md#from-docsarchitecturemd), where all older ones are. The replaced figures of the other variants and the oldest line under "What moved" go there too.
 
 ### Under Codex
 
