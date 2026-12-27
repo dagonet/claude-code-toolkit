@@ -216,27 +216,19 @@ _dd_missing() {
   fi
 }
 
-# _dd_largest: the five largest entries at the top of the folder, tmp/ too. INDEX.md and unfinished copies are not
-# among them.
+# _dd_largest: the five largest entries at the top of the folder, tmp/ and unfinished copies too, INDEX.md not.
+# Nothing is printed before _dd_end: its traps would turn a closed pipe into an error text.
 _dd_largest() {
-  local e rc shopts todo=()
-  shopts=$(shopt -p dotglob nullglob)
-  shopt -s dotglob nullglob
-  for e in "$DD_REAL"/*; do
-    case ${e##*/} in INDEX.md|.part-*) ;; *) todo+=("$e") ;; esac
-  done
-  eval "$shopts"
-  [ ${#todo[@]} != 0 ] || return 0
+  local rc out=
   _dd_begin 2>/dev/null || { echo "largest entries: not measured, no scratch folder"; return 0; }
-  _dd_scan "$DD_END" "${todo[@]}"
+  _dd_run "$DD_END" "$DD_SCAN" find "$DD_REAL/." ! -path '*/./INDEX.md' -type f -exec stat "$DD_STATOPT" "$DD_STATFMT" {} +
   rc=$?
-  if [ "$rc" = 2 ]; then echo "largest entries: not measured, it takes too long"
-  elif [ -s "$DD_SCAN" ]; then
-    echo "largest entries:"
-    DD_ROOT=$DD_REAL DD_PART=$rc DD_INDENT='  ' _dd_table group 5
-  elif [ "$rc" != 0 ]; then echo "largest entries: not measured, the scan failed"
+  if [ "$rc" = 2 ]; then out=' not measured, it takes too long'
+  elif [ -s "$DD_SCAN" ]; then out=$DD_NL$(DD_ROOT=$DD_REAL/. DD_PART=$rc DD_INDENT='  ' _dd_table group 5)
+  elif [ "$rc" != 0 ]; then out=' not measured, the scan failed'
   fi
   _dd_end
+  [ -z "$out" ] || printf 'largest entries:%s\n' "$out"
 }
 
 dd_report() {
@@ -252,6 +244,9 @@ dd_report() {
     DD_ROWS=$(dd_rows) || { echo "INDEX.md cannot be read, or has no table with the columns what and keep until"; return 1; }
   elif _dd_there "$DD_REAL/tmp"; then
     echo "no INDEX.md, but a tmp/: the folder may belong to something else, so nothing in it will be removed. For another folder set **Data folder** in PROJECT_CONTEXT.md"
+  elif [ -n "$DD_SET" ]; then # an empty mount point looks like this
+    echo "no INDEX.md. Is the drive of this folder connected? For a new folder: cct-data --init"
+    return 0
   else
     echo "no INDEX.md: cct-data --init writes one"
   fi
@@ -434,6 +429,7 @@ _dd_table() {
       sub(/^[0-9]+ [0-9]+ [0-9]+ [0-9]+ /, "", path)
       if (mode == "all") g = ENVIRON["DD_LABEL"]
       else {
+        if (index(path, ENVIRON["DD_ROOT"] "/") != 1) next # the rest of a name with a newline
         g = substr(path, length(ENVIRON["DD_ROOT"]) + 2)
         sub(/\/.*/, "", g)
         if (mode == "project") {
@@ -448,7 +444,8 @@ _dd_table() {
     }
     END {
       for (g in size) printf "%d\t%d\t%d\t%d\t%s\n", size[g], files[g], (now - new[g]) / 86400, (now - old[g]) / 86400, g
-    }' "$DD_SCAN" | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k5 >"$DD_SCAN.table"
+    }' "$DD_SCAN" | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k5 >"$DD_SCAN.table" ||
+    { printf '%s%s: not measured\n' "${DD_INDENT:-}" "${DD_LABEL:-all}"; return 1; }
   local kb files new old g n=0 rest=0 restkb=0
   while IFS=$'\t' read -r kb files new old g; do
     n=$((n + 1))

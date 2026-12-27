@@ -15938,8 +15938,17 @@ expect "data: largest: only an empty tmp/ and the index: no list" "" "$(da_list)
 da_kib 600 "$DA_D/one big"; da_kib 300 "$DA_D/two/a"; da_kib 200 "$DA_D/two/deep/b"; da_kib 400 "$DA_D/-three"; da_kib 100 "$DA_D/tmp/c"
 da_kib 64 "$DA_D/five"; da_kib 8 "$DA_D/six"; da_kib 900 "$DA_D/.part-pc-x"; da_age 10 "$DA_D/-three"
 da_kib 4 "$DA_D/seven"; dad
-expect "data: largest: five, largest first, with files and days; INDEX.md and unfinished copies are not among them" \
-  "largest entries:;  one big: 600 K, 1 files, newest 0d, oldest 0d;  two: 500 K, 2 files, newest 0d, oldest 0d;  -three: 400 K, 1 files, newest 10d, oldest 10d;  tmp: 100 K, 1 files, newest 0d, oldest 0d;  five: 64 K, 1 files, newest 0d, oldest 0d;  2 more: 12 K;" "$(da_list)"
+expect "data: largest: five, largest first, with files and days; an unfinished copy too, INDEX.md not" \
+  "largest entries:;  .part-pc-x: 900 K, 1 files, newest 0d, oldest 0d;  one big: 600 K, 1 files, newest 0d, oldest 0d;  two: 500 K, 2 files, newest 0d, oldest 0d;  -three: 400 K, 1 files, newest 10d, oldest 10d;  tmp: 100 K, 1 files, newest 0d, oldest 0d;  3 more: 76 K;" "$(da_list)"
+da_nl=$'two lines\n1 5 99999998 1 INVENTED'
+if (printf x > "$DA_D/$da_nl") 2>/dev/null; then
+  dad; expect "data: largest: a name with a newline invents no entry" "yes no" "$(da_has "two lines") $(da_has " 47.7 G")"; rm "$DA_D/$da_nl"
+else skip "data: largest: a name with a newline invents no entry" "this system has no such names" 1; fi
+mkdir -p "$DA/badsort"; printf '#!/bin/sh\ncase "$*" in *1,1nr*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v sort)" > "$DA/badsort/sort"; chmod +x "$DA/badsort/sort"
+DA_PATH="$DA/badsort:$DA/df:$PATH" da
+expect "data: largest: the table cannot be written: said" "0 yes no" "$DA_RC $(da_has "not measured") $(da_has "all: nothing")"
+(cd "$DA_P" && HOME="$DA_H" PATH="$DA/df:$PATH" bash "$ROOT/bin/cct-data" 2>"$DA/pipe.err" | head -n 1 >/dev/null)
+expect "data: largest: a reader that stops after one line causes no error text" "" "$(cat "$DA/pipe.err")"
 rm "$DA/df.out"; dad
 expect "data: free: df fails: the first line without it, the rest as before" "0 no yes" "$DA_RC $(da_has 'free on this drive') $(da_has 'largest entries:')"
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nnone 0 0 0 - /x\n' > "$DA/df.out"; dad
@@ -15960,7 +15969,9 @@ expect "data: largest: no scratch folder: said, the rest is there" "0 yes yes" "
 mkdir -p "$DA/scratch"; TMPDIR="$DA/scratch" dad
 expect "data: largest: no scratch folder stays" "yes 0" "$(da_has 'largest entries:') $(find "$DA/scratch" -mindepth 1 | wc -l | tr -d ' ')"
 
-# a set folder that is not there
+# a set folder that is not there, or is an empty mount point
+mkdir -p "$DA/mount point"; da_ctx "$DA/mount point"; dad
+expect "data: set folder, empty: asks for its drive" "0 yes no no" "$DA_RC $(da_has 'no INDEX.md. Is the drive of this folder connected? For a new folder: cct-data --init') $(da_has 'writes one') $(da_has 'nothing to note')"
 da_ctx "$DA/unmounted/data"
 da_gone="the data folder $DA/unmounted/data is not there. Is its drive connected? For a new folder: cct-data --init"
 dad
