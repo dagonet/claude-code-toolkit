@@ -576,12 +576,13 @@ _dda_sure() { # the original and its copy are as compared, and nothing holds the
 }
 
 # _dda_undo <what went wrong>: after the rename, before the removal. Decides from what is there, not from what failed. The
-# original counts again: first INDEX.md says so, then the copy becomes a part again, but only as this run compared it.
+# original counts again: first INDEX.md says so, then the copy becomes a part again, but only as this run compared it, and
+# after INDEX.md is on disk.
 _dda_undo() {
   local not=
   if [ $DDA_OP = del ] && _dda_is set "$DDA_INDEX" && _dd_there "$DDA_FINAL" && ! { _dda_on && _dd_there "$DDA_SRC" && _dda_compared "$DDA_FINAL"; }; then
     # brought back and marked already, and now the archive is gone or the entry is in use here
-    _dda_no "$1. The entry here counts: $(dd_safe "$DDA_FINAL"). Compare the archive's copy $(dd_safe "$DDA_SRC") with it, then remove that copy and its row"
+    _dda_no "$1. The entry here counts: $(dd_safe "$DDA_FINAL"). Remove the archive's copy $(dd_safe "$DDA_SRC") and its row only if every file there is the same here, or was changed here on purpose"
     return
   fi
   DDA_V=$DDA_WAS
@@ -591,18 +592,18 @@ _dda_undo() {
   elif ! _dda_is set "$DDA_INDEX"; then
     _dda_on && _dda_put add && _dda_put set || not="in INDEX.md the cell where of this entry must be archive, and the archive's INDEX.md needs its row"
   fi
-  [ -n "$not" ] || _dd_there "$DDA_PART" || ! _dda_compared "$DDA_FINAL" || _dda_rename "$DDA_FINAL" "$DDA_PART"
+  [ -n "$not" ] || _dd_there "$DDA_PART" || ! _dda_compared "$DDA_FINAL" || ! sync || _dda_rename "$DDA_FINAL" "$DDA_PART"
   if _dd_there "$DDA_SRC"; then _dda_no "$1. The original counts, nothing of it was removed: $(dd_safe "$DDA_SRC")"
   else _dda_no "$1. The original is gone, and not by this run: $(dd_safe "$DDA_SRC"). Keep the copy"; fi
   [ -z "$not" ] || _dda_no "not all could be taken back: $not"
   ! _dd_there "$DDA_PART" || _dda_no "what was copied stays in $(dd_safe "$DDA_PART"); the next run goes on with it"
-  ! _dd_there "$DDA_FINAL" || _dda_no "there is also $(dd_safe "$DDA_FINAL"): compare it with the original, then remove it"
+  ! _dd_there "$DDA_FINAL" || _dda_no "there is also $(dd_safe "$DDA_FINAL"): remove it only if every file in it is the same in the original; it may belong to somebody else"
 }
 
 _dda_archive() {
   local name=$1
   _dda_start "$name" || return 1
-  ! _dda_archived "$DDA_WAS" || { _dda_no "it is in the archive already, and that copy counts. If a run broke off and something of it is still here: compare, then remove it here"; return 1; }
+  ! _dda_archived "$DDA_WAS" || { _dda_no "it is in the archive already. If a run broke off and it is still here: remove it here only if every file here is the same there. Otherwise the entry here is newer: empty its cell where instead"; return 1; }
   [ -z "$DDA_WAS" ] || { _dda_no "its cell where holds other text: $(dd_safe "$DDA_WAS")"; return 1; }
   DDA_SRC=$DD_REAL/$name
   _dda_listed "$DD_REAL" "$name" && [ ! -L "$DDA_SRC" ] && { [ -f "$DDA_SRC" ] || [ -d "$DDA_SRC" ]; } ||
@@ -630,7 +631,7 @@ _dda_archive() {
 _dda_free_name() { # <name> <its place in the archive>: nothing there has it, in the folder or in the index
   local n rows
   if _dda_taken "$DDA_T" "$1"; then
-    _dda_no "$(dd_safe "$2") is there already, or the archive cannot be read; nothing is overwritten. The entry here counts. If a run broke off: compare the two, then remove the one there, and its row in the INDEX.md there"
+    _dda_no "$(dd_safe "$2") is there already, or the archive cannot be read; nothing is overwritten. The entry here counts for this project. Remove the one there, and its row in the INDEX.md there, only if every file there is the same here: it may belong to another project of the same name"
     return 1
   fi
   _dd_there "$DDA_T/INDEX.md" || return 0
@@ -648,7 +649,7 @@ EOF
 _dda_fetch() {
   local name=$1
   _dda_start "$name" || return 1
-  _dda_archived "$DDA_WAS" || { _dda_no "INDEX.md does not say that it is in the archive, so the entry here counts. If a run broke off and a copy is left there: compare, then remove that copy and its row"; return 1; }
+  _dda_archived "$DDA_WAS" || { _dda_no "INDEX.md does not say that it is in the archive, so the entry here counts. If a run broke off and a copy is left there: remove that copy and its row only if every file there is the same here"; return 1; }
   _dda_connect || return 1
   DDA_SRC=$DDA_T/$name DDA_PART=$DD_REAL/.part-$name DDA_FINAL=$DD_REAL/$name
   if [ -d "$DDA_T" ]; then DDA_ALOCK=$DDA_T/.archiving; _dda_lock "$DDA_ALOCK" || return 1; fi
@@ -659,7 +660,7 @@ _dda_fetch() {
   [ "$DDA_R_M" = "$DDA_M" ] ||
     { _dda_no "it was archived by $(dd_safe "${DDA_R_M:-an unknown machine}"), only that machine brings it back; it can be read at $(dd_safe "$DDA_SRC"). Was this machine renamed: write $DDA_M into the cell machine of its row in $(dd_safe "$DDA_T/INDEX.md")"; return 1; }
   DDA_WHY=$DDA_R_WHY DDA_UNTIL=$DDA_R_UNTIL
-  ! _dda_taken "$DD_REAL" "$name" || { _dda_no "something named $(dd_safe "$name") is here already; nothing is overwritten. The archive's copy counts. If a run broke off: compare the two, then remove the one here"; return 1; }
+  ! _dda_taken "$DD_REAL" "$name" || { _dda_no "something named $(dd_safe "$name") is here already; nothing is overwritten. The archive's copy counts. If a run broke off: remove the one here only if every file here is the same there"; return 1; }
   _dda_fit "$DDA_SRC" || return 1
   export DDA_V=
   DDA_OP=del

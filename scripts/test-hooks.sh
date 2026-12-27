@@ -16206,6 +16206,13 @@ expect "data: lock: the run was killed, but its cp still writes: refused" "1 yes
 rm "$AR/fired.go"; arc_mend; ar --archive set
 expect "data: lock: all of its processes are gone: both locks are taken over" "0 safe yes 0" "$DA_RC $(arc_safe set) $(arc_eq set "$ARW/set" && echo yes) $(arc_left)"
 
+arc_dead() { arc_reset; arc_break cp 'case " $* " in */.part-*) kill -9 $PPID; exit 1 ;; esac; exec "$real" "$@"'; ar --archive set; arc_mend; } # the locks of a killed run
+arc_dead; mkdir "$DA_D/.archiving/takeover"; ar --archive set
+expect "data: lock: another run takes the dead one over at this moment: refused" "1 yes safe yes" "$DA_RC $(da_has 'takes over a lock') $(arc_safe set) $(da_there "$DA_D/.archiving/holder")"
+arc_dead; arc_break mkdir "case \" \$* \" in *'/.archiving/takeover ') : > \"\$fired\"; echo 'pc process 7 1' > '$DA_D/.archiving/holder' ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+expect "data: lock: another run has just taken the dead one over: refused, its lock stays" "1 fired yes safe pc process 7 1" \
+  "$DA_RC $(arc_fired) $(da_has 'another run is at work here') $(arc_safe set) $(cat "$DA_D/.archiving/holder")"
+
 # two projects of one name with different data folders: they share the project's folder in the archive
 arc_other() { # the other project, with its own `set`
   rm -rf "${DA:?}/proj2" "${DA:?}/data2"; mkdir -p "$DA/proj2" "$DA/data2/set"
@@ -16219,8 +16226,8 @@ expect "data: two projects of one name at the same time: the second is refused, 
 : > "$AR/fired.go"; wait "$ar_pid"; ar_rc=$?; rm "$AR/fired.go"
 expect "data: two projects of one name: the archive holds the files of the first, complete" "0 yes no" "$ar_rc $(arc_eq set "$ARW/set" && echo yes) $(da_there "$DA_D/set")"
 DA_PATH="$AR/df:$PATH" da_in "$DA/proj2" --archive set
-expect "data: two projects of one name, one after the other: refused, nothing overwritten" "1 yes other yes" \
-  "$DA_RC $(da_has 'is there already') $(cat "$DA/data2/set/a") $(arc_eq set "$ARW/set" && echo yes)"
+expect "data: two projects of one name, one after the other: refused, nothing overwritten, and the copy of the other is not offered for removal" "1 yes yes other yes" \
+  "$DA_RC $(da_has 'is there already') $(da_has 'may belong to another project') $(cat "$DA/data2/set/a") $(arc_eq set "$ARW/set" && echo yes)"
 arc_reset; arc_break mkdir "case \" \$* \" in *' $ar_nasreal ') : > \"\$fired\"; \"\$real\" \"\$@\" ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
 expect "data: another run makes the project's folder at the same moment: that is no failure" "0 fired safe" "$DA_RC $(arc_fired) $(arc_safe set)"
 arc_reset; mkdir -p "$ARW/.part-$ar_box-x-set"; echo theirs > "$ARW/.part-$ar_box-x-set/a"; ar --archive set
@@ -16262,6 +16269,16 @@ arc_reset; arc_break sha256sum "\"\$real\" \"\$@\"; rc=\$?; case \$(pwd) in *.pa
 expect "data: break: the copy changes while it is compared: copied once more, then complete" "0 fired safe" "$DA_RC $(arc_fired) $(arc_safe set)"
 arc_reset; mkdir -p "$ARW/.part-$ar_box+set"; printf 'x' > "$ARW/.part-$ar_box+set/stray"
 arc_refused "an old part holds a file the original has not: named" 'stray'
+arc_reset; echo theirs > "$AR/outside"; mkdir -p "$ARW/.part-$ar_box+set"; ln -s "$AR/outside" "$ARW/.part-$ar_box+set/a"
+arc_refused "an old part holds a link: nothing is written through it" 'not what an earlier run of this left'
+expect "data: archive: what the link in an old part points to is untouched" theirs "$(cat "$AR/outside")"
+arc_reset; mkdir -p "$ARW"; echo x > "$ARW/.part-$ar_box+set"; arc_refused "an old part is a file, the entry a folder" 'not what an earlier run of this left'
+arc_reset; mkdir "$AR/elsewhere"; ln -s "$AR/elsewhere" "$ARW"; arc_refused "the project's folder in the archive is a link" 'is a link'
+expect "data: archive: nothing is written through that link" "" "$(ls -A "$AR/elsewhere")"; rmdir "$AR/elsewhere"
+arc_reset; arc_break cp "case \" \$* \" in */.part-*) $ar_half ;; esac; exec \"\$real\" \"\$@\""
+arc_break sha256sum "case \$(pwd) in *.part-*) rm -f '$NAS/.cct-archive' ;; esac; exec \"\$real\" \"\$@\""
+arc_refused "the archive goes while a broken copy is compared" 'not connected any more'
+expect "data: archive: and nothing more is written there" x "$(cat "$ARW/.part-$ar_box+set/a")"
 arc_reset; mkdir -p "$ARW/.part-$ar_box+set/stray"; arc_refused "an old part holds a folder the original has not" 'folders differ'
 arc_reset; arc_break sha256sum ': > "$fired"; [ $# = 0 ] && set -- -; for a; do echo "no checksum today"; done'
 arc_refused "the checksum tool prints one line per file, but no checksums: two equal lists prove nothing" 'cannot all be read or summed'
@@ -16326,6 +16343,9 @@ for v in 1 0; do
 arc_reset; arc_at_mark "[ ! -e \"\$fired\" ] || exit $v; $ar_late"; ar --archive set
 expect "data: break: and the mark cannot be cleared (mv says $v): says which one counts and what to change, touches the copy no more" "1 yes yes late yes yes" \
   "$DA_RC $(da_has 'The original counts') $(da_has 'the cell where of this entry must be empty') $(tail -n 1 "$DA_D/set/a") $(arc_eq set "$ARW/set" && echo yes) $(arc_row set "$ARW/INDEX.md" && echo yes)"
+arc_mend; ar --archive set
+expect "data: break: and the next run (mv said $v): never says to remove the newer one here without a condition" "1 yes yes late" \
+  "$DA_RC $(da_has 'remove it here only if every file here is the same there') $(da_has 'empty its cell where instead') $(tail -n 1 "$DA_D/set/a")"
 done
 arc_reset; arc_at_mark ": > \"\$fired\"; rm -f '$NAS/.cct-archive'"; ar --archive set
 expect "data: break: the archive goes after the mark: the original counts, nothing is written there, copy and row named" "1 safe yes yes yes yes yes" \
@@ -16344,6 +16364,9 @@ expect "data: sync: after the copy, after the rename and the archive's row, and 
   "$DA_RC $(tr '\n' ';' < "$AR/synced")"
 rm "$AR/synced"; arc_break sync "$(arc_far "$DA_D" "$ARW"); exec \"\$real\""; ar --fetch set
 expect "data: sync: fetch: after the copy, after the rename, and after the mark and the archive's row" "0 part 1 1;both 1 1;both 0 0;" \
+  "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+arc_reset; rm -f "$AR/synced"; arc_break sync "$(arc_far "$ARW" "$DA_D"); exec \"\$real\""; arc_at_mark "$ar_late"; ar --archive set
+expect "data: sync: taken back: the cleared mark is on disk before the copy loses its name" "1 part 0 0;both 0 1;both 1 1;both 0 0;" \
   "$DA_RC $(tr '\n' ';' < "$AR/synced")"
 arc_reset; arc_break sync ': > "$fired"; exit 1'; arc_refused "sync fails after the copy" 'sync failed'
 for v in 2 3; do
@@ -16520,13 +16543,13 @@ expect "data: names like numbers: cells without blanks" "0 |1.10|x|2999-01-01|;|
 
 # after a hard kill: the message says which one counts and what to do; a copy is never taken over by itself
 arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*' $ar_nasreal/set ') \"\$real\" \"\$@\"; kill -9 \$PPID; exit ;; esac; exec \"\$real\" \"\$@\""; ar --archive set; arc_mend; ar --archive set
-expect "data: killed between the rename and the mark: the entry here counts, compare, then remove the copy there" "1 yes yes safe yes yes" \
-  "$DA_RC $(da_has 'The entry here counts') $(da_has 'then remove the one there') $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set")"
+expect "data: killed between the rename and the mark: the entry here counts, and when the copy there may go" "1 yes yes safe yes yes" \
+  "$DA_RC $(da_has 'The entry here counts') $(da_has 'only if every file there is the same here') $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set")"
 rm -r "$ARW/set"; ar --archive set
 expect "data: killed between the rename and the mark: done as told, the next run finishes" "0 safe no" "$DA_RC $(arc_safe set) $(da_there "$DA_D/set")"
 arc_reset; arc_break rm 'case " $* " in *" ./set ") "$real" -f ./set/a; kill -9 $PPID; exit ;; esac; exec "$real" "$@"'; ar --archive set; arc_mend; ar --archive set
-expect "data: killed while the original is removed: the archive's copy counts, what is left here may go" "1 yes yes safe" \
-  "$DA_RC $(da_has 'that copy counts') $(da_has 'remove it here') $(arc_safe set)"
+expect "data: killed while the original is removed: what is left here may go when it is the same there" "1 yes safe" \
+  "$DA_RC $(da_has 'remove it here only if every file here is the same there') $(arc_safe set)"
 ar --fetch set
 expect "data: killed while the original is removed: fetch says the same" "1 yes safe" "$DA_RC $(da_has "The archive's copy counts") $(arc_safe set)"
 
@@ -16556,7 +16579,7 @@ arc_norights() { # <text of the target's path>
 }
 arc_reset; ar --archive one; touch -t 200101010000 "$DA_D/set/a"; arc_norights "$NAS"; ar --archive set
 expect "data: rights refused: archived all the same, said before the copying, also with an index there" "0 fired safe no yes no" \
-  "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(case $DA_OUT in *'not kept there'*copying*) echo yes ;; esac) $(da_has 'not permitted')"
+  "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(case $DA_OUT in (*'not kept there'*copying*) echo yes ;; esac) $(da_has 'not permitted')"
 arc_break cp 'case " $* " in *.part-set*) : > "$fired"; for a; do d=$a; done; mkdir -p "$d"; printf aa > "${d%/}/a"; exit 1 ;; esac; exec "$real" "$@"'
 ar --fetch set; arc_norights "$DA_D"; ar --fetch set
 expect "data: rights refused: fetch: the data folder may lie on such a drive too; a half file of an earlier run is found" "0 fired safe yes no yes" \
