@@ -228,17 +228,16 @@ dd_report() {
 
 # _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST and DD_UNREAD, one safe line each.
 _dd_index() {
-  local name until safe shopts e nl=$DD_NL today norow= noentry= past= unread=
+  local name until shopts e nl=$DD_NL today norow= noentry= past= unread=
   today=$(date +%Y-%m-%d)
   while IFS=$'\t' read -r name until; do
     [ -n "$name" ] || continue
-    safe=$(dd_safe "$name")
-    case /$name/ in */./*|*/../*) noentry=$noentry$safe$nl; continue ;; esac
-    _dd_there "$DD_REAL/$name" || { noentry=$noentry$safe$nl; continue; }
+    case /$name/ in */./*|*/../*) noentry=$noentry$(dd_safe "$name")$nl; continue ;; esac
+    _dd_there "$DD_REAL/$name" || { noentry=$noentry$(dd_safe "$name")$nl; continue; }
     case $until in
       [Aa][Ll][Ww][Aa][Yy][Ss]) ;;
-      *) if ! _dd_date "$until"; then unread="$unread$safe ($(dd_safe "$until"))$nl"
-        elif [[ $until < $today ]]; then past="$past$safe ($until)$nl"; fi ;;
+      *) if ! _dd_date "$until"; then unread="$unread$(dd_safe "$name ($until)")$nl"
+        elif [[ $until < $today ]]; then past="$past$(dd_safe "$name ($until)")$nl"; fi ;;
     esac
   done <<EOF
 $1

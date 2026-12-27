@@ -16070,7 +16070,7 @@ lov_run() { # <dir> [args...] -> LOV_OUT (stdout and stderr), LOV_RC
   LOV_OUT=$(cd "$d" && PATH="$LOV/bin:$PATH" bash "$ROOT/bin/cct-clean" "$@" 2>&1); LOV_RC=$?
 }
 lov_line() { # <dir> -> LOV_OUT (the session line), LOV_RC
-  LOV_OUT=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | CLAUDE_PROJECT_DIR="$1" bash "$ROOT/hooks/order-brief.sh" 2>&1); LOV_RC=$?
+  LOV_OUT=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | HOME="$LOV/home" CLAUDE_PROJECT_DIR="$1" bash "$ROOT/hooks/order-brief.sh" 2>&1); LOV_RC=$?
 }
 lov_g() { # <needle> -> safe|yours|none: the group of LOV_OUT that lists it
   printf '%s\n' "$LOV_OUT" | awk -v n="$1" '
@@ -16177,13 +16177,13 @@ expect "cct-clean: gh is asked for merged pull requests" yes "$(grep -q -- '^pr 
 expect "cct-clean: the list removes nothing" "yes yes" \
   "$(git -C "$LOV_R" show-ref -q --verify refs/heads/b-merge && echo yes || echo no) $([ -d "$LOV/wt/wt-done" ] && echo yes || echo no)"
 lov_run "$LOV/wt/wt-here/sub"
-lov_expect "the finished worktree you are in: said, not offered" yours "/wt-here (w-here): finished, but you are in it: switch to main, or run cct-clean from another checkout"
+lov_expect "the finished worktree you are in: said, not offered" yours "/wt-here (w-here): finished, but you are in it: run cct-clean from another checkout"
 lov_expect "from there, another finished worktree still is" safe "/wt-done ("
 
 # The session line: local git only, so squash merges are not counted.
 lov_line "$LOV_R"
 expect "order-brief: the line counts branches in the trunk, finished worktrees and old untracked files" \
-  "rc=0 out=order: 8 branches already in main, 5 finished worktrees, 3 untracked files not changed for more than 7 days (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
+  "rc=0 out=order: 7 branches already in main, 5 finished worktrees, 3 untracked files not changed for more than 7 days (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
 
 # gh failing and gh missing: what it could not check is yours, what git itself knows stays safe.
 : > "$LOV/gh.fail"; lov_run "$LOV_R"; rm "$LOV/gh.fail"
@@ -16255,6 +16255,20 @@ expect "order-brief: a clean repository: silent" "rc=0 out=" "rc=$LOV_RC out=$LO
 git -C "$LOV/clean" branch one main
 lov_line "$LOV/clean"
 expect "order-brief: one branch in the trunk, singular" "rc=0 out=order: 1 branch already in main (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
+# v7.7.0: the data folder, a line of its own
+LOV_DD="$LOV/home/cct-data/clean"; mkdir -p "$LOV_DD/tmp"; lov_line "$LOV/clean"
+expect "order-brief: a data folder without INDEX.md: nothing about it" "order: 1 branch already in main (cct-clean shows them)" "$LOV_OUT"
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| a.db | x | always |\n| b.db | x | 2001-01-01 |\n| gone | x | 2001-01-01 |\n' > "$LOV_DD/INDEX.md"
+touch "$LOV_DD/a.db" "$LOV_DD/b.db" "$LOV_DD/c d" "$LOV_DD/e" "$LOV_DD/tmp/f"; lov_line "$LOV/clean"
+expect "order-brief: data without a row and past its date" "rc=0 order: 1 branch already in main (cct-clean shows them)|data: 2 entries not in INDEX.md, 1 entry past its date (cct-data shows them)|" "rc=$LOV_RC $(printf '%s\n' "$LOV_OUT" | tr '\n' '|')"
+git -C "$LOV/clean" branch -q -D one; rm "$LOV_DD/e" "$LOV_DD/b.db"; lov_line "$LOV/clean"
+expect "order-brief: only data: that line alone" "data: 1 entry not in INDEX.md (cct-data shows them)" "$LOV_OUT"
+rm "$LOV_DD/c d"; lov_line "$LOV/clean"
+expect "order-brief: data in order: silent" "" "$LOV_OUT"
+(cd "$LOV_DD" && awk 'BEGIN { for (i = 1; i <= 400; i++) { print "| f" i " | x | always |" >> "INDEX.md"; print "" > ("f" i); close("f" i) } }')
+lov_t=$(date +%s%N); lov_line "$LOV/clean"; lov_t=$((($(date +%s%N) - lov_t) / 1000000))
+expect "order-brief: 400 data entries in order: silent, under a second" " yes" "$LOV_OUT $([ "$lov_t" -lt 1000 ] && echo yes || echo "$lov_t ms")"
+rm -rf "$LOV_DD"; git -C "$LOV/clean" branch one main
 mkdir -p "$LOV/plain"
 lov_line "$LOV/plain"
 expect "order-brief: outside a repository: silent" "rc=0 out=" "rc=$LOV_RC out=$LOV_OUT"
