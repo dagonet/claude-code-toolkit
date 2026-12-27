@@ -174,8 +174,12 @@ _dd_held() {
   case ${OSTYPE:-} in
     linux*) # elsewhere see _dd_unchecked. ls fails for the programs of other users and goes on; this one is always there
       r=$(QUOTING_STYLE=literal ls -l /proc/[0-9]*/cwd /proc/[0-9]*/exe /proc/[0-9]*/fd/ 2>/dev/null)$DD_NL
+      # a file that is mapped into memory may be closed; there a newline in a name reads \012
+      f=${p//$DD_NL/\\012}
+      f=$(grep -hF -- " $f" /proc/[0-9]*/maps 2>/dev/null | sed 's/\\012/\
+/g')$DD_NL
       DD_KEEP='a running program uses it'
-      case $r in *" -> $p$DD_NL"*|*" -> $p/"*|*" -> $p (deleted)"*) return 0 ;; esac
+      case $r$f in *" $p$DD_NL"*|*" $p/"*|*" $p (deleted)"*) return 0 ;; esac
       DD_KEEP='cannot tell which programs run'
       case $r in *' -> /'*) ;; *) return 0 ;; esac ;;
   esac
@@ -185,8 +189,8 @@ _dd_held() {
 # _dd_fold <text>: mount prints ? for a control character in a name; letter case does not matter on every system.
 _dd_fold() { printf '%s' "${1//[[:cntrl:]]/?}" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
 
-_dd_unchecked() {
-  case ${OSTYPE:-} in linux*) ;; *) echo "not checked on this system: whether a running program uses an entry of tmp/" ;; esac
+_dd_unchecked() { # <what>
+  case ${OSTYPE:-} in linux*) ;; *) echo "not checked on this system: whether a running program uses $1" ;; esac
 }
 
 # _dd_section <title> <newline-separated safe lines>
@@ -283,7 +287,7 @@ dd_report() {
   _dd_section 'unfinished copies' "$DD_UNFINISHED"
   _dd_section "older than $DD_DAYS days in tmp/, cct-data --clean removes them" "$old"
   _dd_section 'kept in tmp/, cct-data --clean does not remove them' "$kept"
-  [ -z "$old" ] || _dd_unchecked
+  [ -z "$old" ] || _dd_unchecked 'an entry of tmp/'
   [ -n "$DD_NOROW$DD_NOENTRY$DD_PAST$DD_UNREAD$DD_ARCHIVED$DD_BOTH$DD_UNFINISHED$old$kept" ] || echo "nothing to note"
 }
 
@@ -291,16 +295,24 @@ dd_report() {
 _dd_report_archived() { _dd_section 'in the archive' "$DD_ARCHIVED"; }
 
 # _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST, DD_UNREAD, DD_ARCHIVED (rows
-# marked archive: not looked for here), DD_BOTH (those that are here too) and DD_UNFINISHED (.part-*), one safe line per
+# marked archive, and rows inside such an entry: not looked for here; DD_MOVED has their plain names), DD_BOTH (those that are here too) and DD_UNFINISHED (.part-*), one safe line per
 # entry. The names are made safe together at the end: a process per name is too slow for the line at session start.
 _dd_index() {
   local line name rest until where here shopts e nl=$DD_NL today
-  local norow= noentry= past= unread= archived= both= unfinished=
+  local norow= noentry= past= unread= archived= both= unfinished= tops=$nl
   today=$(date +%Y-%m-%d)
+  while IFS= read -r line; do
+    name=${line%%$'\t'*}
+    case ${line##*$'\t'} in [Aa][Rr][Cc][Hh][Ii][Vv][Ee]) case $name in */*) ;; *) tops=$tops$name$nl ;; esac ;; esac
+  done <<EOF
+$1
+EOF
   while IFS= read -r line; do # not `read` with a tab as IFS: it would drop an empty field
     name=${line%%$'\t'*} rest=${line#*$'\t'}
     until=${rest%%$'\t'*} where=${rest#*$'\t'}
     [ -n "$name" ] || continue
+    # inside an archived entry; a name with a slash is never in $tops itself
+    case $name in */*) case $tops in *"$nl${name%%/*}$nl"*) where=archive ;; esac ;; esac
     here=
     case /$name/ in */./*|*/../*) ;; *) ! _dd_there "$DD_REAL/$name" || here=1 ;; esac
     case $where in
@@ -332,6 +344,7 @@ EOF
   DD_NOENTRY=$(printf '%s' "$noentry" | bl_safe)${noentry:+$nl}
   DD_PAST=$(printf '%s' "$past" | bl_safe)${past:+$nl}
   DD_UNREAD=$(printf '%s' "$unread" | bl_safe)${unread:+$nl}
+  DD_MOVED=$archived
   DD_ARCHIVED=$(printf '%s' "$archived" | bl_safe)${archived:+$nl}
   DD_BOTH=$(printf '%s' "$both" | bl_safe)${both:+$nl}
   DD_UNFINISHED=$(printf '%s' "$unfinished" | bl_safe)${unfinished:+$nl}
@@ -358,7 +371,7 @@ dd_clean() {
       { echo "nothing removed: tmp/ cannot be entered"; exit 1; }
     shopt -s dotglob nullglob
     rc=0 n=0
-    _dd_unchecked
+    _dd_unchecked 'an entry of tmp/'
     for e in ./*; do
       safe=tmp/$(dd_safe "${e#./}")
       _dd_look "$e" || continue

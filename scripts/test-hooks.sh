@@ -15763,8 +15763,18 @@ case ${OSTYPE:-} in
     for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$da_pid2/exe") in */prog/*) break ;; esac; sleep 0.2; done
     dao --clean
     expect "data: clean: a program holds a file open, another one runs from the folder: both kept" "yes yes" "$(da_there "$T/open.db") $(da_there "$T/prog/sleep")"
-    kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null ;;
-  *) skip_host "data: clean: a running program works in it" "no Linux /proc" 3 ;;
+    kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null
+    # a library is mapped and then closed: neither open file nor program
+    da_so=$(awk '$6 ~ /\/lib(tinfo|ncurses|readline)/ { print $6; exit }' "/proc/$$/maps")
+    if [ -n "$da_so" ]; then
+      da_reset; mkdir "$T/libone" "$T/lib"; cp "$da_so" "$T/libone/x.so"; printf x > "$T/lib/f"; da_age_tmp
+      LD_PRELOAD="$T/libone/x.so" sleep 60 & da_pid=$!
+      for i in 1 2 3 4 5 6 7 8 9 0; do ! grep -q 'libone' "/proc/$da_pid/maps" || break; sleep 0.2; done
+      dao --clean; kill "$da_pid"; wait "$da_pid" 2>/dev/null
+      expect "data: clean: a program has mapped a file and closed it: kept, a neighbour with a shorter name goes" "yes yes no" \
+        "$(da_there "$T/libone/x.so") $(da_has 'kept: tmp/libone (a running program uses it)') $(da_there "$T/lib")"
+    else skip_host "data: clean: a program has mapped a file and closed it" "this bash has no library to borrow"; fi ;;
+  *) skip_host "data: clean: a running program works in it" "no Linux /proc" 4 ;;
 esac
 da_reset; printf 'x' > "$T/a"; da_age_tmp; OSTYPE=darwin20 dao
 expect "data: report: not on Linux: says that running programs were not checked" "yes a;" "$(da_has 'not checked') $(da_sec 'older than 14 days in tmp/')"
@@ -16428,6 +16438,40 @@ expect "data: break: fetch: what came back changes after the comparison: the arc
 arc_there; arc_break mv "case \" \$* \" in *.part-set*) : > \"\$fired\"; mkdir '$DA_D/set'; echo mine > '$DA_D/set/f' ;; esac; exec \"\$real\" \"\$@\""; ar --fetch set
 expect "data: break: fetch: the name appears here just before the rename: nothing in it changes, the archive's copy stays" "1 fired yes mine 1 yes" \
   "$DA_RC $(arc_fired) $(arc_eq set "$ARW/set" && echo yes) $(cat "$DA_D/set/f") $(find "$DA_D/set" -type f | grep -c '') $(da_there "$DA_D/.part-set")"
+
+# names that look like numbers are text
+arc_reset; for v in 1.1 1.10 01.1; do echo "$v" > "$DA_D/$v"; cp "$DA_D/$v" "$AR/ref/"; done
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| 1.10 | x | always |\n' > "$DA_D/INDEX.md"; ar --archive 1.1
+expect "data: names like numbers: 1.1 has no row, only 1.10 has" "1 yes yes" "$DA_RC $(da_has 'has no row') $(da_there "$DA_D/1.1")"
+printf '| 1.1 | x | always |\n| 01.1 | x | always |\n' >> "$DA_D/INDEX.md"; ar --archive 1.10; ar_a=$DA_RC; ar --archive 1.1
+expect "data: names like numbers: each has its own row" "0 0 | 1.10 | x | always | archive |;| 1.1 | x | always | archive |;| 01.1 | x | always |;" \
+  "$ar_a $DA_RC $(grep '^| [01]' "$DA_D/INDEX.md" | tr '\n' ';')"
+ar --fetch 1.1
+expect "data: names like numbers: only its own row goes in the archive" "0 1.10 1.1 no" "$DA_RC $(cat "$ARW/1.10") $(cat "$DA_D/1.1") $(arc_row 1.1 "$ARW/INDEX.md" && echo yes || echo no)"
+
+# after a hard kill: the message says which one counts and what to do; a copy is never taken over by itself
+arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*' $ar_nasreal/set ') \"\$real\" \"\$@\"; kill -9 \$PPID; exit ;; esac; exec \"\$real\" \"\$@\""; ar --archive set; arc_mend; ar --archive set
+expect "data: killed between the rename and the mark: the entry here counts, compare, then remove the copy there" "1 yes yes safe yes yes" \
+  "$DA_RC $(da_has 'The entry here counts') $(da_has 'then remove the one there') $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set")"
+rm -r "$ARW/set"; ar --archive set
+expect "data: killed between the rename and the mark: done as told, the next run finishes" "0 safe no" "$DA_RC $(arc_safe set) $(da_there "$DA_D/set")"
+arc_reset; arc_break rm 'case " $* " in *" ./set ") "$real" -f ./set/a; kill -9 $PPID; exit ;; esac; exec "$real" "$@"'; ar --archive set; arc_mend; ar --archive set
+expect "data: killed while the original is removed: the archive's copy counts, what is left here may go" "1 yes yes safe" \
+  "$DA_RC $(da_has 'that copy counts') $(da_has 'remove it here') $(arc_safe set)"
+ar --fetch set
+expect "data: killed while the original is removed: fetch says the same" "1 yes safe" "$DA_RC $(da_has "The archive's copy counts") $(arc_safe set)"
+
+arc_reset; OSTYPE=darwin20 ar --archive set; ar_a=$(da_has 'not checked on this system'); OSTYPE=darwin20 ar --fetch set
+expect "data: not on Linux: archive and fetch say that running programs were not checked" "yes yes" "$ar_a $(da_has 'not checked on this system')"
+
+# rows inside an archived folder
+arc_reset; printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| set/a | x | always | |\n| set | x | always | |\n| set/sub dir/no | x | 2001-01-01 | |\n| settle/x | x | always | |\n' > "$DA_D/INDEX.md"
+ar --archive set; ar
+expect "data: report: rows inside an archived folder are archived too, their dates count" "0 settle/x; set;set/a; set/sub dir/no; set/sub dir/no (2001-01-01);" \
+  "$DA_RC $(da_sec 'in INDEX.md, but missing') $(da_sec 'in the archive (') $(da_sec 'in the archive, but missing') $(da_sec 'past its date')"
+mv "$NAS/.cct-archive" "$AR/marker"; ar
+expect "data: report: rows inside an archived folder, not connected: not missing" "settle/x; set;set/a;set/sub dir/no;" \
+  "$(da_sec 'in INDEX.md, but missing') $(da_sec 'in the archive, which is not connected')"
 
 # A target that refuses times or rights: cp -p writes the data, then says no. cp -u alone would trust a newer half file.
 arc_norights() { # <text of the target's path>

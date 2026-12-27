@@ -72,21 +72,20 @@ dd_archive_to() {
 }
 
 _dd_report_archived() {
-  local line name where there= gone=
+  local name there= gone=
   [ -n "$DD_ARCHIVED" ] || return 0
   # without the project's name there is nowhere to look: nothing is called missing
   [ -n "$DD_NAME" ] || { _dd_section 'in the archive' "$DD_ARCHIVED"; return; }
   _dda_reach || { _dd_section 'in the archive, which is not connected' "$DD_ARCHIVED"; return; }
-  while IFS= read -r line; do
-    name=${line%%$'\t'*} where=${line##*$'\t'}
-    case $where in [Aa][Rr][Cc][Hh][Ii][Vv][Ee]) ;; *) continue ;; esac
-    if _dda_name "$name" && _dd_there "$DDA_PLACE/$DD_NAME/$name"; then
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if case /$name/ in */../*) false ;; esac && _dda_name "${name%%/*}" && _dd_there "$DDA_PLACE/$DD_NAME/$name"; then
       there=$there$(dd_safe "$name")$DD_NL
     else
       gone=$gone$(dd_safe "$name")$DD_NL
     fi
   done <<EOF
-$DD_ROWS
+$DD_MOVED
 EOF
   _dd_section "in the archive ($(dd_safe "$DDA_PLACE"))" "$there"
   _dd_section 'in the archive, but missing' "$gone"
@@ -165,7 +164,7 @@ _dda_awk() {
           continue
         }
         name = trim(C[what]); sub(/\/+$/, "", name); sub(/^(\.\/+)+/, "", name); gsub(/\001/, "|", name)
-        if (name != ENVIRON["DDA_N"]) continue
+        if (name "" != ENVIRON["DDA_N"] "") continue # as text: 1.1 is not 1.10
         hits++; at = r
         if (mode == "get") printf "%s\t%s\t%s\t%s\n", why ? bare(C[why]) : "", bare(C[until]), where ? bare(C[where]) : "", mach ? bare(C[mach]) : ""
       }
@@ -243,23 +242,17 @@ _dda_put() {
 # _dda_edit <set|add|del> <INDEX.md> <folder for the new file, beside it>: writes it beside, checks what changed, renames
 # it over the old one and reads it back.
 _dda_edit() {
-  local mode=$1 f=$2 new=$3/index.new eol=0 before=$DDA_WORK/index.before want=$DDA_WORK/index.want
+  local mode=$1 f=$2 new=$3/index.new eol=0 before=$DDA_WORK/index.before want=$DDA_WORK/index.want old
   [ -f "$f" ] && [ ! -L "$f" ] && [ -w "$f" ] || return 1
   [ -n "$(tail -c 1 "$f")" ] || eol=1
   cp -- "$f" "$before" && { cp -p -- "$f" "$new" 2>/dev/null || cp -- "$f" "$new"; } || return 1 # -p: its rights
   DDA_EOL=$eol _dda_awk "$mode" "$before" >"$new" && [ -s "$new" ] || return 1
-  # what the rows must be afterwards
-  { dd_rows "$before" >"$DDA_WORK/rows.old" && dd_rows "$new" >"$DDA_WORK/rows.new"; } || return 1
-  case $mode in
-    set) LC_ALL=C awk 'BEGIN { FS = OFS = "\t" } $1 == ENVIRON["DDA_N"] { $3 = ENVIRON["DDA_V"] } { print }' "$DDA_WORK/rows.old" >"$want" ;;
-    del) LC_ALL=C awk -F '\t' '$1 != ENVIRON["DDA_N"]' "$DDA_WORK/rows.old" >"$want" ;;
-    add) LC_ALL=C awk -F '\t' '$1 != ENVIRON["DDA_N"]' "$DDA_WORK/rows.new" >"$DDA_WORK/rows.rest"
-      cmp -s "$DDA_WORK/rows.rest" "$DDA_WORK/rows.old" &&
-        [ "$(grep -c '' <"$DDA_WORK/rows.new")" = "$(($(grep -c '' <"$DDA_WORK/rows.old") + 1))" ] || return 1
-      cp -- "$DDA_WORK/rows.new" "$want" ;;
-  esac
-  cmp -s "$want" "$DDA_WORK/rows.new" && _dda_is "$mode" "$new" || return 1
+  old=$(_dda_others "$before") && [ "$old" = "$(_dda_others "$new")" ] && _dda_is "$mode" "$new" || return 1
   cp -- "$new" "$want" && cmp -s "$f" "$before" && mv -f -- "$new" "$f" && cmp -s "$f" "$want"
+}
+
+_dda_others() { # <INDEX.md>: its rows without those of DDA_N
+  dd_rows "$1" >"$DDA_WORK/rows" && LC_ALL=C awk -F '\t' '$1 "" != ENVIRON["DDA_N"] ""' "$DDA_WORK/rows"
 }
 
 # ---- a run: scratch folder, locks, interrupt
@@ -365,6 +358,7 @@ _dda_fit() {
   done < <(find "$1" -print0 2>/dev/null)
   _dd_held "$1" "$1" || { _dda_no "it is gone"; return 1; }
   [ -z "$DD_KEEP" ] || { _dda_no "$DD_KEEP"; return 1; }
+  _dd_unchecked it
 }
 
 # _dda_note <entry> <out>: every path in it with size, mtime, mode and ctime.
@@ -615,7 +609,7 @@ _dda_undo() {
 _dda_archive() {
   local name=$1
   _dda_start "$name" || return 1
-  ! _dda_archived "$DDA_WAS" || { _dda_no "it is in the archive already"; return 1; }
+  ! _dda_archived "$DDA_WAS" || { _dda_no "it is in the archive already, and that copy counts. If a run broke off and something of it is still here: compare, then remove it here"; return 1; }
   [ -z "$DDA_WAS" ] || { _dda_no "its cell where holds other text: $(dd_safe "$DDA_WAS")"; return 1; }
   DDA_SRC=$DD_REAL/$name
   _dda_listed "$DD_REAL" "$name" && [ ! -L "$DDA_SRC" ] && { [ -f "$DDA_SRC" ] || [ -d "$DDA_SRC" ]; } ||
@@ -643,7 +637,7 @@ _dda_archive() {
 _dda_free_name() { # <name> <its place in the archive>: nothing there has it, in the folder or in the index
   local n rows
   if _dda_taken "$DDA_T" "$1"; then
-    _dda_no "$(dd_safe "$2") is there already, or the archive cannot be read; nothing is overwritten"
+    _dda_no "$(dd_safe "$2") is there already, or the archive cannot be read; nothing is overwritten. The entry here counts. If a run broke off: compare the two, then remove the one there, and its row in the INDEX.md there"
     return 1
   fi
   _dd_there "$DDA_T/INDEX.md" || return 0
@@ -651,7 +645,7 @@ _dda_free_name() { # <name> <its place in the archive>: nothing there has it, in
     { _dda_no "the archive's INDEX.md cannot be read"; return 1; }
   shopt -s nocasematch
   while IFS= read -r n; do
-    [[ ${n%%$'\t'*} != "$1" ]] || { shopt -u nocasematch; _dda_no "the archive's index has a row $(dd_safe "$1") already"; return 1; }
+    [[ ${n%%$'\t'*} != "$1" ]] || { shopt -u nocasematch; _dda_no "the archive's index has a row $(dd_safe "$1") already, without an entry. The entry here counts; if a run broke off, remove that row"; return 1; }
   done <<EOF
 $rows
 EOF
@@ -672,7 +666,7 @@ _dda_fetch() {
   [ "$DDA_R_M" = "$DDA_M" ] ||
     { _dda_no "it was archived by $(dd_safe "${DDA_R_M:-an unknown machine}"), only that machine brings it back; it can be read at $(dd_safe "$DDA_SRC")"; return 1; }
   DDA_WHY=$DDA_R_WHY DDA_UNTIL=$DDA_R_UNTIL
-  ! _dda_taken "$DD_REAL" "$name" || { _dda_no "something named $(dd_safe "$name") is here already; nothing is overwritten"; return 1; }
+  ! _dda_taken "$DD_REAL" "$name" || { _dda_no "something named $(dd_safe "$name") is here already; nothing is overwritten. The archive's copy counts. If a run broke off: compare the two, then remove the one here"; return 1; }
   _dda_fit "$DDA_SRC" || return 1
   export DDA_V=
   DDA_OP=del
