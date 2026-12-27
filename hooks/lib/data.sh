@@ -232,12 +232,12 @@ _dd_missing() {
   fi
 }
 
-# _dd_largest: the five largest entries at the top of the folder, tmp/ and unfinished copies too, INDEX.md not.
+# _dd_largest: the five largest entries at the top of the folder, tmp/ and unfinished copies too, INDEX.md and a lock not.
 # Nothing is printed before _dd_end: its traps would turn a closed pipe into an error text.
 _dd_largest() {
   local rc out=
   _dd_begin 2>/dev/null || { echo "largest entries: not measured, no scratch folder"; return 0; }
-  _dd_run "$DD_END" "$DD_SCAN" find "$DD_REAL/." ! -path '*/./INDEX.md' -type f -exec stat "$DD_STATOPT" "$DD_STATFMT" {} +
+  _dd_run "$DD_END" "$DD_SCAN" find "$DD_REAL/." ! -path '*/./INDEX.md' ! -path '*/./.archiving/*' -type f -exec stat "$DD_STATOPT" "$DD_STATFMT" {} +
   rc=$?
   if [ "$rc" = 2 ]; then out=' not measured, it takes too long'
   elif [ -s "$DD_SCAN" ]; then out=$DD_NL$(DD_ROOT=$DD_REAL/. DD_PART=$rc DD_INDENT='  ' _dd_table group 5)
@@ -391,14 +391,22 @@ dd_clean() {
 # ---- measuring, for --inventory and the report: names, sizes and dates only. The one file read is the list of installed
 # plugins. Removes nothing but its own scratch folder.
 
+# _dd_scratch prints a new scratch folder, _dd_scrap removes it: nothing but a path that ends like one, whatever mktemp said.
+_dd_scratch() {
+  local t
+  t=$(mktemp -d "${TMPDIR:-/tmp}/cct-data.XXXXXX") && _dd_ours "$t" && printf '%s' "$t"
+}
+_dd_scrap() { ! _dd_ours "$1" || rm -rf -- "$1"; }
+_dd_ours() { [[ $1 =~ /cct-data\.[A-Za-z0-9]{6}$ ]]; }
+
 # _dd_begin: what _dd_scan and _dd_table need: a scratch folder, the end time and the form of stat; _dd_end removes the
 # folder. CCT_DATA_SECONDS shortens the limit (the tests use it).
 _dd_begin() {
   local limit=${CCT_DATA_SECONDS:-55} # for measuring: the rest of the minute is for sorting and printing
   case $limit in ''|*[!0-9]*) limit=55 ;; esac
-  DD_WORK=$(mktemp -d "${TMPDIR:-/tmp}/cct-data.XXXXXX") || return 1
+  DD_WORK=$(_dd_scratch) || return 1
   DD_PID=
-  trap '[ -z "$DD_PID" ] || kill "$DD_PID" 2>/dev/null; rm -rf -- "$DD_WORK"; exit 130' HUP INT PIPE TERM
+  trap '[ -z "$DD_PID" ] || kill "$DD_PID" 2>/dev/null; _dd_scrap "$DD_WORK"; exit 130' HUP INT PIPE TERM
   DD_SCAN=$DD_WORK/scan
   DD_END=$((SECONDS + limit))
   if stat -c %Y / >/dev/null 2>&1; then DD_STATOPT=-c DD_STATFMT='%h %i %b %Y %n'
@@ -406,7 +414,7 @@ _dd_begin() {
 }
 
 _dd_end() {
-  rm -rf -- "$DD_WORK"
+  _dd_scrap "$DD_WORK"
   trap - HUP INT PIPE TERM
 }
 

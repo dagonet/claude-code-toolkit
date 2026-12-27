@@ -59,7 +59,7 @@ dd_archive_to() {
   if _dd_there "$f"; then
     _dda_set || { _dda_no "$(dd_safe "$f") cannot be read; look at it first"; return 1; }
     [ "$id" = "$DDA_ID" ] ||
-      { _dda_no "an archive is set already ($(dd_safe "$DDA_PLACE")); this folder does not hold its marker"; return 1; }
+      { _dda_no "an archive is set already ($(dd_safe "$DDA_PLACE")); this folder does not hold its marker. Was the first place wrong, and is nothing archived there yet: remove $(dd_safe "$f")"; return 1; }
   fi
   if [ -z "$id" ]; then
     new=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
@@ -73,7 +73,6 @@ dd_archive_to() {
 
 _dd_report_archived() {
   local name there= gone=
-  [ -n "$DD_ARCHIVED" ] || return 0
   # without the project's name there is nowhere to look: nothing is called missing
   [ -n "$DD_NAME" ] || { _dd_section 'in the archive' "$DD_ARCHIVED"; return; }
   _dda_reach || { _dd_section 'in the archive, which is not connected' "$DD_ARCHIVED"; return; }
@@ -89,6 +88,9 @@ $DD_MOVED
 EOF
   _dd_section "in the archive ($(dd_safe "$DDA_PLACE"))" "$there"
   _dd_section 'in the archive, but missing' "$gone"
+  for name in "$DDA_PLACE/$DD_NAME"/.part-*; do
+    ! _dd_there "$name" || DD_UNFINISHED=$DD_UNFINISHED$(dd_safe "$name")$DD_NL
+  done
 }
 
 # ---- names
@@ -102,23 +104,17 @@ _dda_name() {
 }
 
 _dda_listed() { # <folder> <name>: it holds the name, in exactly this spelling
-  local e shopts found=1
-  shopts=$(shopt -p dotglob nullglob)
-  shopt -s dotglob nullglob
-  for e in "$1"/*; do [ "${e##*/}" != "$2" ] || found=0; done
-  eval "$shopts"
-  return $found
+  ( shopt -s dotglob nullglob
+    for e in "$1"/*; do [ "${e##*/}" != "$2" ] || exit 0; done
+    exit 1 )
 }
 
 _dda_taken() { # <folder> <name>: the name is there in any letter case, or that cannot be told
-  local e shopts found=1
   ! _dd_there "$1/$2" || return 0
   [ -r "$1" ] && [ -x "$1" ] || return 0
-  shopts=$(shopt -p dotglob nullglob nocasematch)
-  shopt -s dotglob nullglob nocasematch
-  for e in "$1"/*; do [[ ${e##*/} != "$2" ]] || found=0; done
-  eval "$shopts"
-  return $found
+  ( shopt -s dotglob nullglob nocasematch
+    for e in "$1"/*; do [[ ${e##*/} != "$2" ]] || exit 0; done
+    exit 1 )
 }
 
 # ---- INDEX.md as a table. Rows and columns are found as dd_rows finds them.
@@ -258,9 +254,8 @@ _dda_others() { # <INDEX.md>: its rows without those of DDA_N
 # ---- a run: scratch folder, locks, interrupt
 
 _dda_begin() {
-  local t
-  DDA_WORK= DDA_PID= DDA_LOCK= DDA_ALOCK=
-  DDA_WORK=$(mktemp -d "${TMPDIR:-/tmp}/cct-data.XXXXXX") || { _dda_no "no scratch folder"; return 1; }
+  DDA_LOCK= DDA_ALOCK=
+  DDA_WORK=$(_dd_scratch) || { _dda_no "no scratch folder"; return 1; }
   DDA_SAY='nothing was changed' DDA_MOVED=
   trap '_dda_stop' HUP INT PIPE TERM
   if command -v sha256sum >/dev/null 2>&1; then DDA_SUM=(sha256sum)
@@ -280,14 +275,16 @@ _dda_end() {
     rm -f -- "$d/child" "$d/index.new" "$d/probe" "$d/holder"
     rmdir -- "$d" 2>/dev/null
   done
-  [ -z "$DDA_WORK" ] || rm -rf -- "$DDA_WORK"
+  _dd_scrap "$DDA_WORK"
   DDA_ALOCK= DDA_LOCK= DDA_WORK=
   trap - HUP INT PIPE TERM
 }
 
 _dda_stop() {
+  local p
   trap '' HUP INT PIPE TERM
-  [ -z "$DDA_PID" ] || { kill "$DDA_PID" 2>/dev/null; wait "$DDA_PID" 2>/dev/null; }
+  p=$(jobs -p)
+  [ -z "$p" ] || { kill $p; wait $p; } 2>/dev/null
   if [ -n "$DDA_MOVED" ]; then _dda_undo interrupted; else _dda_no "interrupted: $DDA_SAY"; fi
   _dda_end
   exit 130
@@ -295,13 +292,8 @@ _dda_stop() {
 
 # _dda_run <command...>: in the background and waited for, so that an interrupt ends it at once.
 _dda_run() {
-  local rc
   "$@" &
-  DDA_PID=$!
-  wait "$DDA_PID"
-  rc=$?
-  DDA_PID=
-  return $rc
+  wait $!
 }
 
 # _dda_cp <arguments of cp>: as _dda_run. cp first writes its process id into both locks: should this run be killed, the
@@ -351,7 +343,6 @@ _dda_fit() {
   local r f
   r=$(find "$1" ! -type f ! -type d -print 2>/dev/null) || { _dda_no "it cannot be read"; return 1; }
   [ -z "$r" ] || { _dda_no "it holds a link or a special file"; return 1; }
-  r=$(find "$1" -print 2>/dev/null) || { _dda_no "it cannot be read"; return 1; }
   while IFS= read -r -d '' f; do
     [ -r "$f" ] && { [ ! -d "$f" ] || { [ -w "$f" ] && [ -x "$f" ]; }; } ||
       { _dda_no "$(dd_safe "$f") cannot be read, or not be removed"; return 1; }
@@ -400,7 +391,7 @@ _dda_in() { # <folder> <find arguments...>: in a process of its own
   exec find . "$@"
 }
 
-_dda_sum1() { "${DDA_SUM[@]}" <"$1"; }
+_dda_sum1() { exec "${DDA_SUM[@]}" <"$1"; } # exec: an interrupt ends the tool, not a shell around it
 
 # _dda_list <entry> <out>: <out>.sums (checksum and path of every file, sorted) and <out>.dirs. 1 when either is not
 # complete: two lists that are empty because something failed must never compare equal.
@@ -503,8 +494,9 @@ _dda_left() { # <path>: what a removal left
   find "$1" 2>/dev/null | head -n 10 | while IFS= read -r f; do printf '  %s\n' "$(dd_safe "$f")" >&2; done
 }
 
-# _dda_start <entry>: what --archive and --fetch ask for first. Sets DDA_T (the project's folder in the archive), DDA_M
-# (this machine) and DDA_INDEX (the local INDEX.md).
+# _dda_start <entry>: what --archive and --fetch ask for first. Sets DDA_M (this machine), DDA_INDEX (the local
+# INDEX.md) and what its row says, and holds the lock of the data folder. _dda_connect sets DDA_T, the project's folder in
+# the archive.
 _dda_start() {
   DDA_INDEX=$DD_REAL/INDEX.md
   _dda_name "$1" || { _dda_no "name one file or folder at the top of the data folder (not INDEX.md, not tmp)"; return 1; }
@@ -514,7 +506,8 @@ _dda_start() {
   DDA_M=$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '-')
   [ -n "$DDA_M" ] || { _dda_no "this machine has no name"; return 1; }
   DDA_WHO=$({ uname -s; readlink /proc/self/ns/pid; cat /etc/machine-id; } 2>/dev/null | cksum)
-  DDA_WHO=${DDA_WHO%% *} DDA_ME="$DDA_M process $$ ${DDA_WHO%% *}"
+  DDA_WHO=${DDA_WHO%% *}
+  DDA_ME="$DDA_M process $$ $DDA_WHO"
   DDA_LOCK=$DD_REAL/.archiving
   _dda_lock "$DDA_LOCK" || return 1
   export DDA_N=$1 DDA_M
@@ -550,7 +543,7 @@ _dda_move() {
     { _dda_no "the archive's INDEX.md cannot be written, or has no table with the column machine: $(dd_safe "$DDA_T")"; return 1; }
   _dda_room "$DDA_SRC" "$DDA_PART" "${DDA_FINAL%/*}" || return 1
   _dda_note "$DDA_SRC" "$DDA_WORK/note" || { _dda_no "it cannot be read"; return 1; }
-  if [ $DDA_OP = add ]; then _dda_probe "$DDA_ALOCK"; else _dda_probe "$DDA_LOCK"; fi || { _dda_no "no scratch file"; return 1; }
+  _dda_probe "${DDA_FINAL%/*}/.archiving" || { _dda_no "no scratch file"; return 1; }
   DDA_SAY="the original is untouched; what was copied stays in $(dd_safe "$DDA_PART")"
   printf 'copying %s\n' "$(_dd_human "$DDA_KB")"
   _dda_copy "$DDA_SRC" "$DDA_PART" || return 1
@@ -566,7 +559,7 @@ _dda_move() {
   # everything on disk; then once more all checks, directly before the original goes: the steps above can take long
   _dda_flush && _dda_is set "$DDA_INDEX" && _dda_is $DDA_OP "$DDA_T/INDEX.md" && _dda_sure || { _dda_undo "$DDA_NOT"; return 1; }
   DDA_MOVED= DDA_SAY="a complete copy is at $(dd_safe "$DDA_FINAL") and counts; the original may be partly removed"
-  _dda_remove "${DDA_SRC%/*}" "$DDA_N" && return 0
+  _dda_remove "${DDA_SRC%/*}" "$DDA_N" && { DDA_SAY='the move is complete'; return 0; }
   _dda_no "not all of the original could be removed. The complete copy at $(dd_safe "$DDA_FINAL") counts. Left:"
   _dda_left "$DDA_SRC"
   return 1
@@ -643,13 +636,13 @@ _dda_free_name() { # <name> <its place in the archive>: nothing there has it, in
   _dd_there "$DDA_T/INDEX.md" || return 0
   [ -f "$DDA_T/INDEX.md" ] && [ ! -L "$DDA_T/INDEX.md" ] && rows=$(dd_rows "$DDA_T/INDEX.md") ||
     { _dda_no "the archive's INDEX.md cannot be read"; return 1; }
-  shopt -s nocasematch
-  while IFS= read -r n; do
-    [[ ${n%%$'\t'*} != "$1" ]] || { shopt -u nocasematch; _dda_no "the archive's index has a row $(dd_safe "$1") already, without an entry. The entry here counts; if a run broke off, remove that row"; return 1; }
-  done <<EOF
+  ( shopt -s nocasematch
+    while IFS= read -r n; do
+      [[ ${n%%$'\t'*} != "$1" ]] || { _dda_no "the archive's index has a row $(dd_safe "$1") already, without an entry. The entry here counts; if a run broke off, remove that row"; exit 1; }
+    done <<EOF
 $rows
 EOF
-  shopt -u nocasematch
+  )
 }
 
 _dda_fetch() {
@@ -664,7 +657,7 @@ _dda_fetch() {
   [ -f "$DDA_T/INDEX.md" ] && [ ! -L "$DDA_T/INDEX.md" ] && _dda_row "$DDA_T/INDEX.md" ||
     { _dda_no "the archive's INDEX.md has no single row for it; it can be read at $(dd_safe "$DDA_SRC")"; return 1; }
   [ "$DDA_R_M" = "$DDA_M" ] ||
-    { _dda_no "it was archived by $(dd_safe "${DDA_R_M:-an unknown machine}"), only that machine brings it back; it can be read at $(dd_safe "$DDA_SRC")"; return 1; }
+    { _dda_no "it was archived by $(dd_safe "${DDA_R_M:-an unknown machine}"), only that machine brings it back; it can be read at $(dd_safe "$DDA_SRC"). Was this machine renamed: write $DDA_M into the cell machine of its row in $(dd_safe "$DDA_T/INDEX.md")"; return 1; }
   DDA_WHY=$DDA_R_WHY DDA_UNTIL=$DDA_R_UNTIL
   ! _dda_taken "$DD_REAL" "$name" || { _dda_no "something named $(dd_safe "$name") is here already; nothing is overwritten. The archive's copy counts. If a run broke off: compare the two, then remove the one here"; return 1; }
   _dda_fit "$DDA_SRC" || return 1

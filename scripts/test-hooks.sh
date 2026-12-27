@@ -16004,7 +16004,8 @@ expect "data: clean: rows marked archive change nothing: outside tmp/ and a list
 # The suite has one drive, so `df` is a stand-in that puts everything under $DA/nas on a second one. cp, mv, rm and the
 # checksum tool are replaced, one at a time, by stand-ins that break at one step.
 AR="$DA/arc"; NAS="$DA/nas"; ARW="$NAS/Widget"
-mkdir -p "$AR/df" "$AR/brk"
+mkdir -p "$AR/df" "$AR/brk" "$NAS"
+ar_nasreal=$(cd "$NAS" && pwd -P)/Widget
 printf '#!/bin/sh\nfor a; do p=$a; done\ncase $p in "%s"*) d=//nas/share f=$(cat "%s") ;; *) d=/dev/sda1 f=524288000 ;; esac\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n%%s 1048576000 1 %%s 50%%%% /x\\n" "$d" "$f"\n' \
   "$NAS" "$AR/free" > "$AR/df/df"; chmod +x "$AR/df/df"
 ar() { DA_PATH="$AR/brk:$AR/df:$PATH" da "$@"; }
@@ -16160,6 +16161,19 @@ arc_reset; mkdir -p "$ARW"; printf '| what | why it is kept | keep until | machi
 arc_refused "the archive's index has a row of that name" "index has a row"
 arc_reset; echo 3 > "$AR/free"; arc_refused "not enough space" 'not enough space'
 
+arc_reset; printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 1048576000 1 524288000 50%%%% /x\\n"\n' > "$AR/brk/df"; chmod +x "$AR/brk/df"
+arc_refused "the drive is not mounted, only its marker is there" 'same drive'
+for v in 'no table:just text' 'no column machine:| what | why it is kept | keep until |'; do
+  arc_reset; mkdir -p "$ARW"; printf '%s\n' "${v#*:}" > "$ARW/INDEX.md"; ar --archive set
+  expect "data: archive refused: the archive's index has ${v%%:*}: said before anything is copied" "1 yes no safe no ${v#*:}" \
+    "$DA_RC $(da_has "$ar_nasreal") $(da_has 'copying ') $(arc_safe set) $(arc_part) $(cat "$ARW/INDEX.md")"
+done
+arc_reset; arc_break awk 'case " $* " in *" mode=set "*) : > "$fired"; "$real" "$@" | sed s/2999-01-01/2998-01-01/; exit ;; esac; exec "$real" "$@"'
+arc_refused "the edit of INDEX.md would change another row" 'cannot be marked'
+expect "data: archive: an edit that changes another row: INDEX.md as it was" "fired same" "$(arc_fired) $(cmp -s "$AR/index0" "$DA_D/INDEX.md" && echo same)"
+arc_reset; arc_break awk 'case " $* " in *" mode=set "*) : > "$fired"; for a; do f=$a; done; exec cat "$f" ;; esac; exec "$real" "$@"'
+arc_refused "the edit of INDEX.md would change nothing" 'cannot be marked'
+
 # a set data folder and a project without a name: there is no folder in the archive for it
 arc_reset; mkdir -p "$AR/noname/p" "$AR/noname/data"; git -C "$AR/noname/p" init -q
 git -C "$AR/noname/p" remote add origin "https://example.invalid/x/.."
@@ -16210,7 +16224,6 @@ arc_reset; mkdir -p "$ARW/.part-$ar_box-x-set"; echo theirs > "$ARW/.part-$ar_bo
 expect "data: a part of the machine '$ar_box-x' is not taken for one of this machine" "0 theirs" "$DA_RC $(cat "$ARW/.part-$ar_box-x-set/a")"
 
 # the copy between the comparison and the removal
-ar_nasreal=$(cd "$NAS" && pwd -P)/Widget
 for v in set one; do
   arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*' $ar_nasreal/$v ') : > \"\$fired\"; if [ $v = set ]; then mkdir '$ARW/set'; echo theirs > '$ARW/set/f'; else echo theirs > '$ARW/one'; fi ;; esac; exec \"\$real\" \"\$@\""
   ar --archive $v
@@ -16241,6 +16254,11 @@ arc_refused "the copy stays different: it gives up and names the file" './a'
 expect "data: break: a broken copy: fired, never renamed" "fired no" "$(arc_fired) $(da_there "$ARW/set")"
 arc_reset; mkdir -p "$ARW/.part-$ar_box+set"; printf 'x' > "$ARW/.part-$ar_box+set/stray"
 arc_refused "an old part holds a file the original has not: named" 'stray'
+arc_reset; mkdir -p "$ARW/.part-$ar_box+set/stray"; arc_refused "an old part holds a folder the original has not" 'folders differ'
+arc_reset; arc_break sha256sum ': > "$fired"; [ $# = 0 ] && set -- -; for a; do echo "no checksum today"; done'
+arc_refused "the checksum tool prints one line per file, but no checksums: two equal lists prove nothing" 'cannot all be read or summed'
+ar --archive one
+expect "data: archive refused: lines without checksums, one single file" "1 safe yes" "$DA_RC $(arc_safe one) $(da_there "$DA_D/one")"
 arc_reset; arc_break sha256sum ': > "$fired"; exit 1'
 arc_refused "the checksum tool fails" 'cannot all be read or summed'
 arc_reset; arc_break sha256sum ': > "$fired"; cat >/dev/null 2>&1 </dev/null; exit 0'
@@ -16375,6 +16393,21 @@ for ar_sig in TERM HUP; do
   [ "$ar_gone" = yes ] || kill "$ar_cp" 2>/dev/null
 done
 
+arc_reset; arc_break sha256sum 'echo $$ > "$fired"; exec sleep 30'; arc_bg --archive one; arc_wait "$AR/fired"
+kill -TERM "$ar_pid"; wait "$ar_pid"; ar_rc=$?; ar_cp=$(cat "$AR/fired"); ar_gone=no
+for i in $(seq 20); do kill -0 "$ar_cp" 2>/dev/null || { ar_gone=yes; break; }; sleep 0.1; done
+expect "data: break: TERM while a single file is summed: the checksum tool ends too" "130 safe yes" "$ar_rc $(arc_safe one) $ar_gone"
+[ "$ar_gone" = yes ] || kill "$ar_cp" 2>/dev/null
+
+# a mktemp that names a folder of somebody else: not used, and above all not removed
+arc_reset; mkdir -p "$AR/theirs"; echo x > "$AR/theirs/f"; arc_break mktemp "echo '$AR/theirs'"
+arc_refused "mktemp names another folder" 'no scratch folder'
+ar; expect "data: report: mktemp names another folder: not measured, and the folder stays" "yes x" "$(da_has 'no scratch folder') $(cat "$AR/theirs/f")"
+
+# messages with a way out
+arc_reset; mkdir -p "$NAS/other"; ar --archive-to "$NAS/other"
+expect "data: place refused: the message names the file to remove when the first place was wrong" "1 yes" "$DA_RC $(da_has "nothing archived there yet: remove $DA_H/cct-data/archive-place")"
+
 # back
 arc_there() { arc_reset; ar --archive set; ar --archive one; cp "$DA_D/INDEX.md" "$AR/index1"; }
 fetch_refused() { # <name of the row> <text of the message>: exit 1, the archive's copy as it was and still indexed
@@ -16392,7 +16425,8 @@ ar --fetch set
 expect "data: fetch refused: the row does not say archive" "1 yes" "$DA_RC $(da_has 'does not say')"
 arc_there; printf '#!/bin/sh\necho other-box\n' > "$AR/brk/uname"; chmod +x "$AR/brk/uname"
 fetch_refused "another machine archived it: who, and where to read it" "$(cd "$NAS" && pwd -P)/Widget/set"
-expect "data: fetch: the other machine's message names the archiver" yes "$(da_has 'only that machine')"
+expect "data: fetch: the other machine's message names the archiver" yes "$(da_has 'only that machine' | grep yes)"
+expect "data: fetch: and which cell to change when this machine was renamed" yes "$(da_has "write other-box into the cell machine of its row in $ar_nasreal/INDEX.md")"
 arc_there; mkdir "$DA_D/Set"; fetch_refused "something of that name is here, in another letter case" 'is here already'
 arc_there; mv "$NAS/.cct-archive" "$AR/marker"; ar --fetch set
 expect "data: fetch refused: not connected" "1 yes yes" "$DA_RC $(da_has 'not connected') $(arc_eq set "$ARW/set" && echo yes)"
@@ -16472,6 +16506,14 @@ expect "data: report: rows inside an archived folder are archived too, their dat
 mv "$NAS/.cct-archive" "$AR/marker"; ar
 expect "data: report: rows inside an archived folder, not connected: not missing" "settle/x; set;set/a;set/sub dir/no;" \
   "$(da_sec 'in INDEX.md, but missing') $(da_sec 'in the archive, which is not connected')"
+
+# the report names unfinished copies there too, and leaves the lock out of the largest entries
+arc_reset; ar; expect "data: report: nothing unfinished in the archive: no such section" "" "$(da_sec 'unfinished copies')"
+mkdir -p "$ARW/.part-pc+x" "$DA_D/.archiving"; dd if=/dev/zero of="$DA_D/.archiving/holder" bs=1024 count=64 2>/dev/null; ar
+expect "data: report: an unfinished copy in the archive is named, also with nothing archived" "$ar_nasreal/.part-pc+x;" "$(da_sec 'unfinished copies')"
+expect "data: report: the lock is not among the largest entries" no "$(da_has '  .archiving')"
+mv "$NAS/.cct-archive" "$AR/marker"; ar
+expect "data: report: not connected: its unfinished copies are not looked for" "" "$(da_sec 'unfinished copies')"
 
 # A target that refuses times or rights: cp -p writes the data, then says no. cp -u alone would trust a newer half file.
 arc_norights() { # <text of the target's path>
