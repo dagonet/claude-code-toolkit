@@ -5949,7 +5949,6 @@ C91_CAPS='
 2 agents/coder.md
 4 docs/getting-started.md
 6 docs/plugin-migration-windows.md
-1 docs/setup.md
 11 docs/templates.md
 6 mcp-servers/HOWTO.md
 4 plugins/cct-jev/skills/jev/SKILL.md

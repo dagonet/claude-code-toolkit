@@ -1,207 +1,91 @@
+# Set up a project
+
 [Back to README](../README.md)
 
-# Setup Walkthrough
+How to run `setup-project` for a project. First: [what you need](getting-started.md) and [which variant fits](templates.md#pick-a-variant).
 
-Detailed instructions for running `setup-project.{sh,ps1}` against a target project. For prerequisites and adoption tiers see [`getting-started.md`](getting-started.md). For per-variant flag details see [`templates.md`](templates.md). For MCP server installation see [`../mcp-servers/HOWTO.md`](../mcp-servers/HOWTO.md).
-
-## Quick Start
-
-Clone this repo, then run the setup script from your **target project directory** (or pass `--target-path` / `-TargetPath`).
-
-The script copies all template files, replaces `{{PLACEHOLDERS}}` with your values, creates or merges `.gitignore`, generates `.claude/template-manifest.json`, and reports any remaining placeholders to fill manually.
-
-### Per-variant examples
-
-The Linux/macOS and Windows commands are equivalent — pick the one for your shell.
-
-#### `general` — any language
-
-**Bash (Linux / macOS / Git Bash):**
-```bash
-~/repos/claude-code-toolkit/setup-project.sh --variant general \
-  --project-name "MyProject" \
-  --repo-url "https://github.com/user/myproject"
+```mermaid
+flowchart LR
+  C["Clone the toolkit"] --> D["Run setup<br/>with --dry-run"]
+  D --> R["Run it for real"]
+  R --> F["Fill what is<br/>still open"]
+  F --> V["Check:<br/>cct-gate"]
 ```
 
-**PowerShell (Windows):**
-```powershell
-C:\repos\claude-code-toolkit\setup-project.ps1 -Variant general `
-  -ProjectName "MyProject" `
-  -RepoUrl "https://github.com/user/myproject"
-```
+## Run it
 
-#### `dotnet` — C#/.NET
+Go to your project folder, or name it with `--target-path`. The scripts for Bash and PowerShell do the same.
 
-**Bash:**
-```bash
-~/repos/claude-code-toolkit/setup-project.sh --variant dotnet \
-  --project-name "MyApi" \
-  --solution-file "MyApi.sln" \
-  --repo-url "https://github.com/user/myapi"
-```
+**Bash (Linux, macOS, Git Bash):**
 
-**PowerShell:**
-```powershell
-C:\repos\claude-code-toolkit\setup-project.ps1 -Variant dotnet `
-  -ProjectName "MyApi" `
-  -SolutionFile "MyApi.sln" `
-  -RepoUrl "https://github.com/user/myapi"
-```
-
-#### `dotnet-maui` — .NET MAUI desktop
-
-**Bash:**
-```bash
-~/repos/claude-code-toolkit/setup-project.sh --variant dotnet-maui \
-  --project-name "MyApp" \
-  --solution-file "MyApp.sln" \
-  --repo-url "https://github.com/user/myapp" \
-  --db-path "$HOME/.local/share/MyApp" \
-  --db-filename "myapp.db"
-```
-
-**PowerShell:**
-```powershell
-C:\repos\claude-code-toolkit\setup-project.ps1 -Variant dotnet-maui `
-  -ProjectName "MyApp" `
-  -SolutionFile "MyApp.sln" `
-  -RepoUrl "https://github.com/user/myapp" `
-  -DbPath "C:\Users\Me\AppData\Local\MyApp\Data" `
-  -DbFilename "myapp.db"
-```
-
-#### `rust-tauri` — Rust + Tauri v2 desktop
-
-**Bash:**
-```bash
-~/repos/claude-code-toolkit/setup-project.sh --variant rust-tauri \
-  --project-name "MyApp" \
-  --repo-url "https://github.com/user/myapp"
-```
-
-**PowerShell:**
-```powershell
-C:\repos\claude-code-toolkit\setup-project.ps1 -Variant rust-tauri `
-  -ProjectName "MyApp" `
-  -RepoUrl "https://github.com/user/myapp"
-```
-
-#### `java` — Java (Maven or Gradle)
-
-**Bash:**
-```bash
-~/repos/claude-code-toolkit/setup-project.sh --variant java \
-  --project-name "MyService" \
-  --build-tool gradle \
-  --java-version 21 \
-  --repo-url "https://github.com/user/myservice"
-```
-
-**PowerShell:**
-```powershell
-C:\repos\claude-code-toolkit\setup-project.ps1 -Variant java `
-  -ProjectName "MyService" `
-  -BuildTool gradle `
-  -JavaVersion 21 `
-  -RepoUrl "https://github.com/user/myservice"
-```
-
-#### `python` — Python 3.11+
-
-**Bash:**
 ```bash
 ~/repos/claude-code-toolkit/setup-project.sh --variant python \
   --project-name "MyApp" \
-  --package-manager poetry \
-  --python-version 3.12 \
-  --repo-url "https://github.com/user/myapp"
+  --repo-url "https://github.com/user/myapp" \
+  --package-manager poetry --python-version 3.12 \
+  --dry-run
 ```
 
-**PowerShell:**
+**PowerShell (Windows):**
+
 ```powershell
 C:\repos\claude-code-toolkit\setup-project.ps1 -Variant python `
   -ProjectName "MyApp" `
-  -PackageManager poetry `
-  -PythonVersion 3.12 `
-  -RepoUrl "https://github.com/user/myapp"
+  -RepoUrl "https://github.com/user/myapp" `
+  -PackageManager poetry -PythonVersion 3.12 `
+  -DryRun
 ```
 
-### Targeting a different directory
+Look at the preview, then run it without `--dry-run`. If Bash says "permission denied": `chmod +x setup-project.sh`.
 
-If you are not already inside the target project directory, pass `--target-path` (Bash) or `-TargetPath` (PowerShell):
+### What to add per variant
 
-**Bash:**
-```bash
-~/repos/claude-code-toolkit/setup-project.sh --variant general \
-  --project-name "MyProject" \
-  --target-path ~/projects/MyProject
-```
-
-**PowerShell:**
-```powershell
-.\setup-project.ps1 -Variant general -ProjectName "MyProject" -TargetPath "C:\repos\MyProject"
-```
-
-### Useful flags
-
-Bash flags use `--kebab-case`; PowerShell uses `-PascalCase`. Both scripts accept the same set:
-
-| Bash flag | PowerShell flag | Purpose |
+| Variant | Flags | Without them |
 |---|---|---|
-| `--dry-run` | `-DryRun` | Preview which files would be copied, which placeholders would be replaced, and — computed over the rendered content, so identical to the real run — which placeholders would remain unfilled. Writes nothing. |
-| `--build-cmd` / `--test-cmd` / `--format-cmd` / `--lint-cmd` / `--gate-cmd` | `-BuildCmd` / `-TestCmd` / `-FormatCmd` / `-LintCmd` / `-GateCmd` | Fill the command placeholders on **any** variant. An explicit flag always wins over the value a variant derives from `--build-tool` / `--package-manager` / `--solution-file`. `general` derives nothing, so these are the only way to fill them. |
-| `--default-branch <name>` | `-DefaultBranch <name>` | The repo's trunk. Rewrites the `**Protected branches**:` line in `PROJECT_CONTEXT.md` when `main master` would not cover it. Must be a plain ref name. Defaults to the target repo's current branch, else `main`. |
-| `--wrap-existing-claude-md` | `-WrapExistingClaudeMd` | When the target already has a `CLAUDE.md`, write the template and move the existing file's full content into `.claude/project-instructions.md` instead of skipping (`CLAUDE.md` has no `PROJECT-CUSTOM` region). An existing `.claude/project-instructions.md` is never overwritten or merged into; in that case nothing is moved and the old `CLAUDE.md` is overwritten by the template. |
-| `--force` | `-Force` | Overwrite existing files in the target directory (default: skip existing). |
-| `--mcp-dev-servers-path <path>` | `-McpDevServersPath <path>` | Ignored since v6.1 (setup prints a warning): the .NET and Rust servers are the `dotnet-tools` / `rust-tools` plugins, which setup enables for the clone when they are installed. |
-| `--sqlite-db-path <path>` | `-SqliteDbPath <path>` | Optional; generates a project-level `sqlite` MCP entry for any variant. |
+| `general` | `--build-cmd`, `--test-cmd`, `--gate-cmd` | the commands stay open |
+| `dotnet` | `--solution-file MyApi.sln` | the commands stay open |
+| `dotnet-maui` | `--solution-file MyApp.sln`, with a database `--db-path <folder>` and `--db-filename <file>` | the same |
+| `rust-tauri` | none needed | |
+| `java` | `--build-tool gradle`, `--java-version 21` | Maven, 21 |
+| `python` | `--package-manager poetry` or `uv`, `--python-version 3.12` | pip, 3.12 |
 
-See [`templates.md`](templates.md#project-level-mcp-matrix) for the per-variant project-level MCP matrix.
+### What it does
 
-### Make the bash script executable (first time only)
+1. It copies the files of the variant and puts your values in.
+2. It creates `.gitignore`, or merges it into yours.
+3. It installs the `pre-push` hook, switches on `dotnet-tools` or `rust-tools` for this clone if you have them, and, where the variant needs one, writes `.mcp.json`.
+4. It writes `.claude/template-manifest.json`.
+5. It names what you still have to fill in.
 
-```bash
-chmod +x ~/repos/claude-code-toolkit/setup-project.sh
-```
+Files that already exist stay as they are, unless you say `--force`.
 
-## Manual Setup
+## Flags
 
-Manual setup is unsupported. The project-enforcement hooks stay inert until `.claude/template-manifest.json` exists, and only `setup-project.sh` / `setup-project.ps1` and a `/cct:sync-template` finalize write it. Use the setup script.
+PowerShell writes the same names as `-PascalCase`: `--dry-run` is `-DryRun`.
 
-## Platform Notes
+| Flag | Purpose |
+|---|---|
+| `--dry-run` | shows what would be copied and what would stay open. Writes nothing |
+| `--target-path <folder>` | the project, when you are not in it |
+| `--build-cmd`, `--test-cmd`, `--format-cmd`, `--lint-cmd`, `--gate-cmd` | set a command, for every variant. They win over what the variant derives |
+| `--default-branch <name>` | the trunk, when it is neither `main` nor `master`. Without it: the current branch of the project |
+| `--wrap-existing-claude-md` | moves your `CLAUDE.md` into `.claude/project-instructions.md` and writes the one of the template |
+| `--force` | overwrites existing files |
+| `--sqlite-db-path <path>` | adds an MCP server for this database |
+| `--tech-stack`, `--log-path`, `--worktree-base`, `--maui-project`, `--test-project` | fill the [placeholder](templates.md#placeholder-reference) of that name |
 
-### Windows
+**Careful with `--wrap-existing-claude-md`:** if `.claude/project-instructions.md` exists already, nothing is moved and your old `CLAUDE.md` is overwritten. Save it first.
 
-- **PowerShell 5.1+** is pre-installed on Windows 10 and 11. The setup script is compatible with both Windows PowerShell 5.1 and PowerShell 7+.
-- **Path separators**: MCP server configurations (`~\.claude.json` for user scope, `<project>\.mcp.json` for project scope) typically use backslashes for Windows paths. Most other contexts (Git, Claude Code, Bash) accept forward slashes on Windows without issues.
-- **Windows-MCP** is auto-configured for `dotnet-maui` and `rust-tauri` variants via `uvx windows-mcp` (project-level). Used by the `cct:tester` agent for desktop UI smoke tests.
+## Notes per platform
 
-### Linux / macOS
+- **Windows:** PowerShell 5.1 or 7. Paths of MCP servers usually have backslashes, all others may have forward slashes.
+- **Linux and macOS:** the `windows-mcp` entry of `dotnet-maui` and `rust-tauri` does not start there and does no harm. For tests in a browser use the Playwright plugin.
+- **.NET MAUI** builds desktop apps for Windows. On Linux or macOS the variant helps with structure and logic, not with tests of the interface.
 
-- **Windows-MCP** is not available — the generated `.mcp.json` entry will fail to load but will not break anything else. For browser-based testing, use the **Playwright MCP plugin** instead.
-- **Docker paths** in SQLite MCP config use Unix-style mount paths:
-  ```json
-  { "args": ["-v", "/home/user/data:/data:ro"] }
-  ```
-- **.NET MAUI** desktop apps target Windows only. The `dotnet-maui` template can still be used on Linux/macOS for project structure, build configuration, and backend logic, but desktop testing features (FlaUI, Windows-MCP automation) will not work.
-- **SHA-256 checksums**: the bash setup script auto-detects `sha256sum` (Linux) or `shasum -a 256` (macOS).
+## By hand?
 
-### MCP server paths
+Not supported. Most hooks do nothing without `.claude/template-manifest.json`, and only the setup script and `/cct:sync-template` write it.
 
-Python MCP servers run from a venv at `<mcp-dev-servers>/.venv/`. Activation differs per OS:
+## Next
 
-```powershell
-# Windows
-.\.venv\Scripts\Activate.ps1
-```
-
-```bash
-# Linux / macOS
-source .venv/bin/activate
-```
-
-See [`../mcp-servers/HOWTO.md`](../mcp-servers/HOWTO.md) for full registration commands.
-
-## Post-setup
-
-After running the script, verify everything works. See [`verification.md`](verification.md) for the full checklist.
+[Check the new project](verification.md#check-a-new-project).
