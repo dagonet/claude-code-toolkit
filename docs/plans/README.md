@@ -3,8 +3,8 @@
 Designs, build plans and measurements of this repository. Each file is a dated record of what was decided, not a description of today: that is in [`docs/architecture.md`](../architecture.md).
 
 - **File names:** `<date>-<topic>-design.md` says what and why, `<date>-<topic>-plan.md` says how it is built. `measurements/` holds numbers that a design relies on.
-- **What stays here:** plans of the current work, and older ones that a script, a document or the CHANGELOG still names.
-- **What left:** in v7.6.0, 27 older plans that nothing outside this folder referred to. Git keeps them.
+- **What stays here:** plans of the current work, and older ones that code or a document still refers to, by name or by version.
+- **What left:** in v7.6.0, 46 older plans that nothing refers to, except perhaps the CHANGELOG. Git keeps them.
 
 ## Read a removed plan
 
