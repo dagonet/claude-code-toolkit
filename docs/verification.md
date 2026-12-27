@@ -10,7 +10,7 @@ After applying a template, walk through this checklist to confirm everything is 
 
 2. **Verify CLAUDE.md is auto-loaded** — project context should be visible in the session
 
-3. **Verify PO session initialization runs** — the bootstrap sequence reads `AGENT_TEAM.md` and `PROJECT_CONTEXT.md`, then presents current state
+3. **Verify PO session initialization runs** — the bootstrap reads `PROJECT_CONTEXT.md` and `PROJECT_STATE.md`, then presents the current state (`AGENT_TEAM.md` is read on demand)
 
 4. **Verify the cct plugin is active** — `/plugin` lists `cct@dagonet` enabled and the agents appear as `cct:<name>`. Without it, every tool call in the project is refused with `BLOCKED: the cct plugin is not active in this session. ...` (the plugin-off guard); install it and restart the session
 
@@ -99,18 +99,16 @@ Three scripts run from the toolkit root. All three are safe to run at any time a
 | Command, run while the checkout is on a protected branch | Verdict |
 |---|---|
 | `git merge --abort` / `--continue` / `--quit` | **allowed, always** — they land nothing new, and a conflicted merge on `main` is exactly the state you must be able to leave |
-| `git merge --ff-only <upstream>`, a pure catch-up | **allowed** when the ref named is the branch's own configured upstream *and* HEAD is already an ancestor of it |
-| the same with `--no-ff` or `--squash` | gated — both produce a result the upstream does not have |
-| `git merge <anything else>` | gated |
-| **`git pull --ff-only`, no remote and no refspec** | **allowed — the safe catch-up form**, and the one to reach for |
-| `git pull` (bare), `--rebase`, or any form naming a remote or refspec | gated |
-| `gh pr merge`, the GitHub merge tools | gated |
-| any of the gated forms preceded, in the same command, by a checkout of a protected branch (`git checkout main && git merge feature/x`) | **refused** — see below |
-| the same preceded by a checkout of an unprotected branch, or with the gated clause first (`gh pr merge …; git checkout main; git pull --ff-only`) | allowed |
+| `git merge <anything else>`, also `--ff-only` | gated |
+| **`git pull --ff-only`**, alone or as `git pull --ff-only origin <this branch>` | **allowed: the safe way to catch up** |
+| any other `git pull` | gated |
+| `gh pr merge`, the GitHub merge tools | refused, also with a passed gate |
+| a gated form after a checkout of a protected branch, in one command | **refused**, see below |
+| a gated form after a checkout of an unprotected branch, or before the checkout | allowed |
 
-The rule for `merge` is **provenance, not ancestry**: gate unless the operation merely makes the local protected branch match its own configured upstream. An ancestry rule would gate the most common protected-branch operation there is, since right after a PR merge local `main` is one commit *behind* `origin/main`.
-
-**The stated limit, and why `pull` is gated by form rather than by content:** every decision is taken **before any fetch**, so the content of a remote ref is unknown to the hook. A remote-tracking ref that is merely *stale* answers "adds nothing" confidently and wrongly about an object that is not the one the pull will land, `ls-remote` costs ~1.4 s per hook call and fails offline. Only the refspec-free `--ff-only` form is provably safe before the fetch — refspec-free means the target is the configured upstream by construction, and `--ff-only` means git itself refuses a non-fast-forward.
+- **Why `merge --ff-only` is gated:** it trusts a local reference that anybody can move. `git pull --ff-only` fetches first.
+- **Why other pulls are gated:** the check runs before any fetch, so it cannot know what they bring.
+- **The full contract** is at the top of `hooks/gate-before-merge.sh`.
 
 **A guard must not read a premise the command it gates can change.** Both git gates resolve the branch with `git branch --show-current`, and both are **PreToolUse** hooks — they run *before* the command. So `git checkout main && git merge feature/x` was evaluated on the feature branch and let an entire unreviewed branch onto `main`; `git checkout main && git push` did the same to `no-push-main.sh`'s no-refspec path. `gate-before-merge.sh` did not merely skip: it fell through to the artifact comparison and ran it under the feature-branch premise, so a fresh artifact made it **pass** — a green receipt for a merge it never checked. A skipped guard leaves no evidence; that one leaves a positive one.
 
@@ -309,7 +307,7 @@ Type `/cct:merges status` in the project. It names the project and says whether 
 
 ## Codex (v7.3.0)
 
-The guards also run under OpenAI Codex. Two rows join the Hooks table in `docs/architecture.md`:
+The guards also run under OpenAI Codex. Two parts belong to it:
 
 - **`hooks/codex-context.sh`** (SessionStart) prints `CLAUDE.md`, `.claude/project-instructions.md` and the unscoped `.claude/rules/*.md` as session context, only when the payload is Codex's. Silent under Claude, never blocks.
 - **The Codex launcher** (`hooks/codex-launch.py`) is called by the one machine-level `hooks.json` and runs the plugins' own registrations. A tool call that a rule refuses leaves as exit 2 with the reason on stderr.

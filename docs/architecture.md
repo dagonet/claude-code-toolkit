@@ -39,6 +39,7 @@ flowchart LR
 | `AGENT_TEAM.md` | Roles, tiers, merge steps. Read on demand | template |
 | `PROJECT_CONTEXT.md` | Commands, paths, and the keys that hooks read, such as `**Gate**` | project |
 | `PROJECT_STATE.md` | Goal, current step and, in one mode, the backlog | project |
+| `VERIFICATION_PLAYBOOK.md` | How to prove that work is done. Read on demand | project |
 | `.claude/rules/*.md` | Language rules, loaded when a matching file is touched | template |
 | `.claude/rules/project.md` | The project's own rules, always loaded | project |
 | `.claude/settings.json` | Permissions and the plugin-off guard | template |
@@ -46,7 +47,7 @@ flowchart LR
 
 "Template" files are updated by a sync, "project" files are filled once and then left alone. The exact list is `templates/ownership.json`; how a sync works is in [`template-sync.md`](template-sync.md).
 
-`AGENT_TEAM.md` and `.claude/settings.json` are byte-identical in all six variants. The [variants](templates.md) differ in `CLAUDE.md`, `PROJECT_CONTEXT.md` and the language rules.
+`AGENT_TEAM.md` and `.claude/settings.json` are byte-identical in all six variants. The [variants](templates.md) differ in `CLAUDE.md`, `PROJECT_CONTEXT.md`, the language rules, formatter files and `gitignore`.
 
 ## The plugins
 
@@ -106,7 +107,7 @@ flowchart LR
 | `enforce-delegation`, `read-size-gate`, `agent-budget-warn` | warns and lets the call pass |
 | All others | lets the call pass silently |
 
-Where a hook acts and what a missing script does is set in `hooks/lib/hook-class.sh`, one file per plugin. If the dispatcher itself is missing, every shell command is refused.
+Where a hook acts and what a missing script does is set in `hooks/lib/hook-class.sh`, one file per plugin. If the plugin's files are missing, shell commands, reads, edits and the guarded GitHub tools are refused.
 
 A sound hook judges the arguments of the call, not a state that the call can change first. `git checkout main && git push` is why: before the call the branch is still another one. More in [`verification.md`](verification.md).
 
@@ -114,6 +115,7 @@ A sound hook judges the arguments of the call, not a state that the call can cha
 
 - **`.claude/git-guard-off`** in the current folder opens the git guards and `deny-hang-shapes` for one repair. It never opens the merge of a pull request, and `git-pre-push` ignores it. Delete it afterwards.
 - **`.claude/delegation-off`** lets the main session edit and build.
+- **`.claude/liveness-off`** switches off the tool-call budget of agents (`cct-guards`).
 
 ## Hooks
 
@@ -127,7 +129,7 @@ One row per hook. The comment at the top of each script has the details; the scr
 | shell; MCP tools that write files on GitHub | `no-push-main` | Protects `main`, `master` or the branches in `**Protected branches**` | a push or write to them, also when the branch cannot be told |
 | `Read`, Bash | `deny-secret-reads` | Protects secret files | reading `.env` and `.env.*`; examples such as `.env.example` pass |
 | shell; MCP merge tools | `gate-before-merge` | Asks for a passed `**Gate**` on this commit or the same content. A pass holds 60 minutes, or a day when content and tools are unchanged | a merge without it. Without a `**Gate**` line it does nothing |
-| shell; MCP tools that open or merge a pull request | `backlog-item-check` | Ties a pull request to a backlog item; for a merge also asks for the user's consent, a review and the newest trunk | a pull request without an item; a merge that lacks one of them; every merge through `gh` |
+| shell; `mcp__MCP_DOCKER__create_pull_request`; any server's `merge_pull_request` and the auto-merge tools | `backlog-item-check` | Ties a pull request to a backlog item; for a merge also asks for the user's consent, a review and the newest trunk | a pull request without an item; a merge that lacks one of them; every merge through `gh` |
 | shell | `pre-commit-test` | Runs `**Test**` before a commit | a commit with red tests, or over the time limit (540 s, `**Test timeout**`) |
 | Bash | `deny-hang-shapes` | Prevents commands that stall a session | a heredoc into a file, a polling loop, a leading `cd` before two or more commands |
 | editing tools, Bash | `enforce-delegation` | Keeps the main session planning; agents pass | code edits, builds and test runs by the main session |
@@ -239,7 +241,7 @@ The main session acts as product owner. It plans and decides; agents write, test
 
 ## MCP servers
 
-The project settings allow the known MCP servers. A permission for a server that is not there has no effect. The git writes of `git-tools` (commit, push, rebase, reset, revert) are denied, because they would pass by the git guards.
+The project settings allow the known MCP servers, except `python-tools`. A permission for a server that is not there has no effect. The git writes of `git-tools` (commit, push, rebase, reset, revert) are denied, because they would pass by the git guards.
 
 ### MCP Layering
 
