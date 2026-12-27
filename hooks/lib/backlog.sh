@@ -44,14 +44,20 @@ bl_mode() {
   esac
 }
 
+# _bl_origin <top>: the last part of the origin address
+_bl_origin() {
+  local o
+  o=$(git -C "$1" remote get-url origin 2>/dev/null)
+  o=${o%/}
+  o=${o%.git}
+  printf '%s' "${o##*[/:]}"
+}
+
 bl_project() {
   BL_PROJECT=$(_bl_field "$1" 'Backlog project')
   case $BL_PROJECT in
     ''|*'{{'*)   # unset, or a placeholder nobody filled: a wrong name would count zero items
-      BL_PROJECT=$(git -C "$1" remote get-url origin 2>/dev/null)
-      BL_PROJECT=${BL_PROJECT%/}
-      BL_PROJECT=${BL_PROJECT%.git}
-      BL_PROJECT=${BL_PROJECT##*[/:]} ;;
+      BL_PROJECT=$(_bl_origin "$1") ;;
   esac
 }
 

@@ -1,64 +1,50 @@
 #!/usr/bin/env bash
 # data.sh -- a project's data folder, for what is not for the repository (v7.7.0, B-46; design:
-# docs/plans/2026-12-27-data-design.md). Sourced: sets no options, never exits. bin/cct-data is its command.
+# docs/plans/2026-12-27-data-design.md). Sourced: sets no options, exits only when dd_inventory is interrupted.
+# bin/cct-data is its command.
 #
 #   dd_locate <dir>  finds the project of <dir> and its data folder. Sets DD_TOP, DD_DIR (as written) and DD_REAL (links
 #                    resolved; it may not exist). Returns 1 with DD_WHY when the folder may not be used.
-#   dd_rows          one line per row of DD_REAL/INDEX.md, tab-separated: name, keep until
+#   dd_rows          one line per row of DD_REAL/INDEX.md, tab-separated: name, keep until. Returns 1 when it cannot be
+#                    read or holds no table with the columns `what` and `keep until`
 #   dd_report | dd_init | dd_clean | dd_inventory
 #
-# Only dd_clean removes anything, and only entries directly in DD_REAL/tmp.
+# Only dd_clean removes anything, and only entries directly in DD_REAL/tmp that _dd_look lets go. In doubt they stay.
 # File names and index cells are other people's text: they are printed through dd_safe.
 
 _dd_lib=${BASH_SOURCE%/*}
 . "$_dd_lib/backlog.sh"
 
 DD_DAYS=14
+DD_NL='
+'
 
 dd_safe() { printf '%s' "$1" | LC_ALL=C tr '\n\r\t' '   ' | bl_safe; }
 
-# _dd_within <path> <folder>: <folder> is <path> or one of its parents (-ef: links and letter case do not matter).
-_dd_within() {
+_dd_there() { [ -e "$1" ] || [ -L "$1" ]; }
+
+# _dd_up <path> <test...>: the nearest of <path> and its parents that passes `<test...> <folder>`; 1 when none does.
+_dd_up() {
   local p=$1
-  while :; do
-    [ "$p" -ef "$2" ] && return 0
+  shift
+  until "$@" "$p"; do
     case $p in /|'') return 1 ;; esac
     p=${p%/*}
     p=${p:-/}
   done
+  printf '%s' "$p"
 }
 
-# _dd_repo <folder>: it or a parent holds .git, or is a bare repository. No git call: git's refusals (dubious
-# ownership) would read as "no repository".
-_dd_repo() {
-  local p=$1
-  while :; do
-    [ -e "$p/.git" ] && return 0
-    [ -f "$p/HEAD" ] && [ -d "$p/objects" ] && [ -d "$p/refs" ] && return 0
-    case $p in /|'') return 1 ;; esac
-    p=${p%/*}
-    p=${p:-/}
-  done
-}
-
-# _dd_top <dir>: the nearest folder upwards that holds .git, else <dir>.
-_dd_top() {
-  local start p
-  start=$(CDPATH='' cd -P -- "$1" && pwd -P) || return 1
-  p=$start
-  while [ -n "$p" ] && [ "$p" != / ]; do
-    [ -e "$p/.git" ] && { printf '%s' "$p"; return 0; }
-    p=${p%/*}
-  done
-  printf '%s' "$start"
-}
+# _dd_repo <folder>: it holds .git, or is a bare repository. No git call: git's refusals (dubious ownership) would read
+# as "no repository".
+_dd_repo() { [ -e "$1/.git" ] || { [ -f "$1/HEAD" ] && [ -d "$1/objects" ] && [ -d "$1/refs" ]; }; }
 
 _dd_absolute() {
   case $1 in
-    /*) return 0 ;;
-    [A-Za-z]:/*) case ${OSTYPE:-} in msys*|cygwin*) return 0 ;; esac ;;
+    /*) ;;
+    [A-Za-z]:/*) case ${OSTYPE:-} in msys*|cygwin*) ;; *) return 1 ;; esac ;;
+    *) return 1 ;;
   esac
-  return 1
 }
 
 _dd_no() {
@@ -67,17 +53,23 @@ _dd_no() {
 }
 
 dd_locate() {
-  local f home a rest=
+  local f home a n rest=
   DD_WHY= DD_DIR= DD_REAL=
   _dd_absolute "${HOME:-}" && home=$(CDPATH='' cd -P -- "$HOME" 2>/dev/null && pwd -P) || { _dd_no "HOME is not set to a folder"; return 1; }
-  DD_TOP=$(_dd_top "$1") || { _dd_no "the current folder cannot be read"; return 1; }
+  a=$(CDPATH='' cd -P -- "$1" && pwd -P) || { _dd_no "the current folder cannot be read"; return 1; }
+  DD_TOP=$(_dd_up "$a" _dd_repo) || DD_TOP=$a
   f=$(_bl_field "$DD_TOP" 'Data folder')
   case $f in
     ''|*'{{'*)
-      bl_project "$DD_TOP"
-      case $BL_PROJECT in ''|.|..|*/*) BL_PROJECT=${DD_TOP##*/} ;; esac
-      case $BL_PROJECT in ''|.|..) _dd_no "the project has no name; set **Data folder** in PROJECT_CONTEXT.md"; return 1 ;; esac
-      f=$HOME/cct-data/$BL_PROJECT ;;
+      n=$(_bl_origin "$DD_TOP")
+      if [ -z "$n" ]; then # the main checkout, so that every worktree has the same folder
+        n=$(git -C "$DD_TOP" rev-parse --git-common-dir 2>/dev/null)
+        n=${n%/.git}
+        case $n in ''|.|.git) n=$DD_TOP ;; esac
+        n=${n##*/} n=${n%.git}
+      fi
+      case $n in ''|.|..) _dd_no "the project has no name; set **Data folder** in PROJECT_CONTEXT.md"; return 1 ;; esac
+      f=$HOME/cct-data/$n ;;
     '~') f=$HOME ;;
     '~/'*) f=$HOME/${f#??} ;;
   esac
@@ -87,18 +79,21 @@ dd_locate() {
   while [ "$f" != / ] && [ "${f%/}" != "$f" ]; do f=${f%/}; done
   # resolve the part that exists; the rest is appended as written
   a=$f
-  while [ ! -e "$a" ] && [ ! -L "$a" ]; do rest=/${a##*/}$rest; a=${a%/*}; a=${a:-/}; done
+  while ! _dd_there "$a"; do
+    case $a in */*) ;; *) _dd_no "its drive is missing"; return 1 ;; esac
+    rest=/${a##*/}$rest a=${a%/*}
+    a=${a:-/}
+  done
   a=$(CDPATH='' cd -P -- "$a" 2>/dev/null && pwd -P) || { _dd_no "it is not a folder that can be entered"; return 1; }
   DD_REAL=${a%/}$rest
   DD_REAL=${DD_REAL:-/}
-  [ "$DD_REAL" != / ] || { _dd_no "it is /"; return 1; }
-  ! _dd_within "$home" "$DD_REAL" || { _dd_no "it is the home folder or a parent of it"; return 1; }
-  ! _dd_within "$DD_TOP" "$DD_REAL" || { _dd_no "it is the project or a parent of it"; return 1; }
-  ! _dd_repo "$a" || { _dd_no "it is inside a repository"; return 1; }
+  # -ef: links and letter case do not matter
+  ! _dd_up "$home" test "$DD_REAL" -ef >/dev/null || { _dd_no "it is the home folder or a parent of it"; return 1; }
+  ! _dd_up "$DD_TOP" test "$DD_REAL" -ef >/dev/null || { _dd_no "it is the project or a parent of it"; return 1; }
+  ! _dd_up "$a" _dd_repo >/dev/null || { _dd_no "it is inside a repository"; return 1; }
 }
 
 dd_rows() {
-  [ -f "$DD_REAL/INDEX.md" ] || return 0
   LC_ALL=C awk '
     function trim(s) { gsub(/^[ \t`]+|[ \t`]+$/, "", s); return s }
     { sub(/^\357\273\277/, ""); sub(/\r$/, "") }
@@ -108,45 +103,64 @@ dd_rows() {
       rule = 1
       for (i = 1; i <= n; i++) if (c[i] !~ /^[ \t:-]*$/) rule = 0
       if (rule) next
-      if (!seen++) {
-        what = 1; until = 3; head = 0
+      if (!(what && until)) {
         for (i = 1; i <= n; i++) {
           t = tolower(trim(c[i]))
-          if (t == "what") { what = i; head = 1 }
+          if (t == "what") what = i
           if (t == "keep until") until = i
         }
-        if (head) next
+        next
       }
       name = trim(c[what]); sub(/\/+$/, "", name); gsub(/\001/, "|", name)
       if (name != "") printf "%s\t%s\n", name, trim(c[until])
-    }' "$DD_REAL/INDEX.md"
+    }
+    END { exit !(what && until) }' "$DD_REAL/INDEX.md" 2>/dev/null
 }
 
 # _dd_date <text>: YYYY-MM-DD and a day that exists.
 _dd_date() {
-  local y m d max
-  case $1 in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) return 1 ;; esac
-  y=$((10#${1%%-*})) m=${1#*-} d=$((10#${1##*-}))
-  m=$((10#${m%-*}))
-  case $m in
-    1|3|5|7|8|10|12) max=31 ;;
-    4|6|9|11) max=30 ;;
-    2) max=28; { [ $((y % 4)) = 0 ] && [ $((y % 100)) != 0 ]; } || [ $((y % 400)) = 0 ] && max=29 ;;
-    *) return 1 ;;
+  local y=$((10#0${1%%[!0-9]*}))
+  [[ $1 =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]] || return 1
+  case $1 in
+    *-02-3?|*-0[469]-31|*-11-31) return 1 ;;
+    *-02-29) [ $((y % 400)) = 0 ] || { [ $((y % 4)) = 0 ] && [ $((y % 100)) != 0 ]; } ;;
   esac
-  [ "$d" -ge 1 ] && [ "$d" -le "$max" ]
 }
 
-# _dd_old <path>: 0 nothing in it changed for DD_DAYS days, 1 something did, 2 it cannot be read. The date of a folder
-# counts only when it holds no file at all. Links are not followed; a date in the future counts as new.
-_dd_old() {
-  local r min=$((DD_DAYS * 24 * 60 + 1))
-  r=$(find "$1" ! -type d -mmin "-$min" -print 2>/dev/null) || return 2
+# _dd_recent <path>: what in it changed within DD_DAYS days, its content or its status. Links are not followed; a date in
+# the future counts. Fails when a part cannot be read.
+_dd_recent() {
+  local min=$((DD_DAYS * 24 * 60 + 1))
+  find "$1" \( -mmin "-$min" -o -cmin "-$min" \) -print 2>/dev/null
+}
+
+# _dd_look <entry in tmp/>: how it is now; nothing is remembered from an earlier look. Returns 1 when it is not old (or
+# gone meanwhile), else 0 with DD_KEEP: why it stays, or empty when it may go.
+_dd_look() {
+  local r p=$DD_REAL/tmp/${1##*/}
+  DD_KEEP='it cannot be read'
+  r=$(_dd_recent "$1") || { _dd_there "$1"; return; }
   [ -z "$r" ] || return 1
-  r=$(find "$1" ! -type d -print 2>/dev/null) || return 2
+  r=$(find "$1" -name .git -print 2>/dev/null) || { _dd_there "$1"; return; }
+  DD_KEEP='it holds a git repository'
   [ -z "$r" ] || return 0
-  r=$(find "$1" -type d -mmin "-$min" -print 2>/dev/null) || return 2
-  [ -z "$r" ]
+  DD_KEEP='cannot tell what is mounted'
+  r=$(mount 2>/dev/null) && [ -n "$r" ] || return 0
+  DD_KEEP='something is mounted in it' # mount prints ? for a control character in a name
+  case ${r//[[:cntrl:]]/?} in *" on ${p//[[:cntrl:]]/?} "*|*" on ${p//[[:cntrl:]]/?}/"*) return 0 ;; esac
+  DD_KEEP=
+  case ${OSTYPE:-} in linux*) ;; *) return 0 ;; esac # see _dd_unchecked
+  # ls fails for the programs of other users and goes on; at least this one is always there
+  r=$(QUOTING_STYLE=literal ls -l /proc/[0-9]*/cwd 2>/dev/null)$DD_NL
+  case $r in
+    *" -> $p$DD_NL"*|*" -> $p/"*) DD_KEEP='a running program works in it' ;;
+    *' -> /'*) ;;
+    *) DD_KEEP='cannot tell which programs run' ;;
+  esac
+}
+
+_dd_unchecked() {
+  case ${OSTYPE:-} in linux*) ;; *) echo "not checked on this system: whether a running program works in an entry of tmp/" ;; esac
 }
 
 # _dd_section <title> <newline-separated safe lines>
@@ -168,86 +182,92 @@ _dd_missing() {
 
 dd_report() {
   _dd_missing && return 0
-  local kb rows names today name until safe norow= noentry= past= unread= twice= old= at= shopts e nl='
-'
+  local kb rows= name until safe norow= noentry= past= unread= old= kept= at= shopts e nl=$DD_NL today
   kb=$(du -sk -- "$DD_REAL" 2>/dev/null) && at= || at='at least '
   printf 'data folder: %s (%s%s)\n' "$(dd_safe "$DD_DIR")" "$at" "$(_dd_human "${kb%%[!0-9]*}")"
   [ -r "$DD_REAL" ] || { echo "it cannot be read"; return 1; }
-  [ -f "$DD_REAL/INDEX.md" ] || echo "no INDEX.md: cct-data --init writes one"
-  rows=$(dd_rows)
-  names=$(printf '%s\n' "$rows" | cut -f1)
+  if _dd_there "$DD_REAL/INDEX.md"; then
+    rows=$(dd_rows) || { echo "INDEX.md cannot be read, or has no table with the columns what and keep until"; return 1; }
+  elif _dd_there "$DD_REAL/tmp"; then
+    echo "no INDEX.md, but a tmp/: the folder may belong to something else, so nothing in it will be removed"
+  else
+    echo "no INDEX.md: cct-data --init writes one"
+  fi
   today=$(date +%Y-%m-%d)
   while IFS=$'\t' read -r name until; do
     [ -n "$name" ] || continue
     safe=$(dd_safe "$name")
-    case $name in
-      */*|.|..) noentry=$noentry$safe$nl ;;
-      *) [ -e "$DD_REAL/$name" ] || [ -L "$DD_REAL/$name" ] || noentry=$noentry$safe$nl ;;
+    case /$name/ in
+      */./*|*/../*) noentry=$noentry$safe$nl ;;
+      *) _dd_there "$DD_REAL/$name" || noentry=$noentry$safe$nl ;;
     esac
     case $until in
-      always) ;;
+      [Aa][Ll][Ww][Aa][Yy][Ss]) ;;
       *) if ! _dd_date "$until"; then unread="$unread$safe ($(dd_safe "$until"))$nl"
         elif [[ $until < $today ]]; then past="$past$safe ($until)$nl"; fi ;;
     esac
   done <<EOF
 $rows
 EOF
-  while IFS= read -r name; do
-    [ -z "$name" ] || twice=$twice$(dd_safe "$name")$nl
-  done <<EOF
-$(printf '%s\n' "$names" | LC_ALL=C sort | uniq -d)
-EOF
   shopts=$(shopt -p dotglob nullglob)
   shopt -s dotglob nullglob
   for e in "$DD_REAL"/*; do
     name=${e##*/}
     case $name in INDEX.md|tmp) continue ;; esac
-    printf '%s\n' "$names" | DD_NAME=$name awk '$0 == ENVIRON["DD_NAME"] { f = 1 } END { exit !f }' ||
-      norow=$norow$(dd_safe "$name")$nl
+    case $nl$rows in *"$nl$name"$'\t'*) ;; *) norow=$norow$(dd_safe "$name")$nl ;; esac
   done
-  if [ -d "$DD_REAL/tmp" ] && [ ! -L "$DD_REAL/tmp" ]; then
+  if [ -e "$DD_REAL/INDEX.md" ] && [ ! -L "$DD_REAL/tmp" ]; then
     for e in "$DD_REAL"/tmp/*; do
-      ! _dd_old "$e" || old=$old$(dd_safe "${e##*/}")$nl
+      _dd_look "$e" || continue
+      safe=$(dd_safe "${e##*/}")
+      if [ -n "$DD_KEEP" ]; then kept="$kept$safe ($DD_KEEP)$nl"; else old=$old$safe$nl; fi
     done
   fi
   eval "$shopts"
-  _dd_section 'no row' "$norow"
-  _dd_section 'row without entry' "$noentry"
+  _dd_section 'not in INDEX.md' "$norow"
+  _dd_section 'in INDEX.md, but missing' "$noentry"
   _dd_section 'past its date' "$past"
   _dd_section 'date not readable' "$unread"
-  _dd_section 'listed twice' "$twice"
-  _dd_section "tmp/ older than $DD_DAYS days" "$old"
-  [ -n "$norow$noentry$past$unread$twice$old" ] || echo "nothing to note"
+  _dd_section "older than $DD_DAYS days in tmp/, cct-data --clean removes them" "$old"
+  _dd_section 'kept in tmp/, cct-data --clean does not remove them' "$kept"
+  [ -z "$old" ] || _dd_unchecked
+  [ -n "$norow$noentry$past$unread$old$kept" ] || echo "nothing to note"
 }
 
 dd_init() {
-  mkdir -p -- "$DD_REAL/tmp" || return 1
-  if [ ! -e "$DD_REAL/INDEX.md" ] && [ ! -L "$DD_REAL/INDEX.md" ]; then
+  if ! _dd_there "$DD_REAL/INDEX.md"; then
+    ! _dd_there "$DD_REAL/tmp" || { echo "not started: it has a tmp/ but no INDEX.md, so it may belong to something else"; return 1; }
+    mkdir -p -- "$DD_REAL" || return 1
     printf '# Data\n\nOne row per file or folder at the top of this folder. Keep until: YYYY-MM-DD or always. `tmp/` needs no row.\n\n| what | why it is kept | keep until |\n|---|---|---|\n' \
       >"$DD_REAL/INDEX.md" || return 1
   fi
+  mkdir -p -- "$DD_REAL/tmp" || return 1
   printf 'data folder: %s\n' "$(dd_safe "$DD_DIR")"
 }
 
 dd_clean() {
   _dd_missing && return 0
-  [ -f "$DD_REAL/INDEX.md" ] || { echo "nothing removed: no INDEX.md, so this may not be a data folder"; return 1; }
+  dd_rows >/dev/null || { echo "nothing removed: no INDEX.md that can be read, so this may not be a data folder"; return 1; }
   [ ! -L "$DD_REAL/tmp" ] || { echo "nothing removed: tmp/ is a symlink"; return 1; }
   [ -d "$DD_REAL/tmp" ] || { echo "nothing to remove: no tmp/"; return 0; }
-  ( # in a subshell: the folder is entered once and checked, so a link put there later changes nothing
+  ( # a subshell: the folder is entered once and checked, so a link put there later changes nothing
     CDPATH='' cd -P -- "$DD_REAL/tmp" 2>/dev/null && [ "$(pwd -P)" = "$DD_REAL/tmp" ] && [ -r . ] ||
       { echo "nothing removed: tmp/ cannot be entered"; exit 1; }
     shopt -s dotglob nullglob
     rc=0 n=0
+    _dd_unchecked
     for e in ./*; do
       safe=tmp/$(dd_safe "${e#./}")
-      _dd_old "$e"
-      case $? in
-        0) rm -rf -- "$e" 2>/dev/null
-          if [ -e "$e" ] || [ -L "$e" ]; then echo "could not remove: $safe"; rc=1
-          else echo "removed: $safe"; n=$((n + 1)); fi ;;
-        2) if [ -e "$e" ] || [ -L "$e" ]; then echo "kept, cannot be read: $safe"; rc=1; fi ;;
-      esac
+      _dd_look "$e" || continue
+      if [ -n "$DD_KEEP" ]; then
+        echo "kept: $safe ($DD_KEEP)"
+        case $DD_KEEP in *cannot*) rc=1 ;; esac
+        continue
+      fi
+      rm -rf -- "$e" 2>/dev/null
+      if ! _dd_there "$e"; then echo "removed: $safe"; n=1
+      elif [ -n "$(_dd_recent "$e")" ]; then echo "only partly removed: $safe"; n=1 rc=1 # what is left changed just now
+      else echo "could not remove: $safe"; rc=1; fi
     done
     [ "$n" != 0 ] || echo "nothing removed"
     exit "$rc" )
@@ -258,29 +278,25 @@ dd_clean() {
 
 # _dd_run <end, in $SECONDS> <out file> <command...>: 2 when the time is up (the command is ended), else its code.
 _dd_run() {
-  local end=$1 out=$2 pid
+  local end=$1 out=$2 rc
   shift 2
   [ "$SECONDS" -lt "$end" ] || return 2
   rm -f -- "$out" # a command ended earlier may still hold the old file
   "$@" >"$out" 2>/dev/null &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$SECONDS" -ge "$end" ]; then
-      kill "$pid" 2>/dev/null
-      wait "$pid" 2>/dev/null
-      return 2
-    fi
+  DD_PID=$!
+  while kill -0 "$DD_PID" 2>/dev/null; do
+    [ "$SECONDS" -lt "$end" ] || { kill "$DD_PID" 2>/dev/null; break; }
     sleep 0.1
   done
-  wait "$pid"
+  wait "$DD_PID" 2>/dev/null
+  rc=$?
+  DD_PID=
+  [ "$rc" -le 128 ] || rc=2 # ended by the kill above
+  return "$rc"
 }
 
-# _dd_share <places left>: the end time of the next place, an equal share of what is left.
-_dd_share() {
-  local left=$((DD_END - SECONDS)) n=$1
-  [ "$left" -gt 0 ] || { echo "$SECONDS"; return; }
-  echo $((SECONDS + (left + n - 1) / n))
-}
+# _dd_share <places left> [end]: the end time of the next place, an equal share of what is left.
+_dd_share() { echo $((SECONDS + (${2:-$DD_END} - SECONDS + $1 - 1) / $1)); }
 
 # _dd_scan <end> <path...>: one line per file in $DD_SCAN (links, inode, 512-byte blocks, mtime, path).
 # Returns 1 when something could not be read, 2 when the time is up.
@@ -352,7 +368,7 @@ _dd_plugins() { # <end> <claude folder>
 }
 
 _dd_cache() { # <end> <folder>: one scan per entry, so a huge one does not hide the others
-  local end=$1 d pass rc left i n slow='' todo=() late=()
+  local end=$1 d pass rc i n slow='' todo=() late=()
   for d in "$2"/*; do todo+=("$d"); done
   [ ${#todo[@]} != 0 ] || { echo "~/.cache: nothing"; return; }
   : >"$DD_SCAN.all"
@@ -360,8 +376,7 @@ _dd_cache() { # <end> <folder>: one scan per entry, so a huge one does not hide 
     n=${#todo[@]} i=0 late=()
     [ "$n" != 0 ] || break
     for d in "${todo[@]}"; do
-      left=$((end - SECONDS))
-      _dd_scan "$((SECONDS + (left > 0 ? (left + n - i - 1) / (n - i) : 0)))" "$d"
+      _dd_scan "$(_dd_share $((n - i)) "$end")" "$d"
       rc=$?
       i=$((i + 1))
       if [ "$rc" = 2 ]; then late+=("$d"); else cat "$DD_SCAN" >>"$DD_SCAN.all"; fi
@@ -398,6 +413,8 @@ dd_inventory() {
   case $limit in ''|*[!0-9]*) limit=55 ;; esac
   # 55 s for measuring: the rest of the minute is for sorting and printing
   work=$(mktemp -d "$tmp/cct-data.XXXXXX") || return 1
+  DD_PID=
+  trap '[ -z "$DD_PID" ] || kill "$DD_PID" 2>/dev/null; rm -rf -- "$work"; exit 130' HUP INT PIPE TERM
   DD_SCAN=$work/scan
   DD_END=$((SECONDS + limit))
   if stat -c %Y / >/dev/null 2>&1; then DD_STATOPT=-c DD_STATFMT='%h %i %b %Y %n'
@@ -428,4 +445,5 @@ dd_inventory() {
 
   eval "$shopts"
   rm -rf -- "$work"
+  trap - HUP INT PIPE TERM
 }

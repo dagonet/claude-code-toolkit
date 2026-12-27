@@ -10,7 +10,7 @@ usage() {
 usage: cct-data [--init | --clean | --inventory]
   (none)       the data folder: its size, and where it and INDEX.md disagree
   --init       create the folder with INDEX.md and tmp/
-  --clean      remove entries in tmp/ unchanged for 14 days; nothing else
+  --clean      remove entries in tmp/ unchanged for 14 days and not in use; nothing else
   --inventory  sizes and ages of the places on this machine that grow; removes nothing
 The folder is **Data folder** in PROJECT_CONTEXT.md, else ~/cct-data/<project>.
 EOF
