@@ -5676,12 +5676,13 @@ rm -rf "${c84_tmp:?}"
 # Check 85 (v7.0.0, backlog discipline): the backlog shape ships.
 #   (a) the six templates' PROJECT_STATE.md and this repo's root PROJECT_STATE.md carry, under "## Backlog", the
 #       three subsections "### Untriaged", "### Ranked", "### Done", in that order and nothing else at ### level;
-#   (b) templates/general/AGENT_TEAM.md carries the "## Backlog" heading, the three rules the item check
-#       (hooks/backlog-item-check.sh) enforces, and the goal item, done-needs-evidence and website-merge rules (B-44);
+#   (b) templates/general/AGENT_TEAM.md carries the "## Backlog" heading, the rules the item check
+#       (hooks/backlog-item-check.sh) enforces (items, the docs line), the clean-up after a merge, and the goal item, done-needs-evidence and website-merge rules (B-44);
 #   (d) skills/sync-template/SKILL.md does not tell a sync to create its PR with "gh pr create --fill" -- a
 #       generated body has no "Item: none" line, so the item check would refuse every sync PR; and its
 #       "gh pr create" lines name at least one --body-file, none of whose arguments holds a $ or a ~ (the item check
 #       refuses a body-file path it cannot resolve, so a "${TMPDIR:-/tmp}/..." path is refused on every sync PR);
+#       and it gives the sync PR the line "Docs: none, template sync" (v7.6.0, the docs answer);
 #   (e) controls: a temp copy of a template without "### Ranked" is reported, so (a) cannot pass vacuously; a temp
 #       copy of the skill with a "$TMPDIR" body-file path is reported, so the (d) path test cannot either.
 # ---------------------------------------------------------------------------
@@ -5701,13 +5702,16 @@ for c85_f in $(for v in $VARIANTS; do echo "templates/$v/PROJECT_STATE.md"; done
     ko "check 85 (a): $c85_f has Backlog subsections '$(c85_shape "$c85_f")', expected '$c85_want'"; c85_fail=1
   fi
 done
-for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts' 'Goal: <short title>' 'Done needs evidence' 'merge made on the website'; do
+for c85_s in '^## Backlog$' 'Before picking the next task, groom the backlog' 'One item = one pull request' 'Grooming lands on the trunk before any helper starts' 'Goal: <short title>' 'Done needs evidence' 'merge made on the website' 'cct-clean --do' 'Docs: none, <reason>'; do
   if ! grep -q -- "$c85_s" templates/general/AGENT_TEAM.md; then
     ko "check 85 (b): templates/general/AGENT_TEAM.md lacks '$c85_s'"; c85_fail=1
   fi
 done
 if grep -q 'gh pr create --fill' skills/sync-template/SKILL.md; then
   ko "check 85 (d): skills/sync-template/SKILL.md still creates the sync PR with 'gh pr create --fill' (use --body-file with an 'Item: none' line)"; c85_fail=1
+fi
+if ! grep -q 'Docs: none, template sync' skills/sync-template/SKILL.md; then
+  ko "check 85 (d): skills/sync-template/SKILL.md gives the sync PR no 'Docs: none, template sync' line"; c85_fail=1
 fi
 if [ -z "$(c85_bfs skills/sync-template/SKILL.md)" ]; then
   ko "check 85 (d): skills/sync-template/SKILL.md has no 'gh pr create ... --body-file' line"; c85_fail=1

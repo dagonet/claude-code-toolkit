@@ -149,7 +149,7 @@ Use:
 
 ## Tiered Sprint Model
 
-Not all changes need the full sprint ceremony. The PO selects the tier based on complexity:
+The PO selects the tier by complexity:
 
 | Tier | Criteria | Agents | Testing Discipline |
 |------|----------|--------|--------------------|
@@ -203,9 +203,9 @@ Item: {B-<n> | #N | open-brain id | none}
 - {file} — {what to change}   (out of scope: {paths})
 
 ## Definition of done
-{tests to pass} + `cct-gate` green (it gates the current directory, or the work tree given as its one argument: `cct-gate <absolute worktree path>`), then PR.
+{tests to pass} + `cct-gate` green (it gates the current directory, or the work tree given: `cct-gate <absolute worktree path>`), then PR.
 
-Context: the GitHub issue. Workflow: implement -> commit -> gate -> push -> create PR (`--body-file`, with `Closes #N`) -> report the PR URL.
+Context: the GitHub issue. Workflow: implement -> commit -> gate -> push -> create PR (`--body-file`, with `Closes #N` and, if no document changed, `Docs: none, <reason>`) -> report the PR URL.
 ```
 
 **plan-files and open-brain (T2-T3):** same shape, but the Task line is `Task: {title}. Worktree: {path}, branch: {branch}.` Add `Architect guidance: {summary or "none"}` and `Context: {plan_file_path}`. Finish the item as `## Backlog` says.
@@ -253,13 +253,15 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
 2. Conflicts: resolve (prefer both changes), reformat, rebuild+retest (0 errors,
    0 new failures), commit the resolution, force-push. >10 files or >100 lines:
    message the PO to (a) guide, (b) defer, or (c) re-spawn architect.
-3. Open the PR, check CI with gh_workflow_list; fix failures.
+3. Open the PR: change a document, or add `Docs: none, <reason>` to its text.
+   Check CI with gh_workflow_list; fix failures.
 4. Gate the rebased head: `cct-gate` (or `cct-gate <absolute worktree path>`); its
    artifact (< 60 min) is the ONLY accepted green. `cct:code-reviewer` must have approved this
    change (T1 too).
 5. Squash-merge with `merge_pull_request` (GitHub MCP; `expectedHeadSha` = the gated commit)
    from the PR's checkout, all pushed; verify. Never `gh` or auto-merge.
-6. Remove the worktree, delete the local and remote branch, notify the PO.
+6. Remove the worktree, delete the local and remote branch, run `cct-clean --do`,
+   notify the PO.
 ```
 
 ### Merge Ordering
@@ -272,7 +274,7 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
 
 ### Task Brief Upfront
 
-Current models need the whole task in the prompt, not a staged planning ritual. Every spawn states: **Goal** (1-2 sentences), **Constraints**, **Acceptance criteria**, **Files in scope** (in and explicitly out), **Definition of done** (tests + `cct-gate`).
+Every spawn states: **Goal** (1-2 sentences), **Constraints**, **Acceptance criteria**, **Files in scope** (in and explicitly out), **Definition of done** (tests + `cct-gate`).
 
 **Agent budget:** one agent has about 120 tool calls. Split a large docs restructure into tasks of at most ~80 tool calls each, one file group per task.
 
