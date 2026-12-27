@@ -14393,9 +14393,14 @@ for bic_t in 'Docs: none, tests only' 'DOCS: None, tests only' '  docs:   none ,
 done
 check_nomsg "backlog-item-check: docs: a CRLF body" "$BIC_HOOK" 0 "$(bic_docs $'summary\n\nDocs: none, tests only\n' | sed 's/\\n/\\r\\n/g')" "BLOCKED"
 check_nomsg "backlog-item-check: docs: after a closed comment and a closed code block" "$BIC_HOOK" 0 "$(bic_docs $'<!-- a\nnote -->\n```sh\nmake\n```\nDocs: none, tests only')" "BLOCKED"
+for bic_t in $'opens with `<!--` in the text\n\nDocs: none, tests only' $'<!-- one line -->\nDocs: none, tests only' $'text <!-- one line --> text\nDocs: none, tests only' \
+  $'    <!--\n\nDocs: none, tests only' 'Docs: none, только тесты' 'Docs: none, nur Übersetzung' 'Docs: none, tests - only'; do
+  check_nomsg "backlog-item-check: docs: the line counts: $bic_t" "$BIC_HOOK" 0 "$(bic_docs "$bic_t")" "BLOCKED"
+done
 for bic_t in 'Docs: none' 'Docs: none, tests' 'Docs: none,' $'Docs: none,\ntests only' 'Docs: none, <!-- two words -->' \
   '> Docs: none, tests only' '"Docs: none, tests only"' '`Docs: none, tests only`' '    Docs: none, tests only' 'see Docs: none, tests only' \
-  $'```\nDocs: none, tests only\n```' $'~~~~\n~~~\nDocs: none, tests only\n~~~~' $'<!--\nDocs: none, tests only\n-->'; do
+  $'```\nDocs: none, tests only\n```' $'~~~~\n~~~\nDocs: none, tests only\n~~~~' $'<!--\nDocs: none, tests only\n-->' $'  <!-- a\n\nDocs: none, tests only\n-->' \
+  '<!-- Docs: none, tests only -->' 'Docs: none, только' 'Docs: none, tests -' 'Docs: none, tests —' 'Docs: none, — …'; do
   check_msg "backlog-item-check: docs: does not count: $bic_t" "$BIC_HOOK" 2 "$(bic_docs "$bic_t")" 'for example `Docs: none, tests only`'
 done
 check_msg "codex: backlog-item-check create without the docs line refused" "$BIC_HOOK" 2 "$(cxj "$(bic_docs -)")" 'changes no document'
@@ -14438,6 +14443,17 @@ done
 BIC_DR=$(bic_mk bic-docs4 "\`github-issues\`" full originhead)
 check_nomsg "backlog-item-check: docs: issue mode, item and line need no local comparison" "$BIC_HOOK" 0 "$(bic_docs $'Fixes #1\nDocs: none, tests only')" "BLOCKED"
 check_msg "backlog-item-check: docs: issue mode, no line and nothing pushed: cannot judge, refused" "$BIC_HOOK" 2 "$(bic_docs 'Fixes #1')" 'push first'
+bic_t='if it changes none, add the line `Docs: none, <reason>`'
+check_msg "backlog-item-check: docs: issue mode, nothing pushed: the refusal says why and offers the line" "$BIC_HOOK" 2 "$(bic_docs 'Fixes #1')" "$bic_t"
+check_msg "backlog-item-check: docs: issue mode, nothing pushed, no item: the item is named" "$BIC_HOOK" 2 "$(bic_docs -)" 'the PR body names no item'
+check_msg "backlog-item-check: docs: issue mode, nothing pushed, no item: the docs line is named too" "$BIC_HOOK" 2 "$(bic_docs -)" "$bic_t"
+check_nomsg "backlog-item-check: docs: issue mode, nothing pushed, line but no item: the item only" "$BIC_HOOK" 2 "$(bic_docs 'Docs: none, tests only')" 'Docs:'
+# the session sits on main, the head is checked out in a worktree and changes a document
+git -C "$BIC_DR" checkout -q main; git -C "$BIC_DR" worktree add -q "$BIC_DR-wt" feat >/dev/null 2>&1
+bic_commit "$BIC_DR-wt" 'docs: d\n'; bic_push "$BIC_DR-wt"
+check_msg "backlog-item-check: docs: issue mode, from another checkout: the refusal offers the line" "$BIC_HOOK" 2 "$(bic_docs 'Closes #1')" "$bic_t"
+check_nomsg "backlog-item-check: docs: issue mode, from the head's own worktree: allowed" "$BIC_HOOK" 0 "$(bic_create "$BIC_DR-wt" feat main 'Closes #1')" "BLOCKED"
+git -C "$BIC_DR" worktree remove --force "$BIC_DR-wt"; git -C "$BIC_DR" checkout -q feat; git -C "$BIC_DR" reset -q --hard main
 bic_code "$BIC_DR" 'feat: work\n'; bic_push "$BIC_DR"
 check_msg "backlog-item-check: docs: issue mode, code only: refused" "$BIC_HOOK" 2 "$(bic_docs 'Fixes #1')" 'changes no document'
 check_msg "backlog-item-check: docs: issue mode, both missing: the item is named" "$BIC_HOOK" 2 "$(bic_docs -)" 'the PR body names no item'

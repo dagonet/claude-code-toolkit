@@ -203,9 +203,9 @@ Item: {B-<n> | #N | open-brain id | none}
 - {file} — {what to change}   (out of scope: {paths})
 
 ## Definition of done
-{tests to pass} + `cct-gate` green (it gates the current directory, or the work tree given as its one argument: `cct-gate <absolute worktree path>`), then PR.
+{tests to pass} + `cct-gate` green (it gates the current directory, or the work tree given: `cct-gate <absolute worktree path>`), then PR.
 
-Context: the GitHub issue. Workflow: implement -> commit -> gate -> push -> create PR (`--body-file`, with `Closes #N`) -> report the PR URL.
+Context: the GitHub issue. Workflow: implement -> commit -> gate -> push -> create PR (`--body-file`, with `Closes #N` and, if no document changed, `Docs: none, <reason>`) -> report the PR URL.
 ```
 
 **plan-files and open-brain (T2-T3):** same shape, but the Task line is `Task: {title}. Worktree: {path}, branch: {branch}.` Add `Architect guidance: {summary or "none"}` and `Context: {plan_file_path}`. Finish the item as `## Backlog` says.

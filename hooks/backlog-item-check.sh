@@ -20,7 +20,8 @@
 # THE DOCS ANSWER (v7.6.0), creations only, every mode: when <base>...HEAD changes no document (README*, docs/, *.md
 #   except PROJECT_STATE.md) and more than PROJECT_STATE.md, the PR body needs a line `Docs: none, <reason>` (two words
 #   or more; not in a quote, code or a comment). A refusal of the item check names a missing line too.
-#   ISSUE MODE compares only when the line is missing, so it then needs the PR's own checkout, pushed.
+#   ISSUE MODE compares only when the line is missing, so it then needs the PR's own checkout, pushed; a refusal for
+#   that offers the line.
 #
 # MODE is `Task source` in the repo root's PROJECT_CONTEXT.md, read by hooks/lib/backlog.sh: exactly `plan-files` = file
 #   mode, `github-issues` = issue mode, `open-brain` = brain mode, anything else or missing = refuse.
@@ -81,7 +82,7 @@
 #   BODY (create only, BOTH modes): read ONLY from --body-file/-F, by this hook. --body, -b, --fill, --fill-first,
 #   --fill-verbose, --template, --editor, --web, or no body file at all: refused, "use --body-file"; the file must
 #   exist and be readable. The quote-stripping segment split cannot read a literal body safely. The file's CONTENT is
-#   judged in issue mode only; file mode judges the diff.
+#   read for the docs line in every mode, and for the item in issue mode only.
 #   A plain merge is refused in both modes, whatever its flags, with the MCP tool's name.
 
 trap '[ "$?" = 127 ] && exit 2' EXIT   # the registration wrapper's 127->2, in-hook (same as gate-before-merge.sh)
@@ -122,9 +123,10 @@ command -v gc_current_branch >/dev/null 2>&1 || { echo "BLOCKED: backlog-item-ch
 
 # bic_refuse <text>: the one refusal shape. exit 2, stderr starts with the hook name, the text names the fix.
 # BIC_DOCS holds the missing docs line of a create (see bic_docs_check), so that one refusal names both.
-BIC_DOCS=""
+# BIC_WHY follows every refusal while it is set (see bic_issue_create).
+BIC_DOCS=""; BIC_WHY=""
 bic_refuse() {
-  printf 'BLOCKED: backlog-item-check: %s%s\n' "$1" "${BIC_DOCS:+ Also: $BIC_DOCS}" >&2
+  printf 'BLOCKED: backlog-item-check: %s%s%s\n' "$1" "${BIC_WHY:+ $BIC_WHY}" "${BIC_DOCS:+ Also: $BIC_DOCS}" >&2
   exit 2
 }
 
@@ -264,7 +266,10 @@ bic_body_ok() {
 
 
 # bic_docs_line <body>: 0 when the body has a line `Docs: none, <reason>` of two words or more. Fenced code and HTML
-# comments are dropped first; a quote, inline code and an indented block fail the line's own start.
+# comments are dropped first; a quote, inline code and an indented block fail the line's own start. Only a `<!--` at the
+# start of a line opens a comment over several lines: one in the text would hide the rest of the body.
+# A word is a part between blanks with a letter or digit of any script: bytes above 127 count (LC_ALL=C), after the
+# UTF-8 punctuation U+0080-00BF and U+2000-207F (dashes, quotes, the ellipsis) is taken out.
 bic_docs_line() {
   printf '%s\n' "$1" | tr -d '\r' | LC_ALL=C awk '
     fence != "" { s = $0; sub(/^ ? ? ?/, "", s); if (index(s, fence) == 1 && s ~ /^(````*|~~~~*)[ \t]*$/) fence = ""; next }
@@ -272,10 +277,14 @@ bic_docs_line() {
     /^ ? ? ?(```[^`]*$|~~~)/ { match($0, /(````*|~~~~*)/); fence = substr($0, RSTART, RLENGTH); next }
     { while (i = index($0, "<!--")) {
         rest = substr($0, i + 4); j = index(rest, "-->")
-        if (!j) { $0 = substr($0, 1, i - 1); com = 1; break }
-        $0 = substr($0, 1, i - 1) substr(rest, j + 3) }
-      print }' |
-    LC_ALL=C grep -Eq '^ {0,3}[Dd][Oo][Cc][Ss]:[[:space:]]*[Nn][Oo][Nn][Ee][[:space:]]*,[[:space:]]*[^[:space:]]*[[:alnum:]][^[:space:]]*[[:space:]]+[^[:space:]]*[[:alnum:]]'
+        if (!j) { if (substr($0, 1, i - 1) ~ /^ ? ? ?$/) { com = 1; next }; break }
+        $0 = substr($0, 1, i - 1) substr(rest, j + 3) } }
+    /^ ? ? ?[Dd][Oo][Cc][Ss]:[ \t]*[Nn][Oo][Nn][Ee][ \t]*,/ {
+      sub(/^[^,]*,/, ""); gsub(/\302[\200-\277]|\342[\200\201][\200-\277]/, "")
+      n = split($0, w, " "); c = 0
+      for (i = 1; i <= n; i++) if (w[i] ~ /[0-9A-Za-z\200-\377]/) c++
+      if (c >= 2) ok = 1 }
+    END { exit !ok }'
 }
 
 # bic_docs_check <body>: a create, after bic_refs. Sets BIC_DOCS when the diff needs a docs line and the body has none.
@@ -299,13 +308,16 @@ bic_docs_done() {
 }
 
 # bic_issue_create <base> <head> <body>: issue mode. The body answers the item check by itself; the docs answer needs
-# the local comparison only without its line. An item refusal is never hidden by a comparison that cannot be made.
+# the local comparison only without its line. A comparison that cannot be made is refused with the reason for it, the
+# line as the way out, and the missing item.
 bic_issue_create() {
   local item=""
   bic_body_ok "$3" || item=1   # BIC_MSG keeps its text
-  if ! bic_docs_line "$3" && { [ -z "$item" ] || (bic_refs create "$1" "$2") 2>/dev/null; }; then
+  if ! bic_docs_line "$3"; then
+    BIC_WHY="This is needed to see whether this pull request changes a document; if it changes none, add the line \`Docs: none, <reason>\` (two words or more) to its body.${item:+ Also: $BIC_MSG}"
     bic_refs create "$1" "$2"
     bic_docs_check "$3"
+    BIC_WHY=""
   fi
   [ -z "$item" ] || bic_refuse "$BIC_MSG"
   bic_docs_done
@@ -377,7 +389,7 @@ bic_consent() {
 }
 
 # bic_judge <create|merge> <base> <head> <body>: the verdict for one PR operation (BIC_MODE and BIC_TOP are set).
-# A merge needs bic_consent first. <body> is read by an issue-mode create only.
+# A merge needs bic_consent first. <body> is a create's: read for the docs line in every mode, for the item in issue mode.
 bic_judge() {
   [ "$1" != merge ] || bic_consent
   if [ "$BIC_MODE" = issue ]; then

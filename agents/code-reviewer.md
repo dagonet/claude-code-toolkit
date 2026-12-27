@@ -51,7 +51,7 @@ Review all code changes for:
 
 ### Documents and Unused Code
 - The docs answer is true: the changed documents describe the change. A `Docs: none, <reason>` line in the PR text is a claim; if the change makes a document wrong or incomplete, report a `warning`.
-- Code that nothing refers to after the change (search for its names): list it as a `warning`. Rarely used is not unused.
+- Unused code: code that this change adds or leaves without a caller (search for its names) is a `warning`. Not entry points, not code a framework calls, not code that was unused before; rarely used is not unused.
 
 ## Findings Output — Summary mode by default
 
