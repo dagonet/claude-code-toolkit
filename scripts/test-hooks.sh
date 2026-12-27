@@ -16066,6 +16066,8 @@ ar --archive set
 expect "data: archive refused: it is in the archive already" "1 yes safe" "$DA_RC $(da_has 'in the archive already') $(arc_safe set)"
 ar
 expect "data: report: connected: in the archive, with the path" "0 yes no" "$DA_RC $(da_has "in the archive ($(cd "$NAS" && pwd -P)) (3)") $(da_has 'in INDEX.md, but missing')"
+expect "data: report: a name with | is looked for as the index has it, not as it is printed" "no yes" \
+  "$(da_has 'in the archive, but missing') $(da_has '  -d *x y')"
 mv "$ARW/one" "$AR/one.gone"; ar
 expect "data: report: an archived entry that is gone from a reachable archive: missing" "yes yes" \
   "$(da_has 'in the archive, but missing (1)') $(da_has "in the archive ($(cd "$NAS" && pwd -P)) (2)")"
@@ -16123,6 +16125,18 @@ done
 arc_reset; mkdir -p "$ARW"; printf '| what | why it is kept | keep until | machine |\n|---|---|---|---|\n| Set | x | always | pc |\n' > "$ARW/INDEX.md"
 arc_refused "the archive's index has a row of that name" "index has a row"
 arc_reset; echo 3 > "$AR/free"; arc_refused "not enough space" 'not enough space'
+
+# a set data folder and a project without a name: there is no folder in the archive for it
+arc_reset; mkdir -p "$AR/noname/p" "$AR/noname/data"; git -C "$AR/noname/p" init -q
+git -C "$AR/noname/p" remote add origin "https://example.invalid/x/.."
+printf -- '- **Data folder**: `%s`\n' "$AR/noname/data" > "$AR/noname/p/PROJECT_CONTEXT.md"; printf 'x' > "$AR/noname/data/f"
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| f | x | always |\n' > "$AR/noname/data/INDEX.md"
+DA_PATH="$AR/df:$PATH" da_in "$AR/noname/p" --archive f
+expect "data: archive refused: the project has no name, nothing lands beside the projects" "1 yes yes no" \
+  "$DA_RC $(da_has 'the project has no name') $(da_there "$AR/noname/data/f") $(da_there "$NAS/f")"
+printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| g | x | always | archive |\n' > "$AR/noname/data/INDEX.md"
+DA_PATH="$AR/df:$PATH" da_in "$AR/noname/p"
+expect "data: report: no name: listed as archived, not as missing" "yes no" "$(da_has 'in the archive (1)') $(da_has missing)"
 
 # the lock of a run
 arc_reset; mkdir "$DA_D/.archiving"; sleep 60 & ar_pid=$!; echo "$ar_pid" > "$DA_D/.archiving/pid"; ar --archive set

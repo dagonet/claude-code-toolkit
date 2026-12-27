@@ -74,11 +74,13 @@ dd_archive_to() {
 _dd_report_archived() {
   local line name where there= gone=
   [ -n "$DD_ARCHIVED" ] || return 0
+  # without the project's name there is nowhere to look: nothing is called missing
+  [ -n "$DD_NAME" ] || { _dd_section 'in the archive' "$DD_ARCHIVED"; return; }
   _dda_reach || { _dd_section 'in the archive, which is not connected' "$DD_ARCHIVED"; return; }
   while IFS= read -r line; do
     name=${line%%$'\t'*} where=${line##*$'\t'}
     case $where in [Aa][Rr][Cc][Hh][Ii][Vv][Ee]) ;; *) continue ;; esac
-    if [ -n "$DD_NAME" ] && _dda_name "$name" && _dd_there "$DDA_PLACE/$DD_NAME/$name"; then
+    if _dda_name "$name" && _dd_there "$DDA_PLACE/$DD_NAME/$name"; then
       there=$there$(dd_safe "$name")$DD_NL
     else
       gone=$gone$(dd_safe "$name")$DD_NL
