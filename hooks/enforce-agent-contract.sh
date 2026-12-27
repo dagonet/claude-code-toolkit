@@ -34,17 +34,17 @@
 # per session+agent (Claude's SubagentStop carries no stop_hook_active field — see
 # below — so we keep our own state; Codex's carries one (M3), and the marker is
 # still what bounds the prods there, keyed by agent_id + rollout file name, as its
-# payload has no session_id). The marker is STICKY: once written it is never
-# removed by this hook, on any path. Every later stop for that same session+agent
+# payload has no session_id). The marker is STICKY: once written it is not
+# removed by the stop that reads it (only when older than two days, below). Every later stop for that same session+agent
 # passes through with a non-blocking CONTRACT-ENFORCER stderr line telling the PO
 # to treat the report as incomplete.
 #
 # v2.2.2: it used to be deleted on BOTH the compliant path and the let-through
 # path, which made it bound nothing — the next stop started fresh and prodded
 # again, so a coder that kept yielding was prodded on every odd-numbered stop
-# forever. Markers are left to TMPDIR lifetime rather than given a
-# json_warn_once-style TTL on purpose: an expiring marker re-arms mid-run, which
-# is the same unbounded loop with a slower clock.
+# forever. Markers have no short json_warn_once-style TTL on purpose: an expiring
+# marker re-arms mid-run, which is the same unbounded loop with a slower clock.
+# Only two days, longer than any run, keeps the temporary folder from filling up.
 #
 # SubagentStop terminal detection: investigated in v2.2.2, not available. The
 # measured payload (user-level-reference/settings-reference.md, "Measured stdin
@@ -292,6 +292,8 @@ if ! touch "$MARKER" 2>/dev/null; then
   echo "CONTRACT-ENFORCER: marker dir unwritable ($TMPBASE); letting $AGENT_TYPE/$AGENT_ID stop unenforced." >&2
   exit 0
 fi
+# v7.7.0: the markers do not pile up. Only this hook's own files, older than two days; no agent runs that long.
+find "$TMPBASE/." -name . -o -type d -prune -o -type f -name '.contract-prod-*' -mmin +2880 -exec rm -f {} + 2>/dev/null
 
 if [ "$AGENT_TYPE" = "code-reviewer" ]; then
   echo "CONTRACT VIOLATION: your final message must be either a severity-tagged findings list (each finding: **Severity**: critical|warning|suggestion + file:line locator) or the single word: clean. Either may state the verdict on one line: Approved: <40 hex> or Not approved: <40 hex>. Post your review result now — do not end without it." >&2
