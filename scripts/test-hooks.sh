@@ -16184,6 +16184,11 @@ expect "data: break: a file changes while it is copied: the original stays, with
 arc_reset; arc_break cp "case \" \$* \" in *nas*) : > \"\$fired\"; \"\$real\" \"\$@\"; rm '$NAS/.cct-archive'; exit 0 ;; esac; exec \"\$real\" \"\$@\""
 arc_refused "the marker goes while it is copied" 'not connected any more'
 
+# the drive goes while the entry is looked at: no folder is made in what is left of it
+arc_reset; arc_break mount ": > \"\$fired\"; rm -f '$NAS/.cct-archive'; exec \"\$real\" \"\$@\""
+arc_refused "the archive goes before anything is written there" 'not connected any more'
+expect "data: break: gone before the copy: fired, nothing made there" "fired no" "$(arc_fired) $(da_there "$ARW")"
+
 # step 9: rename and the archive's row
 for v in 'fails:exit 1' 'says done and does nothing:exit 0'; do
   arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*) : > \"\$fired\"; ${v##*:} ;; esac; exec \"\$real\" \"\$@\""
@@ -16276,6 +16281,12 @@ arc_there; arc_break rm 'case " $* " in *" ./set ") : > "$fired"; "$real" -f ./s
 ar --fetch set
 expect "data: break: fetch: the removal in the archive fails: the entry is complete here, named by its row" "1 fired yes safe 0" \
   "$DA_RC $(arc_fired) $(arc_eq set "$DA_D/set" && echo yes) $(arc_safe set) $(arc_left)"
+
+arc_there; mkdir "$ARW/.index-lock"; echo 'pc process 7' > "$ARW/.index-lock/holder"; ar --fetch set
+expect "data: fetch: the archive's index is locked: nothing changes here, the copy stays as a part" "1 yes safe no yes same 0" \
+  "$DA_RC $(da_has 'pc process 7') $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$DA_D/.part-set") $(cmp -s "$AR/index1" "$DA_D/INDEX.md" && echo same) $(da_there "$DA_D/.archiving" | grep -c yes)"
+rm -rf "${ARW:?}/.index-lock"; ar --fetch set
+expect "data: fetch: the lock is gone: the next run finishes" "0 yes no" "$DA_RC $(arc_eq set "$DA_D/set" && echo yes) $(da_there "$ARW/set")"
 
 # two real drives, no stand-in: /dev/shm and a disk
 ar_dev() { LC_ALL=C df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $1 }'; }

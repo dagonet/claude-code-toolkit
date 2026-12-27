@@ -499,7 +499,9 @@ _dda_archive() {
   cp -p -- "$DDA_INDEX" "$DDA_WORK/try.md" && DDA_V=archive _dda_edit set "$DDA_WORK/try.md" "$DDA_WORK" ||
     { _dda_no "the row in INDEX.md cannot be marked"; return 1; }
   part=$DDA_T/.part-$DDA_M-$name final=$DDA_T/$name
-  [ -d "$DDA_T" ] || mkdir -- "$DDA_T" || { _dda_no "the archive cannot be written"; return 1; } # never -p
+  # the checks above can take long: never make a folder where the archive is no longer connected, and never -p
+  _dda_reach || { _dda_no "the archive is not connected any more; the original is untouched"; return 1; }
+  [ -d "$DDA_T" ] || mkdir -- "$DDA_T" || { _dda_no "the archive cannot be written"; return 1; }
   _dda_free_name "$name" "$final" || return 1 # 4
   _dda_room "$src" "$part" "$DDA_T" || return 1
   _dda_note "$src" "$DDA_WORK/note" || { _dda_no "it cannot be read"; return 1; } # 5
@@ -514,11 +516,13 @@ _dda_archive() {
     printf '# Archive\n\n| what | why it is kept | keep until | machine |\n|---|---|---|---|\n' >"$DDA_ILOCK/index.new" &&
       mv -- "$DDA_ILOCK/index.new" "$DDA_T/INDEX.md" || { _dda_no "the archive's index cannot be written"; return 1; }
   fi
+  DDA_SAY="the original is untouched; the copy is at $(dd_safe "$part") or $(dd_safe "$final")"
   mv -- "$part" "$final" && _dd_there "$final" && ! _dd_there "$part" ||
     { _dda_no "the copy could not be renamed; the original is untouched"; return 1; }
   if ! DDA_WHY=$DDA_R_WHY DDA_UNTIL=$DDA_R_UNTIL DDA_M=$DDA_M _dda_edit add "$DDA_T/INDEX.md" "$DDA_ILOCK"; then
     mv -- "$final" "$part"
-    _dda_no "the archive's index cannot be written; the original is untouched"
+    ! _dd_there "$part" || final=$part
+    _dda_no "the archive's index cannot be written; the original is untouched. The copy is at $(dd_safe "$final"); if the archive's INDEX.md has a row for it, remove the row"
     return 1
   fi
   _dda_index_unlock
@@ -528,8 +532,9 @@ _dda_archive() {
     return 1
   }
   # once more, directly before the original goes: the steps above can take long
-  _dda_unchanged "$src" && _dd_held "$src" "$src" && [ -z "$DD_KEEP" ] && _dda_reach && _dda_listed "$DDA_T" "$name" &&
-    _dda_row "$DDA_T/INDEX.md" && [ "$DDA_R_M" = "$DDA_M" ] && _dda_row "$DDA_INDEX" && _dda_archived "$DDA_R_WHERE" || {
+  _dd_held "$src" "$src" && [ -z "$DD_KEEP" ] && _dda_reach && _dda_listed "$DDA_T" "$name" &&
+    _dda_row "$DDA_T/INDEX.md" && [ "$DDA_R_M" = "$DDA_M" ] && _dda_row "$DDA_INDEX" && _dda_archived "$DDA_R_WHERE" &&
+    _dda_unchanged "$src" || {
     _dda_no "something changed at the end, so the original stays. The copy of before is at $(dd_safe "$final"): compare the two, then remove one"
     return 1
   }
@@ -584,6 +589,8 @@ _dda_fetch() {
   _dda_copy "$src" "$part" || return 1
   _dda_reach || { _dda_no "the archive is not connected any more; its copy is untouched"; return 1; }
   _dda_unchanged "$src" || { _dda_no "it changed while it was copied; the archive's copy is untouched"; return 1; }
+  _dda_index_lock "$DDA_T" || return 1
+  _dda_reach && _dda_unchanged "$src" || { _dda_no "the archive changed or is gone; its copy is untouched"; return 1; }
   ! _dda_taken "$DD_REAL" "$name" && mv -- "$part" "$final" && _dd_there "$final" && ! _dd_there "$part" ||
     { _dda_no "the copy could not be renamed; the archive's copy is untouched"; return 1; }
   DDA_SAY="the archive's copy is untouched; a complete copy is at $(dd_safe "$final")"
@@ -591,7 +598,6 @@ _dda_fetch() {
     _dda_no "INDEX.md cannot be written; the archive's copy is untouched, and a complete copy is at $(dd_safe "$final")"
     return 1
   }
-  _dda_index_lock "$DDA_T" || return 1
   # once more, directly before the archive's copy goes
   _dda_reach && _dda_unchanged "$src" && _dda_listed "$DD_REAL" "$name" && _dda_edit del "$DDA_T/INDEX.md" "$DDA_ILOCK" || {
     _dda_no "the entry is here, but the archive's row or copy could not be removed; see $(dd_safe "$src")"
