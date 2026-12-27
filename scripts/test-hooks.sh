@@ -15850,7 +15850,8 @@ expect "inventory: one that never ends is named, the others are measured" "yes y
 DA_OUT=$(cd "$DA_P" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$IV/nothing" TMPDIR="$IVT" bash "$ROOT/bin/cct-data" --inventory 2>&1); DA_RC=$?
 expect "inventory: an empty home: exit 0, creates nothing" "0 no" "$DA_RC $(da_there "$IV/nothing")"
 
-# -- enforce-agent-contract.sh: its markers in the temporary folder do not pile up
+# -- enforce-agent-contract.sh: its markers in the temporary folder do not pile up. Without node the hook does nothing.
+if have_backend node; then
 CM="$DA/cm"; mkdir -p "$CM/proj" "$CM/tmp/.contract-prod-dir" "$CM/tmp/sub"
 : > "$CM/tmp/sub/.contract-prod-s-deep"; mkfifo "$CM/tmp/.contract-prod-pipe"; da_age 3 "$CM/tmp/sub/.contract-prod-s-deep" "$CM/tmp/.contract-prod-pipe"
 for n in old fresh; do : > "$CM/tmp/.contract-prod-s-$n"; done; : > "$CM/tmp/.contract-other"
@@ -15861,6 +15862,9 @@ expect "contract markers: a new one still blocks the stop" 2 "$?"
 expect "contract markers: older than two days goes; younger, the new one and other files stay" "no yes yes yes yes" \
   "$(da_there "$CM/tmp/.contract-prod-s-old") $(da_there "$CM/tmp/.contract-prod-s-fresh") $(da_there "$CM/tmp/.contract-prod-t-cm") $(da_there "$CM/tmp/.contract-other") $(da_there "$CM/tmp/.contract-prod-dir")"
 expect "contract markers: only ordinary files, and nothing in a subfolder" "yes yes" "$(da_there "$CM/tmp/.contract-prod-pipe") $(da_there "$CM/tmp/sub/.contract-prod-s-deep")"
+else
+skip "contract markers" "no node on this host" 3
+fi
 # ---- end v7.7.0 B-46 cct-data
 
 # ---- v6.3 backlog discipline: hooks/backlog-brief.sh -- one line of backlog debt at every session start (advisory, exit 0).
