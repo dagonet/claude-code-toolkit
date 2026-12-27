@@ -16231,6 +16231,7 @@ for v in archive fetch; do
 done
 arc_reset; arc_break od 'echo " 01 02 03 04 05 06 07 08"'; mkdir -p "$ARW/.part-$ar_box+set.0102030405060708/set"; echo theirs > "$ARW/.part-$ar_box+set.0102030405060708/set/a"
 arc_refused "a part of the very same name is there: not used" 'the copy cannot be started'
+expect "data: archive: a part of the very same name: the reason is shown, and no other error" "1 no" "$(printf '%s' "$DA_OUT" | grep -c 'mkdir') $(da_has 'head:')"
 expect "data: archive: a part of the very same name: untouched" theirs "$(cat "$ARW/.part-$ar_box+set.0102030405060708/set/a")"
 
 arc_dead() { arc_reset; arc_break cp 'case " $* " in */.part-*) kill -9 $PPID; exit 1 ;; esac; exec "$real" "$@"'; ar --archive set; arc_mend; } # the locks of a killed run
@@ -16250,8 +16251,14 @@ expect "data: lock: another run takes the dead one over at this moment: refused"
 arc_dead; arc_break mkdir "case \" \$* \" in *'/.archiving/takeover ') : > \"\$fired\"; echo 'pc process 7 1' > '$DA_D/.archiving/holder' ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
 expect "data: lock: another run has just taken the dead one over: refused, its lock stays" "1 fired yes safe pc process 7 1" \
   "$DA_RC $(arc_fired) $(da_has 'another run is at work here') $(arc_safe set) $(cat "$DA_D/.archiving/holder")"
+# an awk that outlives its killed run holds the new INDEX.md open, which lies in the lock folder
+arc_reset; arc_break awk 'case " $* " in *" mode=set "*) echo x >> "$fired.n"; if [ "$(grep -c "" < "$fired.n")" = 2 ]; then "$real" "$@"; echo $$ > "$fired"; while [ ! -e "$fired.go" ]; do sleep 0.1; done; echo late; exit 0; fi ;; esac; exec "$real" "$@"'
+arc_bg --archive set; arc_wait "$AR/fired"; ar_cp=$(cat "$AR/fired"); kill -9 "$ar_pid"; wait "$ar_pid" 2>/dev/null
+DA_PATH="$AR/df:$PATH" da --archive one; cp "$DA_D/INDEX.md" "$AR/x"
+: > "$AR/fired.go"; for i in $(seq 100); do kill -0 "$ar_cp" 2>/dev/null || break; sleep 0.1; done; rm "$AR/fired.go" "$AR/fired.n"
+expect "data: lock: the awk of a killed run writes on: not into the INDEX.md of the next run" "0 safe same" "$DA_RC $(arc_safe one) $(cmp -s "$AR/x" "$DA_D/INDEX.md" && echo same)"
 else
-skip_host "data: lock: the locks of a killed run are taken over" "no machine id on this system" 4
+skip_host "data: lock: the locks of a killed run are taken over" "no machine id on this system" 5
 fi
 
 # two projects of one name with different data folders: they share the project's folder in the archive
@@ -16489,6 +16496,9 @@ for v in archive fetch; do
     ar_new; arc_at_sync $i "rm -rf '$ar_from/set'"; ar --$v set
     expect "data: vanished: $v: after the comparison, sync $i: the move is finished and says who removed it" "0 safe yes yes no 0" \
       "$DA_RC $(arc_safe set) $(arc_eq set "$ar_to/set" && echo yes) $(da_has 'removed by somebody else') $(arc_part) $(arc_left)"
+    ar_new; arc_at_sync $i "rm '$ar_from/set/a'"; ar --$v set
+    expect "data: vanished: $v: only one file is gone, sync $i: never said that the original counts; the complete copy stays, named" "1 no yes yes complete" \
+      "$DA_RC $(da_has 'The original counts') $(da_has 'Not everything of the original is there') $(arc_kept)"
     ar_new; arc_at_sync $i "rm -rf '$ar_from/set'; kill \$PPID"; ar --$v set
     expect "data: vanished: $v: and an interrupt, sync $i: the index is finished, the copy keeps its name" "130 safe yes yes 0" \
       "$DA_RC $(arc_safe set) $(arc_eq set "$ar_to/set" && echo yes) $(da_has "$(cd "$ar_to" && pwd -P)/set") $(arc_left)"

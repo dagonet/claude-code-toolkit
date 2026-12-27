@@ -245,6 +245,7 @@ _dda_edit() {
   local mode=$1 f=$2 new=$3/index.new eol=0 before=$DDA_WORK/index.before want=$DDA_WORK/index.want old
   [ -f "$f" ] && [ ! -L "$f" ] && [ -w "$f" ] || return 1
   [ -n "$(tail -c 1 "$f")" ] || eol=1
+  rm -f -- "$new" # an awk of a killed run may still hold it open
   cp -- "$f" "$before" && { cp -p -- "$f" "$new" 2>/dev/null || cp -- "$f" "$new"; } || return 1 # -p: its rights
   DDA_EOL=$eol _dda_awk "$mode" "$before" >"$new" && [ -s "$new" ] || return 1
   old=$(_dda_others "$before") && [ "$old" = "$(_dda_others "$new")" ] && _dda_is "$mode" "$new" || return 1
@@ -417,7 +418,7 @@ _dda_part() {
   DDA_NOT='the archive is not connected any more'
   _dda_reach || return 1
   DDA_NOT='the copy cannot be started'
-  mkdir -- "$part" 2>/dev/null && DDA_PART=$part || return 1 # never -p
+  mkdir -- "$part" 2>"$DDA_WORK/err" && DDA_PART=$part || return 1 # never -p
   DDA_NOT='the copy failed'
   cp -R$1 -- "$DDA_SRC" "$part/$DDA_N" 2>"$DDA_WORK/err" &
   wait $!
@@ -515,7 +516,7 @@ _dda_move() {
   _dda_note "$DDA_WORK/note" || { _dda_no "it cannot be read"; return 1; }
   printf 'copying %s\n' "$(_dd_human "$DDA_KB")"
   DDA_SAY= # from here on _dda_undo says what is true
-  _dda_copy || { head -n 3 "$DDA_WORK/err" | bl_safe >&2; _dda_undo "$DDA_NOT"; return 1; }
+  _dda_copy || { head -n 3 "$DDA_WORK/err" 2>/dev/null | bl_safe >&2; _dda_undo "$DDA_NOT"; return 1; }
   # this too belongs to the comparison: a copy of an entry that somebody was removing would be equal to what was left
   _dda_unchanged || { _dda_undo "it changed while it was copied"; return 1; }
   _dda_on || { _dda_undo "the archive is not connected any more, or a lock was removed"; return 1; }
@@ -581,7 +582,8 @@ _dda_undo() {
     fi
     [ -n "$not" ] || ! _dda_compared "$DDA_FINAL" || ! _dda_flush || _dda_rename "$DDA_FINAL" "$DDA_PART/$DDA_N"
   fi
-  _dda_no "$1. The original counts, nothing of it was removed: $(dd_safe "$DDA_SRC")"
+  if _dda_whole; then _dda_no "$1. The original counts, nothing of it was removed: $(dd_safe "$DDA_SRC")"
+  else _dda_no "$1. Not everything of the original is there or can be read, and not because of this run: $(dd_safe "$DDA_SRC")"; fi
   [ -z "$not" ] || _dda_no "not all could be taken back: $not"
   ! _dd_there "$DDA_FINAL" || _dda_no "there is also $(dd_safe "$DDA_FINAL"): remove it only if every file in it is the same in the original; it may belong to somebody else"
 }
