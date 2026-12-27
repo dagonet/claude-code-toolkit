@@ -2,419 +2,342 @@
 
 [Back to README](../README.md)
 
-The toolkit is a template repository and, since v5.0, the Claude Code plugin `cct@dagonet` (this repo is the marketplace `dagonet`). The plugin brings the agents, skills, report style and hooks to every session on the machine; `setup-project` copies the per-project files (`CLAUDE.md`, `AGENT_TEAM.md`, `PROJECT_CONTEXT.md`, rules, MCP permissions, the plugin-off guard and the three pre-push hook files) and `/cct:sync-template` keeps them current. It ships no application code. This document describes how those pieces fit together — the configuration layers, the agent team, the hooks, and the repository layout.
+This page explains what the toolkit consists of, how a tool call passes its hooks, and where things live. It describes today. How it got here is in [`history.md`](history.md) and the [CHANGELOG](../CHANGELOG.md).
 
-## Layered Configuration
+The toolkit ships no application code. It ships two things:
 
-Claude Code supports layered configuration: **project-level `.claude/` overrides user-level `~/.claude/`** for same-named items.
+- **The plugin `cct`:** agents, skills, hooks and a report style for every Claude Code session on a machine.
+- **Project templates:** instruction and settings files that a setup script copies into a project.
 
-- **Plugin agents** (`agents/` in the `cct` plugin, named `cct:<name>`): 6 generic agents -- Explore, architect, code-reviewer, coder, ops, tester.
-- **Templates ship no `.claude/agents/`** since v5.0. A project that wants a specialised agent adds its own `.claude/agents/<name>.md`; it sits **beside** the plugin's `cct:<name>`, never replaces it, because plugin agents are namespaced and `AGENT_TEAM.md` dispatches the `cct:` names. A project agent is used only when a spawn names it without the prefix.
-- **Domain-specific coders** (`dotnet-tools:dotnet-coder`, `rust-tools:rust-coder`, `java-tools:java-coder`, `python-tools:python-coder`) ship in their language plugins' `agents/`, used if that plugin is installed; the plugin's own `agents/` holds the six core agents. One agent type table in `hooks/lib/agent-model.sh` gives all ten their model, effort and pipeline flag, so the model floor, the step-up note and the contract gate cover the language coders too (check 87 pins it to the agent files).
-- **Plugin output style** (`output-styles/pm-report.md` in the `cct` plugin, selected with `outputStyle` in the user's `settings.json`): `pm-report` -- no project template overrides it.
+## The parts
 
-## The Core and the Optional Plugins (v7.0.0)
+```mermaid
+flowchart LR
+  U["User files<br/>~/.claude"] --> S(["Claude session"])
+  P["Plugin cct"] --> S
+  O["Optional plugins"] --> S
+  J["Project files"] --> S
+  T["templates/"] -->|"setup, sync"| J
+```
 
-The `cct` plugin is the **core**: the six agents, the three skills `challenge`, `sprint` and `sync-template`, the `pm-report` style, and every hook a project needs to stay safe (the git gates, secret-read and hang-shape denial, delegation, the agent report contract, the plugin-off guard, the backlog hooks). The parts below were split out of it and live under `plugins/<name>/` in the same marketplace. **Nothing optional is installed or enabled by default**: a public install is the core alone, and every mention of a moved part in a rule, template or doc says "if `<plugin>` is installed".
-
-| Plugin | What it carries | Install line |
+| Part | Holds | Changed by |
 |---|---|---|
-| `cct-guards` | `read-size-gate`, `bash-output-guard`, `agent-budget-warn`, `post-edit-build` (each runs on many tool calls) | `claude plugin install cct-guards@dagonet` |
-| `cct-learning` | `retro-ledger`, `retro-brief`, the `retro-review` skill | `claude plugin install cct-learning@dagonet` |
-| `cct-helpers` | the `commit`, `contribute-upstream`, `karpathy-guidelines` and `mcp-usage` skills (no hooks) | `claude plugin install cct-helpers@dagonet` |
-| `cct-jev` | the `jev` skill, `jev-route`, `jev-notice` and a session marker (Jev routing; sends spawn text to an outside service) | `claude plugin install cct-jev@dagonet` |
-| `dotnet-tools`, `python-tools`, `rust-tools` | the build/test MCP server and the language coder agent | `claude plugin install <name>@dagonet` |
-| `java-tools` | the Java coder agent only (no MCP server) | `claude plugin install java-tools@dagonet` |
+| User files | `CLAUDE.md` and `settings.json` in `~/.claude` | the user; the source is `user-level-reference/` |
+| Plugin `cct` | `agents/`, `skills/`, `hooks/`, `output-styles/`, `bin/` | a plugin update |
+| Optional plugins | extra hooks, skills, language coders, MCP servers | the user installs them by name |
+| Project files | see the next table | setup once, then `/cct:sync-template` |
 
-- **The machine's choice is its `enabledPlugins`.** No separate file records which optional plugins a machine wants. This server and the PC run `cct-guards`, `cct-learning` and `cct-helpers`, not `cct-jev`, and a language plugin only where that language is in use.
-- **Installer.** `bash scripts/install-user-level-linux.sh --with cct-guards,cct-learning,cct-helpers` installs the named plugins next to `cct` (names are checked against `.claude-plugin/marketplace.json` before anything is removed; the flag may repeat; no flag installs none). `--codex` adds step 5, `scripts/codex-setup.py`, and prints the one root `sudo` line when `/etc/codex/hooks.json` is absent or differs; without `--codex` no Codex path is touched. A re-run without `--with` keeps the optional plugins already installed, as it does for every dagonet sub-plugin.
-- **Delivery check.** `scripts/verify-user-level-drift.sh` prints one `OPTIONAL PLUGINS` line (information) and counts drift only when `enabledPlugins` enables a dagonet plugin that is not installed (`OPTIONAL PLUGIN MISSING`). An installed plugin at another version is the sub-plugin drift it always was.
-- **Static checks, not a per-commit install test.** Consistency checks pin the plugin versions to `VERSION`, the pinned helper copies, "no file under a moved part remains in the `cct` root" and "if installed" wording in the templates. The one real install is `scripts/plugin-smoke.sh` row 11 (`claude -p --plugin-dir` with `cct` alone: no registered command names a moved script), run at release, not per commit.
-- **Agent types.** One table in `hooks/lib/agent-model.sh` gives the six core types and the four language coders (`dotnet-tools:dotnet-coder`, `python-tools:python-coder`, `rust-tools:rust-coder`, `java-tools:java-coder`) their model and pipeline flag, so the model floor and the report contract treat a plugin coder like a core one.
-- **Moving a project.** `/cct:sync-template` carries the template changes. If a file the project keeps still uses a pre-v7 name, step 8 prints a warning with the new name through `skills/sync-template/old-names.sh` and edits nothing. The old-to-new map is in the CHANGELOG's v7.0.0 section.
+- For settings and other items with the same name, the project wins over the user level.
+- Plugin agents have a prefix: `cct:coder`. A project's own agent stands beside them and never replaces one.
 
-## AGENT_TEAM.md v2.0 -- Dual-Mode Workflow
+### Files in a project
 
-The v2.0 workflow separates **project-specific config** (`PROJECT_CONTEXT.md`) from the **shared workflow definition** (`AGENT_TEAM.md`). AGENT_TEAM.md is identical across all six template variants -- only PROJECT_CONTEXT.md varies.
+| File | Purpose | Owner |
+|---|---|---|
+| `CLAUDE.md` | How the session works. Its last line imports the next file | template |
+| `.claude/project-instructions.md` | The project's own instructions | project |
+| `AGENT_TEAM.md` | Roles, tiers, merge steps. Read on demand | template |
+| `PROJECT_CONTEXT.md` | Commands, paths, and the keys that hooks read, such as `**Gate**` | project |
+| `PROJECT_STATE.md` | Goal, current step and, in one mode, the backlog | project |
+| `.claude/rules/*.md` | Language rules, loaded when a matching file is touched | template |
+| `.claude/rules/project.md` | The project's own rules, always loaded | project |
+| `.claude/settings.json` | Permissions and the plugin-off guard | template |
+| `hooks/` | Only `git-pre-push.sh` and two libraries. All other hooks run from the plugin | template |
 
-### Key Files
+"Template" files are updated by a sync, "project" files are filled once and then left alone. The exact list is `templates/ownership.json`; how a sync works is in [`template-sync.md`](template-sync.md).
 
-| File | Purpose | Varies per template? |
-|------|---------|---------------------|
-| `PROJECT_CONTEXT.md` | Tech stack, commands, paths, task source mode | Yes |
-| `AGENT_TEAM.md` | Roles, tiers, mode table, worktrees, merge, rules | No (identical) |
-| `PROJECT_STATE.md` | `## Now`, sprint state and, in plan-files mode, the `## Backlog` the backlog hooks read | No |
+`AGENT_TEAM.md` and `.claude/settings.json` are byte-identical in all six variants. The [variants](templates.md) differ in `CLAUDE.md`, `PROJECT_CONTEXT.md` and the language rules.
 
-### Task Source Modes
+## The plugins
 
-Each project chooses ONE mode via the `**Task source**` field in `PROJECT_CONTEXT.md`:
+```mermaid
+flowchart LR
+  M["Marketplace<br/>dagonet"] --> C["cct<br/>the core"]
+  M --> W["Work habits:<br/>cct-guards, cct-learning,<br/>cct-helpers, cct-jev"]
+  M --> L["Languages:<br/>dotnet-, python-,<br/>rust-, java-tools"]
+  M --> V["MCP servers:<br/>git-, github-,<br/>ollama-tools"]
+```
 
-| Mode | Task Definition | Branch Naming | Commit Convention |
-|------|----------------|---------------|-------------------|
-| `github-issues` | GitHub Issues with AC | `feature/issue-{number}` | `issue-{number}: description` |
-| `plan-files` | `docs/plans/sprint-N-*.md` | PO specifies per task | `feat:` / `fix:` / `chore:` prefixes |
-| `open-brain` | as `plan-files` | as `plan-files` | as `plan-files` |
+`cct` is the core: six agents, four skills, the report style and every hook that keeps a project safe. Nothing else is installed by default. Texts that mention an optional part say "if it is installed". Install lines are in the [README](../README.md#optional-plugins).
 
-The mode also says where the backlog lives ([fields](templates.md#task-source-and-backlog-project)). The **Mode Behavior Table** in AGENT_TEAM.md maps workflow actions to mode-specific targets.
-
-## Tiered Sprint Model
-
-| Tier | Scope | Agents | Testing |
-|------|-------|--------|--------|
-| T1 Trivial | < 10 lines, config/style | 1 coder (solo, uniform PR pipeline) | Coder runs gate (build + existing suite) |
-| T2 Simple | 1-2 files, < 50 lines | coder + code-reviewer | Tests if logic changes; coder runs gate |
-| T3 Standard | Multi-file, < 200 lines | coder + reviewer + tester | TDD required |
-| T4 Complex | Architectural, > 200 lines | architect + coder(s) + reviewer + tester | Full BDD/TDD |
-
-**Model & effort policy:** the orchestrator model is a per-session `/model` choice — `fable` for T3/T4 (multi-file or architectural) sessions, `opus` for T1/T2. Fable 5 needs fewer prompts and steers and sustains longer, higher-autonomy sessions. Session effort ships **unset** (the model's own default); effort is raised per role in the agent frontmatter — `architect` and `code-reviewer` at `xhigh`, workers at `medium`, `Explore` at `low`. Full rule set: `AGENT_TEAM.md` → *Model & Effort Policy*.
-
-Every agent file declares its own `model:` and `effort:`, so cost follows the job instead of the session:
-
-| Agents | `model:` | `effort:` | Notes |
-|---|---|---|---|
-| `Explore` | `haiku` | `low` | Spawned as `cct:Explore`; the built-in `Explore` would otherwise inherit the session model |
-| `coder`, `*-coder`, `tester` | `sonnet` | `medium` | The coders run with `isolation: worktree`; `tester` does not |
-| `ops` | `sonnet` | `medium` | |
-| `architect`, `code-reviewer` | `opus` | `xhigh` | Judgement work, not throughput work |
-
-**Aliases only** (`sonnet` / `opus` / `haiku` / `fable` / `inherit`) — a pinned `claude-*` id bypasses a model proxy, and the verify script rejects one. **Pass `model:` in an Agent call only to step up after a failure** (the user-level ladder; the `Step-up:` note names the rung): it overrides the agent file. The diagnostic rule, stated once in `AGENT_TEAM.md` → *Model & Effort Policy*: wrong despite full context → bigger model; skipped files or tests not run → raise effort.
-
-**Delegate-everything model:** the PO never does hands-on work at any tier — coding, reviewing, testing, builds, env setup (`ops` agent), and exploration (`Explore` agent) are all sub-agent work, enforced by `hooks/enforce-delegation.sh` (registered by the plugin). The PO's write surface is limited to orchestration files — enumerated once, in the `enforce-delegation.sh` row of the hook table below.
-
-## Context Budget
-
-Anthropic's [*The new rules of context engineering for Claude 5 generation models*](https://claude.com/blog/the-new-rules-of-context-engineering-for-claude-5-generation-models) (2026-07-24) argues that newer models are hurt, not helped, by large prescriptive system prompts — Anthropic removed over 80% of Claude Code's own system prompt with no measurable loss on their coding evals. The guidance: unhobble the model, delete conflicting directives, disclose procedures progressively, and put tool instructions in tool descriptions rather than the prompt. The toolkit applies it like this:
-
-| Blog principle | How the toolkit applies it |
+| Plugin | What it adds |
 |---|---|
-| **Progressive disclosure** | `AGENT_TEAM.md` is **not** read at session start — the bootstrap loads it only when spawning a sprint, writing a spawn brief, or answering merge/escalation questions. `VERIFICATION_PLAYBOOK.md` and all skills load on trigger, not up front. Language conventions live in path-scoped `.claude/rules/*.md` files that arrive only when Claude touches a matching file; the unscoped `project.md` each variant also ships is an always-loaded row in the table below. |
-| **Mechanism over mandate** | **Hook scripts** (registered by the cct plugin) enforce the rules that prose used to repeat — tests before a commit, no push to main, merge gate, delegation, a project-scope deny on editing-tool writes to a synced project's `CLAUDE.md`, and two advisory time-sink hooks: `deny-hang-shapes` refuses heredoc-into-file writes, sleep/until/while polling loops and a leading `cd` before two or more commands, and `model-floor` refuses a spawn that names no model, of a type with none of its own, and names the project's default. If `cct-guards` is installed it adds the subagent budget and a per-project post-edit build; if `cct-learning` is installed, a retro ledger of subagent failures replayed at session start. Consistency assertions and hook fixtures keep them from drifting; **the counts live in `CHANGELOG.md` and nowhere else**, so there is one place for them to drift out of. Where a hook enforces a rule, the prose does not need to shout it. |
-| **Declared keys over remembered rules** | A project states its facts once in `PROJECT_CONTEXT.md` and a hook reads them: `**Gate**`, `**Test**`, `**Protected branches**`, `**Gate-checked branches**`, `**Post-edit build**`, `**PO write surface**`, and, all opt-in, `**Test paths**`, `**Gate extra**`, `**Subagent default model**` and `**Test timeout**` (which also bounds the Gate fallback when there is no `**Test**`). An unfilled `{{placeholder}}` is *reported*, never silently treated as absent. The rule lives where it is enforced, not where someone has to remember it. |
-| **Tool instructions live with the tools** | MCP usage rules point at the tool catalog instead of duplicating schemas; the project's own MCP notes say *when* to prefer a server, not what its parameters are. |
-| **Let the model use judgement** | Tier tables are **caps, not targets** — "pick the lowest defensible tier and justify escalation, not restraint." Question-shaped turns spawn at most one agent. |
+| `cct-guards` | Limits for file reads, command output and tool calls; a build after an edit |
+| `cct-learning` | A list of agent failures, shown at session start; the skill `retro-review` |
+| `cct-helpers` | The skills `commit`, `contribute-upstream`, `karpathy-guidelines`, `mcp-usage` |
+| `cct-jev` | Model choice by an outside service; the skill `jev` |
+| `dotnet-tools`, `python-tools`, `rust-tools` | A language coder and its MCP server |
+| `java-tools` | A language coder |
+| `git-tools`, `github-tools`, `ollama-tools` | An MCP server |
 
-Measured state of this repo (general variant; the version columns are historical `wc -c` figures, the last column is `wc -c` at v7.5.0):
+- The root of this repository is the root of `cct`. The others live in `plugins/<name>/`.
+- A plugin can use only its own files. So some hook libraries exist in several plugins; a consistency check keeps the copies equal.
+- All plugins carry the version in `VERSION`.
 
-| | Baseline (v1.3) | v1.5 | v2.0 | v2.1 | v3.1 (v3.1.0) | v4.0.3 | v4.1.0 | v4.1.1 | v4.1.2 | v4.2.0 | v4.3.0 | v4.3.1 | v4.4.0 | v4.4.1 | v4.4.2 | v4.5.0 | v4.5.1 | v4.5.2 | v4.6.0 | v4.6.1 | v4.6.2 | v5.0.0 | v5.1.0 | v5.1.1 | v5.1.2 | v5.2.0 | v5.2.1 | v6.0.0 | v6.1.0 | v6.2.0 | v7.0.0 | v7.0.1 | v7.1.0 | v7.2.0 | v7.2.1 | v7.3.0 | v7.4.0 | **v7.5.0** | Loaded |
-| --- | --- | --|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- |-- | --- | --- | --- | --- | --- |---| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `templates/general/CLAUDE.md` | 17,871 | 13,735 | 10,362 | 10,560 | 6,143 | 6,143 | 6,114 | 6,114 | 6,114 | 6,114 | 6,114 | 6,114 | 6,114 | 6,114 | 6,114 | 5,977 | 5,977 | 5,977 | 5,977 | 5,977 | 5,977 | 5,965 | 5,965 | 6,141 | 6,141 | 6,141 | 6,141 | 6,141 | 6,141 | 6,141 | 6,085 | 6,085 | 6,085 | 6,085 | 6,085 | 6,085 | 6,058 | **6,058** | every session |
-| `templates/general/CLAUDE.local.md` | 13,845 | 9,352 | 9,417 | 9,417 | 8,655 | — (retired v4.0.1) | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | **—** | — |
-| user-level `CLAUDE.md` | 8,505 | 8,505 | 5,089 | 5,076 | 5,076 | 5,453 | 5,453 | 5,453 | 6,622 | 6,622 | 7,448 | 7,448 | 7,585 | 7,585 | 7,585 | 7,585 | 7,585 | 7,585 | 7,585 | 7,585 | 7,585 | 7,817 | 7,817 | 7,817 | 7,817 | 7,817 | 7,817 | 7,817 | 7,817 | 7,817 | 7,828 | 7,828 | 7,852 | 7,852 | 7,852 | 7,852 | 7,852 | **7,852** | every session |
-| output style `pm-report` (user level through v4.6.2, the cct plugin's `cct:pm-report` since v5.0; default on; `/output-style default` removes it) | — | — | — | — | — | — | — | — | — | 2,736 | 2,736 | 2,736 | 2,736 | 2,736 | 2,736 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | 2,681 | **2,681** | every session |
-| `.claude/rules/project.md` (unscoped, `once`) | — | — | — | — | 634 | 707 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | 742 | **742** | every session (measured v4.0.1: an unscoped rules file loads at session start) |
-| `.claude/project-instructions.md` (once, seed only) | — | — | — | — | — | — | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 823 | 844 | 844 | 844 | 844 | 844 | 844 | 844 | **844** | every session (v4.1.0: `CLAUDE.md`'s last line imports it, `@.claude/project-instructions.md`; the byte count is the SEED's — a consumer's own content lives in this file and is theirs, never counted here) |
-| **harness-injected at session start** | **40,221** | 31,592 | 24,868 | 25,053 | 19,874 | 12,303 | 13,132 | 13,132 | 14,301 | 17,037 | 17,863 | 17,863 | 18,000 | 18,000 | 18,000 | 17,808 | 17,808 | 17,808 | 17,808 | 17,808 | 17,808 | 18,028 | 18,028 | 18,204 | 18,204 | 18,204 | 18,204 | 18,204 | 18,204 | 18,204 | 18,180 | 18,180 | 18,204 | 18,204 | 18,204 | 18,204 | 18,177 | **18,177** | unconditional |
-| `PROJECT_CONTEXT.md` | 946 | 946 | 946 | 946 | 3,170 | 3,422 | 3,422 | 3,422 | 3,569 | 3,569 | 4,709 | 5,128 | 5,258 | 5,258 | 5,258 | 5,258 | 5,258 | 5,258 | 5,258 | 5,258 | 5,258 | 5,244 | 5,244 | 5,244 | 5,244 | 5,244 | 5,244 | 5,244 | 5,244 | 5,244 | 5,276 | 5,276 | 5,276 | 5,276 | 5,276 | 5,276 | 5,372 | **5,331** | read on instruction (bootstrap step 3) as a tool result; hooks read it too, but a PreToolUse hook's bytes never reach the model |
-| **at the end of bootstrap** | **41,167** | 32,538 | 25,814 | 25,999 | 23,044 | 15,725 | 16,554 | 16,554 | 17,870 | 20,606 | 22,572 | 22,991 | 23,258 | 23,258 | 23,258 | 23,066 | 23,066 | 23,066 | 23,066 | 23,066 | 23,066 | 23,272 | 23,272 | 23,448 | 23,448 | 23,448 | 23,448 | 23,448 | 23,448 | 23,448 | 23,456 | 23,456 | 23,480 | 23,480 | 23,480 | 23,480 | 23,549 | **23,508** | |
-| `AGENT_TEAM.md` | 47,968 | 49,724 | 49,724 | 53,288 | 20,472 | 20,467 | 20,454 | 20,454 | 20,442 | 20,442 | 20,476 | 20,462 | 20,462 | 20,462 | 20,462 | 17,741 | 17,741 | 17,741 | 17,741 | 17,741 | 17,741 | 17,941 | 17,941 | 17,941 | 17,941 | 18,960 | 18,960 | 18,960 | 18,960 | 18,960 | 20,373 | 20,373 | 20,373 | 20,436 | 20,436 | 20,436 | 20,218 | **20,477** | **on demand only** |
-| `VERIFICATION_PLAYBOOK.md` | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | 2,519 | **2,519** | on demand |
-| skills | 11 | 12 | 7 | 8 | 8 | 8 | 8 | 8 | 8 | 9 | 9 | 9 | 10 | 10 | 10 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 3 core (9 with every optional plugin) | 3 core (9 with every optional plugin) | 3 core (9 with every optional plugin) | 3 core (9 with every optional plugin) | 3 core (9 with every optional plugin) | 3 core (9 with every optional plugin) | 4 core (10 with every optional plugin) | **4** core (10 with every optional plugin) | on trigger |
-| agents (cct plugin, `cct:<name>`; templates shipped their own through v4.6.2) | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 6 core (10 with the four language plugins) | 6 core (10 with the four language plugins) | 6 core (10 with the four language plugins) | 6 core (10 with the four language plugins) | 6 core (10 with the four language plugins) | 6 core (10 with the four language plugins) | 6 core (10 with the four language plugins) | **6** core (10 with the four language plugins) | on spawn (each agent's file loads into its own context, not the PO's) |
-| process share (subagents, by context load / by wall-clock; `scripts/measure-process.py`) | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | before: pending (local baseline, `docs/plans/measurements/process-v4.3.0.md`) · after: pending | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | measured from transcripts, not loaded |
+## One tool call
 
-**v4.1.1's column is unchanged from v4.1.0's, byte for byte — re-measured with `wc -c`, not carried forward** (except the `AGENT_TEAM.md` cell — corrected below). The patch touched the server, the hooks, the consistency script, and the sync-template skill; no task changed a `CLAUDE.md`, a `.claude/rules/project.md`, a `.claude/project-instructions.md` seed, the user-level `CLAUDE.md`, or a `PROJECT_CONTEXT.md` in any variant, so the file set feeding both subtotals is identical to v4.1.0's. **v4.1.2 moves three files, and only three**, each re-measured with `wc -c` at this release's own tip rather than carried forward: the reference user-level `CLAUDE.md` gains a "Git Worktrees — declared location" section (**5,453 → 6,622 B, +1,169 B**), every variant's `PROJECT_CONTEXT.md` gains one byte-identical clause naming `EnterWorktree`'s fixed, unconfigurable location (general **3,422 → 3,569 B, +147 B**, the same +147 B on all six variants), and the on-demand `AGENT_TEAM.md` gains one new orphan-job-liveness paragraph but nets **20,454 → 20,442 B, −12 B** per variant once a later trim pass removes prose that restated a rule stated elsewhere in the same file — a net decrease despite the addition, because the trim removed more than the paragraph added. (This table's v4.1.0/v4.1.1 `AGENT_TEAM.md` cells used to read 20,467, which never matched either release tag's actual `wc -c` — both `v4.1.0` and `v4.1.1` measure 20,454 B for `templates/general/AGENT_TEAM.md`; that 13 B discrepancy predates this release, and the cell was carried forward from a wrong v4.1.0 figure rather than re-measured. **Corrected 2026-09-26 (post-release):** both cells now read 20,454. The v4.1.2 figure above is this release's own fresh measurement, not derived from the questionable prior column.) General's harness-injected/bootstrap subtotals move **13,132 → 14,301 (+1,169 B)** and **16,554 → 17,870 (+1,316 B = 1,169 + 147)**; `CLAUDE.md` and `.claude/rules/project.md` are untouched. Per-variant harness-injected at v4.1.2 (variant `CLAUDE.md` + `project.md` + the user-level `CLAUDE.md` + the `project-instructions.md` seed, all measured `wc -c`): general **14,301** · java 14,293 · dotnet-maui 14,297 · python 14,297 · dotnet 14,298 · rust-tauri 14,299; at the end of bootstrap (+ `PROJECT_CONTEXT.md`): general **17,870** · python 17,999 · java 18,020 · dotnet 18,046 · rust-tauri 18,218 · dotnet-maui 18,397 — each variant's delta from its own v4.1.1 figure is uniformly +1,169 B (injected) / +1,316 B (bootstrap), since the two files that moved (user-level `CLAUDE.md`, `PROJECT_CONTEXT.md`'s new clause) both move by the same byte count in every variant. **v4.2.0 adds one row to this table: the `pm-report` output style, injected into the system prompt at session start.** No `templates/*/CLAUDE.md`, `PROJECT_CONTEXT.md` or `.claude/rules/project.md` moved this release — every one of those figures repeats its v4.1.2 value unchanged. General's harness-injected/bootstrap subtotals move **14,301 → 17,037 (+2,736 B)** and **17,870 → 20,606 (+2,736 B)**; the style's own bytes (`user-level-reference/output-styles/pm-report.md`, `wc -c` = 2,736) are the entire delta, both subtotals, in every variant. Per-variant harness-injected at v4.2.0 (variant `CLAUDE.md` + `project.md` + the user-level `CLAUDE.md` + the `project-instructions.md` seed + the `pm-report` style, all measured `wc -c` at this release's own tip): general 6,114 + 742 + 6,622 + 823 + 2,736 = **17,037** · java 6,106 + 742 + 6,622 + 823 + 2,736 = 17,029 · dotnet-maui 6,110 + 742 + 6,622 + 823 + 2,736 = 17,033 · python 6,110 + 742 + 6,622 + 823 + 2,736 = 17,033 · dotnet 6,111 + 742 + 6,622 + 823 + 2,736 = 17,034 · rust-tauri 6,112 + 742 + 6,622 + 823 + 2,736 = 17,035; at the end of bootstrap (+ that variant's own `PROJECT_CONTEXT.md`): general 17,037 + 3,569 = **20,606** · python 17,033 + 3,702 = 20,735 · java 17,029 + 3,727 = 20,756 · dotnet 17,034 + 3,748 = 20,782 · rust-tauri 17,035 + 3,919 = 20,954 · dotnet-maui 17,033 + 4,100 = 21,133. Every variant's delta from its own v4.1.2 figure is +2,736 B (injected and bootstrap alike), because the one file that moved (the output style) is not per-variant and adds the same byte count everywhere — an observation, not the derivation: each total above is summed from this release's own measured components, never v4.1.2's total plus a constant.
+```mermaid
+flowchart LR
+  C["Claude wants<br/>to use a tool"] --> H{"Hooks for<br/>this tool"}
+  H -->|"one refuses"| X["Refused:<br/>Claude reads why"]
+  H -->|"none refuses"| P{"Permission<br/>rules"}
+  P -->|"denied"| X
+  P -->|"allowed"| T["Tool runs"]
+  T --> A["Hooks after<br/>the call"]
+  A --> R["Claude reads<br/>the result"]
+```
 
-**v4.3.0 moves two always-loaded files and one on-demand file, each re-measured with `wc -c` at this release's own tip rather than carried forward.** The reference user-level `CLAUDE.md` gains a Write-tool note and a new `## Sub-Agent Model Choice` section (**6,622 → 7,448 B, +826 B**); every variant's `PROJECT_CONTEXT.md` gains the commented `**Test paths**`, `**Gate extra**` and `**Subagent default model**` examples (general **3,569 → 4,709 B, +1,140 B**; dotnet, dotnet-maui, python and rust-tauri also +1,140 B; java **+1,149 B**, because its commented example path is longer); the on-demand `AGENT_TEAM.md` gains the model-ownership line and goes **20,442 → 20,476 B, +34 B** per variant (4 B under the 20,480 B cap of check 35). `CLAUDE.md`, `.claude/rules/project.md`, the `project-instructions.md` seed and the `pm-report` style are untouched. General's harness-injected/bootstrap subtotals move **17,037 → 17,863 (+826 B)** and **20,606 → 22,572 (+1,966 B = 826 + 1,140)**. Per-variant harness-injected at v4.3.0 (variant `CLAUDE.md` + `project.md` + the user-level `CLAUDE.md` + the `project-instructions.md` seed + the `pm-report` style, all measured `wc -c`): general 6,114 + 742 + 7,448 + 823 + 2,736 = **17,863** · java 6,106 + 742 + 7,448 + 823 + 2,736 = 17,855 · dotnet-maui 6,110 + 742 + 7,448 + 823 + 2,736 = 17,859 · python 6,110 + 742 + 7,448 + 823 + 2,736 = 17,859 · dotnet 6,111 + 742 + 7,448 + 823 + 2,736 = 17,860 · rust-tauri 6,112 + 742 + 7,448 + 823 + 2,736 = 17,861; at the end of bootstrap (+ that variant's own `PROJECT_CONTEXT.md`): general 17,863 + 4,709 = **22,572** · python 17,859 + 4,842 = 22,701 · java 17,855 + 4,876 = 22,731 · dotnet 17,860 + 4,888 = 22,748 · rust-tauri 17,861 + 5,059 = 22,920 · dotnet-maui 17,859 + 5,240 = 23,099. Each variant's delta from its own v4.2.0 figure is +826 B injected and +1,966 B bootstrap (java +1,975 B), the two moved files being the only change; each total is summed from this release's own measured components, never v4.2.0's total plus a constant.
+1. Claude Code hands the call to every hook that is registered for this tool. One refusal is enough.
+2. For a shell command there is one entry, `hooks/dispatch.sh`. It runs the guards one after the other in one process and stops at the first refusal. Its tables are the list of guards; the reasons are in the [design](plans/2026-11-01-v6.0-hook-dispatcher-design.md).
+3. All other `cct` hooks start through `hooks/run-hook.sh`, apart from the session marker.
+4. Hooks after the call cannot undo it. They shorten output or add a note.
 
-**v4.3.1 moves one always-loaded file and one on-demand file, each re-measured with `wc -c` at this release's own tip rather than carried forward.** Every variant's `PROJECT_CONTEXT.md` gains the commented `**Test timeout**` example (general **4,709 → 5,128 B, +419 B**; the same +419 B in dotnet, dotnet-maui, java, python and rust-tauri); the on-demand `AGENT_TEAM.md` replaces its stale `.gate/last-pass.json` references with the artifact wording and goes **20,476 → 20,462 B, −14 B** per variant (18 B under the 20,480 B cap of check 35). `CLAUDE.md`, `.claude/rules/project.md`, the `project-instructions.md` seed, the user-level `CLAUDE.md` and the `pm-report` style are untouched, so the harness-injected subtotal is unchanged in every variant. General's harness-injected/bootstrap subtotals move **17,863 → 17,863 (+0 B)** and **22,572 → 22,991 (+419 B)**. Per-variant harness-injected at v4.3.1 (variant `CLAUDE.md` + `project.md` + the user-level `CLAUDE.md` + the `project-instructions.md` seed + the `pm-report` style, all measured `wc -c`): general 6,114 + 742 + 7,448 + 823 + 2,736 = **17,863** · java 6,106 + 742 + 7,448 + 823 + 2,736 = 17,855 · dotnet-maui 6,110 + 742 + 7,448 + 823 + 2,736 = 17,859 · python 6,110 + 742 + 7,448 + 823 + 2,736 = 17,859 · dotnet 6,111 + 742 + 7,448 + 823 + 2,736 = 17,860 · rust-tauri 6,112 + 742 + 7,448 + 823 + 2,736 = 17,861; at the end of bootstrap (+ that variant's own `PROJECT_CONTEXT.md`): general 17,863 + 5,128 = **22,991** · python 17,859 + 5,261 = 23,120 · java 17,855 + 5,295 = 23,150 · dotnet 17,860 + 5,307 = 23,167 · rust-tauri 17,861 + 5,478 = 23,339 · dotnet-maui 17,859 + 5,659 = 23,518. Each variant's bootstrap total moves +419 B from its own v4.3.0 figure and its injected total does not move; each total is summed from this release's own measured components, never v4.3.0's total plus a constant.
+### Where a hook acts
 
-**v4.4.0 moves two always-loaded files, re-measured with `wc -c` at this release's own tip rather than carried forward.** The reference user-level `CLAUDE.md` gains the U-1 exception to "every Agent spawn names its `model`" (omit it while Jev routing is on in the repo) and goes **7,448 → 7,585 B, +137 B**. Every variant's `PROJECT_CONTEXT.md` gains the Gate-fallback clause in its commented `**Test timeout**` example (general **5,128 → 5,258 B, +130 B**; +130 B in every variant). Every variant's `CLAUDE.md` and `.claude/rules/project.md`, the `project-instructions.md` seed, the `pm-report` style, `AGENT_TEAM.md` (20,462 B) and `VERIFICATION_PLAYBOOK.md` (2,519 B) repeat their v4.3.1 bytes. The skills row goes 9 → 10 with the user-invoked `jev` skill; the release's hook lib (`hooks/lib/agent-model.sh`), checks and fixtures are not loaded into context. General's harness-injected/bootstrap subtotals move **17,863 → 18,000 (+137 B)** and **22,991 → 23,258 (+267 B)**. Per-variant harness-injected at v4.4.0 (variant `CLAUDE.md` + `project.md` + the user-level `CLAUDE.md` + the `project-instructions.md` seed + the `pm-report` style, all measured `wc -c`): general 6,114 + 742 + 7,585 + 823 + 2,736 = **18,000** · java 6,106 + 742 + 7,585 + 823 + 2,736 = 17,992 · dotnet-maui 6,110 + 742 + 7,585 + 823 + 2,736 = 17,996 · python 6,110 + 742 + 7,585 + 823 + 2,736 = 17,996 · dotnet 6,111 + 742 + 7,585 + 823 + 2,736 = 17,997 · rust-tauri 6,112 + 742 + 7,585 + 823 + 2,736 = 17,998; at the end of bootstrap (+ that variant's own `PROJECT_CONTEXT.md`): general 18,000 + 5,258 = **23,258** · python 17,996 + 5,391 = 23,387 · java 17,992 + 5,425 = 23,417 · dotnet 17,997 + 5,437 = 23,434 · rust-tauri 17,998 + 5,608 = 23,606 · dotnet-maui 17,996 + 5,789 = 23,785. Each variant's harness-injected total moves +137 B and its bootstrap total +267 B from its own v4.3.1 figures; each total is summed from this release's own measured components, never v4.3.1's total plus a constant. Conditional cost outside the table: in a repo where Jev is on, the `SessionStart` notice prints one line into each new session, 181 B (`wc -c` on the echoed text). Whether the `disable-model-invocation` skill adds bytes to the skill listing is not measured.
+- **In every repository:** `no-push-main`, `deny-secret-reads`, `deny-hang-shapes`, `model-floor`, `merge-consent`, `verify-hooks`, `bash-output-guard`, the session markers, and the hooks for Codex and Jev when those are in use.
+- **Only in a toolkit project,** one with `.claude/template-manifest.json`: all others.
+- A plugin hook steps aside when the project or the user still registers its own copy, so that none runs twice.
 
-**v4.4.1's column is unchanged from v4.4.0's, byte for byte — re-measured with `wc -c`, not carried forward.** The hotfix changed the user-level exec-form registration strings (`user-level-reference/settings.json`), the test suite, `VERSION` and the sync-template skill's version marker; no variant `CLAUDE.md`, unscoped `project.md`, user-level `CLAUDE.md` or `PROJECT_CONTEXT.md` changed. General's subtotals stay **18,000** and **23,258**; the per-variant figures above repeat.
+### When a hook itself is broken
 
-**v4.4.2's column is unchanged from v4.4.1's, byte for byte — re-measured with `wc -c`, not carried forward.** The patch changed `hooks/git-pre-push.sh` message text, one test block, `VERSION` and the sync-template skill (text edits and its version marker); no variant `CLAUDE.md`, unscoped `project.md`, user-level `CLAUDE.md` or `PROJECT_CONTEXT.md` changed. General's subtotals stay **18,000** and **23,258**; the per-variant figures above repeat.
+| Hooks | A missing script |
+|---|---|
+| The safety hooks: `no-push-main`, `deny-secret-reads`, `pre-commit-test`, `gate-before-merge`, `backlog-item-check`, `deny-claude-md-writes` | refuses the call |
+| `enforce-delegation`, `read-size-gate`, `agent-budget-warn` | warns and lets the call pass |
+| All others | lets the call pass silently |
 
-**v4.5.0 moves two always-loaded files and one on-demand file, each re-measured with `wc -c` at this release's own tip rather than carried forward.** Every variant's `CLAUDE.md` drops the skills mandate and the binding-table pointers (A6; general **6,114 → 5,977 B, −137 B**; java 5,969, dotnet-maui 5,973, python 5,973, dotnet 5,974, rust-tauri 5,975), and the on-demand `AGENT_TEAM.md` drops its copy-paste snippets and binding table (**20,462 → 17,741 B, −2,721 B**, identical in all six variants). The `pm-report` style's rule 9 becomes generic (a status board or dashboard, if the project or machine sets one up; **2,736 → 2,681 B, −55 B**), and the `backlog-board` skill is gone (skills 10 → 9). Every other always-loaded row repeats its v4.4.2 bytes: `.claude/rules/project.md` (742), the `project-instructions.md` seed (823), the user-level `CLAUDE.md` (7,585) and every `PROJECT_CONTEXT.md`. **Every row of this table is now capped by check 35** (the caps are listed in the CHANGELOG's v4.5.0 section), so none of them can grow back unnoticed. General's harness-injected/bootstrap subtotals move from 18,000 and 23,258 to **17,808** and **23,066** (−192 B each). Per-variant harness-injected at v4.5.0 (variant `CLAUDE.md` + `project.md` + the user-level `CLAUDE.md` + the `project-instructions.md` seed + the `pm-report` style, all measured `wc -c`): **17,808** for general (5,977 + 742 + 7,585 + 823 + 2,681; java 5,969, dotnet-maui 5,973, python 5,973, dotnet 5,974 and rust-tauri 5,975 in place of 5,977), i.e. java 17,800, dotnet-maui 17,804, python 17,804, dotnet 17,805, rust-tauri 17,806; at the end of bootstrap (+ that variant's own `PROJECT_CONTEXT.md`: general 5,258, python 5,391, java 5,425, dotnet 5,437, rust-tauri 5,608, dotnet-maui 5,789): general **23,066**, java 23,225, dotnet 23,242, python 23,195, rust-tauri 23,414, dotnet-maui 23,593. The new `process share` row is a measurement, not a loaded file: its v4.5.0 cell holds the baseline (pending, a local `docs/plans/measurements/process-v4.3.0.md`) and the after-figure (pending), both from `scripts/measure-process.py`. The `now-brief.sh` output after a compaction (at most 1,024 B, and only once a session has compacted) is a conditional cost outside the table.
+Where a hook acts and what a missing script does is set in `hooks/lib/hook-class.sh`, one file per plugin. If the dispatcher itself is missing, every shell command is refused.
 
-**v4.5.1's column is unchanged from v4.5.0's, byte for byte — re-measured with `wc -c` at this release's own tip, not carried forward.** The patch changed `scripts/test-hooks.sh`, `scripts/verify-template-consistency.sh`, the template-sync server (`mcp.py`, `v3.py`, `verify.py`), the `docs/template-sync.md` bullet for `effective_template_repo`, the install script `scripts/install-user-level-linux.sh` and `scripts/linux/`, `user-level-reference/README.md`, the sync-template `SKILL.md` (version marker, the restart sentence, the `<templateRepo>` paragraph and a few wording changes), `VERSION` and the CHANGELOG; no `CLAUDE.md`, `.claude/rules/project.md`, seed, `pm-report` style, user-level `CLAUDE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` or skill-count moved. Per-variant figures therefore equal v4.5.0's: harness-injected general 17,808, java 17,800, dotnet-maui 17,804, python 17,804, dotnet 17,805, rust-tauri 17,806; end of bootstrap general 23,066, java 23,225, dotnet 23,242, python 23,195, rust-tauri 23,414, dotnet-maui 23,593. The `process share` row has no new measurement this release.
+A sound hook judges the arguments of the call, not a state that the call can change first. `git checkout main && git push` is why: before the call the branch is still another one. More in [`verification.md`](verification.md).
 
-**v4.5.2's column is unchanged from v4.5.1's, byte for byte — re-measured with `wc -c` at this release's own tip, not carried forward.** The patch changed the template-sync server (`mcp.py`, `verify.py`), `hooks/bash-output-guard.sh` and its user-level mirror, `scripts/test-hooks.sh`, `scripts/test-hooks-parser-matrix.sh`, `scripts/hook-equivalence.sh`, the sync-template and contribute-upstream `SKILL.md`, `docs/template-sync.md`, `user-level-reference/settings-reference.md`, `VERSION` and the CHANGELOG; no `CLAUDE.md`, `.claude/rules/project.md`, seed, `pm-report` style, user-level `CLAUDE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` or skill-count moved. Per-variant figures therefore equal v4.5.1's: harness-injected general 17,808, java 17,800, dotnet-maui 17,804, python 17,804, dotnet 17,805, rust-tauri 17,806; end of bootstrap general 23,066, java 23,225, dotnet 23,242, python 23,195, rust-tauri 23,414, dotnet-maui 23,593. The `process share` row has no new measurement this release.
+### Switches
 
-**v4.6.0's column is unchanged from v4.5.2's, byte for byte — re-measured with `wc -c` at this release's own tip, not carried forward.** The release changed the template-sync server (`mcp.py`, `verify.py`, the new `server/tests/test_version_skew.py`), the sync-template `SKILL.md` (stated server minimum, step 1 check, version marker), `docs/template-sync.md`, `VERSION` and the CHANGELOG; no `CLAUDE.md`, `.claude/rules/project.md`, seed, `pm-report` style, user-level `CLAUDE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` or skill-count moved. Per-variant figures therefore equal v4.5.2's: harness-injected general 17,808, java 17,800, dotnet-maui 17,804, python 17,804, dotnet 17,805, rust-tauri 17,806; end of bootstrap general 23,066, java 23,225, dotnet 23,242, python 23,195, rust-tauri 23,414, dotnet-maui 23,593. The `process share` row has no new measurement this release.
+- **`.claude/git-guard-off`** in the current folder opens the git guards and `deny-hang-shapes` for one repair. It never opens the merge of a pull request, and `git-pre-push` ignores it. Delete it afterwards.
+- **`.claude/delegation-off`** lets the main session edit and build.
 
-**v4.6.1's column is unchanged from v4.6.0's, byte for byte. It was re-measured with `wc -c` at this release's own tip, not carried forward.**
-- **What the release changed:** the gate environment fingerprint (`hooks/run-gate.sh`, `hooks/lib/git-cmd.sh` and their user-level mirrors), `verify-user-level-drift.sh`, `install-user-level-linux.sh` and the new `scripts/linux/linux-render.sh`, the Linux platform block (it loads only on a Linux install and is not a column of this table), the sync-template `SKILL.md`, one `verify.py` remedy string, the tests, `VERSION` and the CHANGELOG.
-- **What did not move:** no `CLAUDE.md`, `.claude/rules/project.md`, seed, `pm-report` style, user-level `CLAUDE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` or skill count.
-- **Per-variant figures:** harness-injected general 17,808, java 17,800, dotnet-maui 17,804, python 17,804, dotnet 17,805, rust-tauri 17,806. End of bootstrap general 23,066, java 23,225, dotnet 23,242, python 23,195, rust-tauri 23,414, dotnet-maui 23,593.
-- The `process share` row has no new measurement this release.
+## Hooks
 
-**v4.6.2's column is unchanged from v4.6.1's, byte for byte. It was re-measured with `wc -c` at this release's own tip, not carried forward.**
-- **What the release changed:** `hooks/run-gate.sh` and its user-level mirror (one stderr warning), and a comment correction in `hooks/lib/git-cmd.sh` and `hooks/run-gate.sh` (plus both mirrors), the deletion of `hooks/require-skills-block.sh`, `verify-user-level-drift.sh`, the sync-template `SKILL.md` (step 6b.1c and the marker), the tests, docs, `VERSION` and the CHANGELOG. The root `CLAUDE.md` changed, but it is this repo's own file and is not a column of this table.
-- **What did not move:** no template `CLAUDE.md`, `.claude/rules/project.md`, seed, `pm-report` style, user-level `CLAUDE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` or skill count.
-- **Per-variant figures:** harness-injected general 17,808, java 17,800, dotnet-maui 17,804, python 17,804, dotnet 17,805, rust-tauri 17,806. End of bootstrap general 23,066, java 23,225, dotnet 23,242, python 23,195, rust-tauri 23,414, dotnet-maui 23,593.
-- The `process share` row has no new measurement this release.
+One row per hook. The comment at the top of each script has the details; the scripts are in `hooks/`, or in the `hooks/` folder of the plugin named.
 
-**v5.0.0 moves three always-loaded files and one on-demand file, each re-measured with `wc -c` at this release's own tip rather than carried forward.**
-- **What moved:** every variant's `CLAUDE.md` names the `cct:` agents and `cct-gate` (general **5,977 → 5,965 B**, −12 B; the other five variants −8 B each); the reference user-level `CLAUDE.md` gains the `## cct plugin` section and `cct:Explore` (**7,585 → 7,817 B, +232 B**); every variant's `PROJECT_CONTEXT.md` names `cct-gate` in place of `bash hooks/run-gate.sh` (−14 B; general **5,258 → 5,244 B**); the on-demand `AGENT_TEAM.md` names the `cct:` agents and the plugin's hooks (**17,741 → 17,941 B, +200 B**, identical in all six variants).
-- **What did not move:** `.claude/rules/project.md` (742), the `project-instructions.md` seed (823), the `pm-report` style (2,681 B; it now ships in the plugin and is selected as `cct:pm-report`, still injected at every session start), `VERIFICATION_PLAYBOOK.md` (2,519) and the skill count (9; they ship in the plugin as `/cct:<name>`). The new agents row counts the plugin's 10 agents: an on-demand row, since a spawned agent's file loads into that agent's context, not the PO's.
-- **Per-variant figures** (variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`, all `wc -c`): harness-injected general 5,965 + 742 + 7,817 + 823 + 2,681 = **18,028**, java 18,024 (5,961), dotnet-maui 18,028 (5,965), python 18,028 (5,965), dotnet 18,029 (5,966), rust-tauri 18,030 (5,967). End of bootstrap (+ that variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,272**, java 23,435, dotnet-maui 23,803, python 23,405, dotnet 23,452, rust-tauri 23,624.
-- The `process share` row has no new measurement this release.
+### Before a tool call
 
-**v5.1.0 moves no always-loaded and no on-demand file measured here; every figure was re-measured with `wc -c` at this release's tip, not carried forward, and equals v5.0.0's.**
-- **What the release changed:** the Jev router and its helpers (`redact.py`, `jev_route.py`, `jev_ctl.py`, the `jev` skill), the new `scripts/jev-tally.py`, the sync-template `SKILL.md` marker (v5.1.0), the tests, docs, `VERSION` and the CHANGELOG.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 5,965 + 742 + 7,817 + 823 + 2,681 = **18,028**, java 18,024, dotnet-maui 18,028, python 18,028, dotnet 18,029, rust-tauri 18,030. End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`): general **23,272**, java 23,435, dotnet-maui 23,803, python 23,405, dotnet 23,452, rust-tauri 23,624. `AGENT_TEAM.md` 17,941 and `VERIFICATION_PLAYBOOK.md` 2,519 (on demand), 9 skills, 10 agents.
-- The `process share` row has no new measurement this release.
+| On | Hook | What it does | What it refuses |
+|---|---|---|---|
+| every tool | plugin-off guard, inline in the project's `settings.json` | Checks that `cct` is loaded in this session | every call without the plugin |
+| shell; MCP tools that write files on GitHub | `no-push-main` | Protects `main`, `master` or the branches in `**Protected branches**` | a push or write to them, also when the branch cannot be told |
+| `Read`, Bash | `deny-secret-reads` | Protects secret files | reading `.env` and `.env.*`; examples such as `.env.example` pass |
+| shell; MCP merge tools | `gate-before-merge` | Asks for a passed `**Gate**` on this commit or the same content. A pass holds 60 minutes, or a day when content and tools are unchanged | a merge without it. Without a `**Gate**` line it does nothing |
+| shell; MCP tools that open or merge a pull request | `backlog-item-check` | Ties a pull request to a backlog item; for a merge also asks for the user's consent, a review and the newest trunk | a pull request without an item; a merge that lacks one of them; every merge through `gh` |
+| shell | `pre-commit-test` | Runs `**Test**` before a commit | a commit with red tests, or over the time limit (540 s, `**Test timeout**`) |
+| Bash | `deny-hang-shapes` | Prevents commands that stall a session | a heredoc into a file, a polling loop, a leading `cd` before two or more commands |
+| editing tools, Bash | `enforce-delegation` | Keeps the main session planning; agents pass | code edits, builds and test runs by the main session |
+| editing tools | `deny-claude-md-writes` | Protects the `CLAUDE.md` that the template owns | an edit to it; names the file to use instead |
+| `Agent` | `model-floor` | Makes every agent start name a model | a start without one, when the agent type has none either |
+| `Agent` | `jev-route` (`cct-jev`) | Picks a model and an effort, when Jev is on | nothing |
+| `Read` | `read-size-gate` (`cct-guards`) | Cuts a long read to 500 lines and names the next offset | nothing |
+| every tool, agents only | `agent-budget-warn` (`cct-guards`) | Counts an agent's calls, messages excepted, and warns at 60 | call 120, 180, 240 and so on, one call each time |
 
-**v5.1.1 moves one always-loaded file per variant and nothing else in this table; every figure was re-measured with `wc -c` at this release's tip, not carried forward.**
-- **What moved:** every variant's `CLAUDE.md` no longer names `hooks/retro-brief.sh` on the RETRO line (a v5 project has no such file; the plugin runs the hook) and gains two superpowers 7.0.0 lines (specs and plans go in `docs/plans/`; choose Subagent-driven, not Native): **+176 B in each variant** (general 5,965 → **6,141**; java 5,961 → 6,137, dotnet-maui 5,965 → 6,141, python 5,965 → 6,141, dotnet 5,966 → 6,142, rust-tauri 5,967 → 6,143). rust-tauri is now 1 B under the 6,144 B cap of check 35.
-- **What did not move:** `.claude/rules/project.md` (742), the `project-instructions.md` seed (823), the user-level `CLAUDE.md` (7,817), the `pm-report` style (2,681), every `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` (17,941), `VERIFICATION_PLAYBOOK.md` (2,519), 9 skills, 10 agents. The release also changed the sync-template `SKILL.md`, `hooks/enforce-delegation.sh`, `skills/jev/jev_ctl.py`, `scripts/verify-user-level-drift.sh`, the README (rewritten; its old per-release table is frozen at v5.1.0 in `docs/history.md`), `VERSION` and the CHANGELOG: none of them is a column of this table.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,141 + 742 + 7,817 + 823 + 2,681 = **18,204**, java 18,200, dotnet-maui 18,204, python 18,204, dotnet 18,205, rust-tauri 18,206. End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,448**, java 23,611, dotnet-maui 23,979, python 23,581, dotnet 23,628, rust-tauri 23,800.
-- The `process share` row has no new measurement this release.
+"Shell" means Bash and PowerShell. The guards run in this order:
 
-**v5.1.2's column is unchanged from v5.1.1's, byte for byte. It was re-measured with `wc -c` at this release's tip, not carried forward.**
-- **What the release changed:** the template-sync server (`template_finalize_sync` and `template_apply_file`), its tests, the sync-template `SKILL.md` (step 7 and the report's Warnings line, plus the version marker and the server floor under Requires (5.1.2)), the pins in the docs, `VERSION` and the CHANGELOG; none of them is a column of this table.
-- **What did not move:** no `CLAUDE.md`, `.claude/rules/project.md`, seed, `pm-report` style, user-level `CLAUDE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md`, `VERIFICATION_PLAYBOOK.md` or skill and agent count.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,141 + 742 + 7,817 + 823 + 2,681 = **18,204**, java 18,200, dotnet-maui 18,204, python 18,204, dotnet 18,205, rust-tauri 18,206. End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,448**, java 23,611, dotnet-maui 23,979, python 23,581, dotnet 23,628, rust-tauri 23,800.
-- The `process share` row has no new measurement this release.
+- **Bash:** `no-push-main`, `deny-secret-reads`, `gate-before-merge`, `backlog-item-check`, `pre-commit-test`, `deny-hang-shapes`, `enforce-delegation`.
+- **PowerShell:** `no-push-main`, `gate-before-merge`, `backlog-item-check`, `pre-commit-test`.
 
-**v5.2.0 moves one on-demand file and no always-loaded file; every figure was re-measured with `wc -c` at this release's tip, not carried forward.**
-- **What moved:** the on-demand `AGENT_TEAM.md` gains the `cct-gate <dir>` wording, the harness isolation guard paragraph and the agent budget line (**17,941 → 18,960 B, +1,019 B**, identical in all six variants, 1,520 B under the 20,480 B cap of check 35).
-- **What did not move:** every variant's `CLAUDE.md`, `.claude/rules/project.md` (742), the `project-instructions.md` seed (823), the user-level `CLAUDE.md` (7,817), the `pm-report` style (2,681), every `PROJECT_CONTEXT.md`, `VERIFICATION_PLAYBOOK.md` (2,519), 9 skills, 10 agents. The release also changed `hooks/deny-secret-reads.sh`, `hooks/run-gate.sh`, the six `.gitattributes` templates, the five coder agents and `ops`, the template-sync server, `skills/sync-template/region.sh` and `SKILL.md`, the docs, `VERSION` and the CHANGELOG: none of them is a column of this table.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,141 + 742 + 7,817 + 823 + 2,681 = **18,204**, java 6,137 (18,200), dotnet-maui 6,141 (18,204), python 6,141 (18,204), dotnet 6,142 (18,205), rust-tauri 6,143 (18,206). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,448**, java 23,611, dotnet-maui 23,979, python 23,581, dotnet 23,628, rust-tauri 23,800.
-- The `process share` row has no new measurement this release.
+Further notes:
 
-**v5.2.1's column is unchanged from v5.2.0's, byte for byte. It was re-measured with `wc -c` at this release's tip, not carried forward.**
-- **What the release changed:** `hooks/run-gate.sh` (the **Gate extra** check of a multi-command **Test**), its rows in `scripts/test-hooks.sh`, the sync-template `SKILL.md` version marker, the pins in the docs, `VERSION` and the CHANGELOG; none of them is a column of this table.
-- **What did not move:** every variant's `CLAUDE.md`, `.claude/rules/project.md` (742), the `project-instructions.md` seed (823), the user-level `CLAUDE.md` (7,817), the `pm-report` style (2,681), every `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` (18,960), `VERIFICATION_PLAYBOOK.md` (2,519), 9 skills, 10 agents.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,141 + 742 + 7,817 + 823 + 2,681 = **18,204**, java 6,137 (18,200), dotnet-maui 6,141 (18,204), python 6,141 (18,204), dotnet 6,142 (18,205), rust-tauri 6,143 (18,206). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,448**, java 23,611, dotnet-maui 23,979, python 23,581, dotnet 23,628, rust-tauri 23,800.
-- The `process share` row has no new measurement this release.
+- **What counts as a merge or a push** is in the [table of commands](verification.md#verifying-the-toolkit-repo-itself) and at the top of `gate-before-merge.sh`.
+- **What each refusal of a pull request means** is under [Refusals of the item check](verification.md#refusals-of-the-item-check) and [Merge consent](verification.md#merge-consent-v740).
+- **What the main session may edit:** `docs/plans/`, `PROJECT_STATE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md`, `.claude/`, `CLAUDE.local.md`, anything outside the repository, and the paths in `**PO write surface**`.
+- `deny-claude-md-writes` covers the editing tools only. A shell command can still write the file; the next sync undoes it.
 
-**v6.0.0's column is unchanged from v5.2.1's, byte for byte. It was re-measured with `wc -c` at this release's tip, not carried forward.**
-- **What the release changed:** the plugin's hook wiring and code (`hooks/hooks.json`, the new `hooks/dispatch.sh` and `hooks/lib/hook-class.sh`, the six Bash and PowerShell guards, `hooks/lib/git-cmd.sh`, `hooks/lib/json.sh`, `hooks/run-hook.sh`, `hooks/verify-hooks.sh`), `scripts/test-hooks.sh`, the consistency script, `user-level-reference/settings-reference.md`, `docs/templates.md`, the pins in the docs, the sync-template `SKILL.md` version marker, `VERSION` and the CHANGELOG; none of them is a column of this table.
-- **What did not move:** every variant's `CLAUDE.md`, `.claude/rules/project.md` (742), the `project-instructions.md` seed (823), the user-level `CLAUDE.md` (7,817), the `pm-report` style (2,681), every `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` (18,960), `VERIFICATION_PLAYBOOK.md` (2,519), 9 skills, 10 agents.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,141 + 742 + 7,817 + 823 + 2,681 = **18,204**, java 6,137 (18,200), dotnet-maui 6,141 (18,204), python 6,141 (18,204), dotnet 6,142 (18,205), rust-tauri 6,143 (18,206). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,448**, java 23,611, dotnet-maui 23,979, python 23,581, dotnet 23,628, rust-tauri 23,800.
-- The hooks are not in this table at all: a PreToolUse hook's bytes never reach the model. What v6.0 saves is process starts and wall time per tool call (see the CHANGELOG), not context.
-- The `process share` row has no new measurement this release.
+### After a tool call
 
-**v6.1.0 moves no always-loaded and no on-demand file measured here; every figure was re-measured with `wc -c` at this release's head, not carried forward, and equals v6.0.0's.**
-- **What the release changed:** the hook libraries (`hooks/lib/json.sh`, `hooks/lib/git-cmd.sh`), `hooks/dispatch.sh`, `hooks/hooks.json`, the six new `plugins/*` directories, the template and user-level allow and deny lists (tool-name twins), the agents' `tools:` lists, the installer, the drift probe, `setup-project.sh` and `.ps1`, the tests, the consistency script, the docs, `VERSION` and the CHANGELOG. None of them is in this table.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,141 + 742 + 7,817 + 823 + 2,681 = **18,204**, java 6,137 (18,200), dotnet-maui 6,141 (18,204), python 6,141 (18,204), dotnet 6,142 (18,205), rust-tauri 6,143 (18,206). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,448**, java 23,611, dotnet-maui 23,979, python 23,581, dotnet 23,628, rust-tauri 23,800. `AGENT_TEAM.md` is 18,960 in every variant, `VERIFICATION_PLAYBOOK.md` 2,519, 9 skills, 10 agents.
-- The six server plugins add no context: a plugin MCP server's tool schemas load only in sessions where that plugin is enabled, and none is enabled by default. That cost is the user's choice and is not in this table.
-- The `process share` row has no new measurement this release.
+| On | Hook | What it does |
+|---|---|---|
+| `Agent` | `agent-result-notes` | After a failed coder names the next stronger model. Asks to file a reviewer's follow-ups |
+| MCP merge tools | `backlog-finish` | Sets the merged open-brain items to done |
+| Bash, PowerShell | `bash-output-guard` (`cct-guards`) | Shortens output over 12,000 characters and saves the full text to a file |
+| `Edit`, `Write` | `post-edit-build` (`cct-guards`) | Runs `**Post-edit build**` and shows the end of its output |
 
-**v6.2.0 moves no always-loaded and no on-demand file measured here; every figure was re-measured with `wc -c` at this release's head, not carried forward, and equals v6.1.0's.**
-- **What the release changed:** the template-sync server (`project_hooks.py`, `v3.py`, `verify.py`) and its tests, the sync-template `SKILL.md` (counted above as one of the 9 skills, not in bytes), `docs/template-sync.md`, the drift probe and its test rows, `VERSION` and the CHANGELOG. None of them is in this table.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,141 + 742 + 7,817 + 823 + 2,681 = **18,204**, java 6,137 (18,200), dotnet-maui 6,141 (18,204), python 6,141 (18,204), dotnet 6,142 (18,205), rust-tauri 6,143 (18,206). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,244, java 5,411, dotnet-maui 5,775, python 5,377, dotnet 5,423, rust-tauri 5,594): general **23,448**, java 23,611, dotnet-maui 23,979, python 23,581, dotnet 23,628, rust-tauri 23,800. `AGENT_TEAM.md` is 18,960 in every variant, `VERIFICATION_PLAYBOOK.md` 2,519, 9 skills, 10 agents.
-- The `process share` row has no new measurement this release.
+These refuse nothing.
 
-**v7.0.0 moves always-loaded and on-demand files; every figure was re-measured with `wc -c` at this release's head, not carried forward.**
-- **What moved:** the variant `CLAUDE.md` (general 6,141 -> 6,085, -56 B; java -16, dotnet-maui -14, python -14, dotnet -14, rust-tauri -16), the user-level `CLAUDE.md` (7,817 -> 7,828, +11 B: the cheap-first model ladder replaces the Jev exception), the `.claude/project-instructions.md` seed (823 -> 844, +21 B), every variant's `PROJECT_CONTEXT.md` (+32 B) and `AGENT_TEAM.md` (18,960 -> 20,373, +1,413 B, on demand). The unscoped `project.md` (742), the `pm-report` style (2,681) and `VERIFICATION_PLAYBOOK.md` (2,519) repeat their v6.2.0 bytes.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,085 + 742 + 7,828 + 844 + 2,681 = **18,180**, java 6,121 (18,216), dotnet-maui 6,127 (18,222), python 6,127 (18,222), dotnet 6,128 (18,223), rust-tauri 6,127 (18,222). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,276, java 5,443, dotnet-maui 5,807, python 5,409, dotnet 5,455, rust-tauri 5,626): general **23,456**, java 23,659, dotnet-maui 24,029, python 23,631, dotnet 23,678, rust-tauri 23,848. Against v6.2.0, general's harness-injected subtotal moves 18,204 -> 18,180 (-24 B) and its bootstrap subtotal 23,448 -> 23,456 (+8 B); the other variants' injected subtotals move +16 to +18 B and their bootstrap subtotals +48 to +50 B. Each total is summed from this release's own measured components. `AGENT_TEAM.md` is 20,373 in every variant.
-- **Skills and agents:** the core `cct` plugin ships 3 skills (`challenge`, `sprint`, `sync-template`) and 6 agents (`Explore`, `architect`, `code-reviewer`, `coder`, `ops`, `tester`), against 9 and 10 at v6.2.0. The other 6 skills (`commit`, `contribute-upstream`, `karpathy-guidelines`, `mcp-usage` in `cct-helpers`; `retro-review` in `cct-learning`; `jev` in `cct-jev`) and the 4 language coders (`dotnet-tools`, `python-tools`, `rust-tools`, `java-tools`) load only on a machine that installed that plugin. The skill-listing bytes this saves are not measured.
-- **Conditional cost outside the table:** the new `backlog-brief` hook prints one short line at session start when a project has backlog debt; its bytes are not measured.
-- The `process share` row has no new measurement this release.
+### Around a session and a prompt
 
-**v7.1.0 moves one always-loaded file; every figure was re-measured with `wc -c` at this release's head, not carried forward.**
-- **What moved:** the user-level `CLAUDE.md` (7,828 -> 7,852, +24 B). Every variant's `CLAUDE.md`, unscoped `project.md`, `project-instructions.md` seed, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` (20,373), `VERIFICATION_PLAYBOOK.md` (2,519) and the `pm-report` style (2,681) repeat their v7.0.1 bytes.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,085 + 742 + 7,852 + 844 + 2,681 = **18,204**, java 6,121 (18,240), dotnet-maui 6,127 (18,246), python 6,127 (18,246), dotnet 6,128 (18,247), rust-tauri 6,127 (18,246). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,276, java 5,443, dotnet-maui 5,807, python 5,409, dotnet 5,455, rust-tauri 5,626): general **23,480**, java 23,683, dotnet-maui 24,053, python 23,655, dotnet 23,702, rust-tauri 23,872. Every subtotal is 24 B above v7.0.1's. Each total is summed from this release's own measured components.
-- The `process share` row has no new measurement this release.
+| On | Hook | What it does | What it refuses |
+|---|---|---|---|
+| session start and end | `cct-session` | Writes and removes the marker that the plugin-off guard looks for | nothing |
+| session start | `verify-hooks` | Reports registered hooks that are missing or broken | nothing |
+| session start | `backlog-brief` | Shows [one line](verification.md#the-session-line) about goal and backlog | nothing |
+| session start after a compaction | `now-brief` | Shows `## Now` from `PROJECT_STATE.md` again | nothing |
+| session start, Codex only | `codex-context` | Prints the project's instruction files, which Codex does not read | nothing |
+| session start | `retro-brief` (`cct-learning`) | Shows the last ten agent failures | nothing |
+| session start | `jev-notice` (`cct-jev`) | Says that Jev is on | nothing |
+| session start and end | `cct-jev-session` (`cct-jev`) | Writes and removes a marker, so that `model-floor` knows Jev is there | nothing |
+| a typed `/goal` | `goal-note` | Asks the agent to record the goal and sort the backlog by it | nothing |
+| a typed `/cct:merges` | `merge-consent` | Turns agent merges on or off, without a model call | `on` outside an attended terminal |
+| end of an agent | `enforce-agent-contract` | Tells the main session what comes next; stores a reviewer's verdict | a coder without its report, or a reviewer with neither findings nor the word `clean`; once |
+| end of an agent | `retro-ledger` (`cct-learning`) | Records failed tool calls in the project's `retro.md` | nothing |
 
-**v7.2.0 moves one on-demand file; every figure was re-measured with `wc -c` at this release's head, not carried forward.**
-- **What moved:** `AGENT_TEAM.md` (20,373 -> 20,436, +63 B; the same in all six variants; check 35 caps it at 20,480). No other file moved: every variant's `CLAUDE.md`, unscoped `project.md`, `project-instructions.md` seed, `PROJECT_CONTEXT.md`, the user-level `CLAUDE.md` (7,852), `VERIFICATION_PLAYBOOK.md` (2,519) and the `pm-report` style (2,681) repeat their v7.1.0 bytes.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,085 + 742 + 7,852 + 844 + 2,681 = **18,204**, java 6,121 (18,240), dotnet-maui 6,127 (18,246), python 6,127 (18,246), dotnet 6,128 (18,247), rust-tauri 6,127 (18,246). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,276, java 5,443, dotnet-maui 5,807, python 5,409, dotnet 5,455, rust-tauri 5,626): general **23,480**, java 23,683, dotnet-maui 24,053, python 23,655, dotnet 23,702, rust-tauri 23,872. Both subtotals equal v7.1.0's. Each total is summed from this release's own measured components.
-- The `process share` row has no new measurement this release.
+### Outside the plugin's registrations
 
-**v7.2.1 moves no shipped file in the set; every figure was re-measured with `wc -c` at this release's head, not carried forward.**
-- **What moved:** nothing in the table. The release changes the self-review counter (`scripts/self-review-count.py`), its README and the backlog, none of which loads into a session. Every variant's `CLAUDE.md`, unscoped `project.md`, `project-instructions.md` seed, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` (20,436), the user-level `CLAUDE.md` (7,852), `VERIFICATION_PLAYBOOK.md` (2,519) and the `pm-report` style (2,681) measure the same bytes as at v7.2.0.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,085 + 742 + 7,852 + 844 + 2,681 = **18,204**, java 6,121 (18,240), dotnet-maui 6,127 (18,246), python 6,127 (18,246), dotnet 6,128 (18,247), rust-tauri 6,127 (18,246). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,276, java 5,443, dotnet-maui 5,807, python 5,409, dotnet 5,455, rust-tauri 5,626): general **23,480**, java 23,683, dotnet-maui 24,053, python 23,655, dotnet 23,702, rust-tauri 23,872. Each total is summed from this release's own measured components.
-- The `process share` row has no new measurement this release.
+| On | Hook | What it does | What it refuses |
+|---|---|---|---|
+| every `git push` in a clone | `git-pre-push` | The same protected branches for every way to push: terminal, script or editor. Setup installs it | a push to them; `--no-verify` skips it |
+| the events of OpenAI Codex | `codex-launch.py` | Runs the plugins' own registrations and translates their answers | what they refuse |
 
-**v7.3.0 moves no file of the Claude set; every figure was re-measured with `wc -c` at this release's head, not carried forward.**
-- **What moved:** nothing in the table. Codex support adds scripts, hooks that only act under Codex, a generated Codex home and the `agents/openai.yaml` of six skills, none of which loads into a Claude session. Every variant's `CLAUDE.md`, unscoped `project.md`, `project-instructions.md` seed, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md` (20,436), the user-level `CLAUDE.md` (7,852), `VERIFICATION_PLAYBOOK.md` (2,519) and the `pm-report` style (2,681) measure the same bytes as at v7.2.1.
-- **Per-variant figures** (the 5-file harness-injected set check 35 budgets: variant `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + seed + `pm-report`): general 6,085 + 742 + 7,852 + 844 + 2,681 = **18,204**, java 6,121 (18,240), dotnet-maui 6,127 (18,246), python 6,127 (18,246), dotnet 6,128 (18,247), rust-tauri 6,127 (18,246). End of bootstrap (+ the variant's own `PROJECT_CONTEXT.md`: general 5,276, java 5,443, dotnet-maui 5,807, python 5,409, dotnet 5,455, rust-tauri 5,626): general **23,480**, java 23,683, dotnet-maui 24,053, python 23,655, dotnet 23,702, rust-tauri 23,872. Each total is summed from this release's own measured components.
-- The `process share` row has no new measurement this release.
+Which hooks work under Codex, and which do not yet, is listed in `scripts/lib/codex-guards.txt`.
 
-**v7.4.0 moves two always-loaded files and one on-demand file; every figure was re-measured with `wc -c` at this release's head, not carried forward.**
-- **What moved:** the variant `CLAUDE.md` names the Merge Protocol instead of the developer as the one who merges (-27 B in every variant; general 6,058). Every `PROJECT_CONTEXT.md` gains the commented `**Always ask paths**` line (+96 B; general 5,372). `AGENT_TEAM.md` shrinks (20,436 -> 20,218). One skill is new (`merges`, user-only).
-- **Harness-injected:** general **18,177**, java 18,213, dotnet-maui 18,219, python 18,219, dotnet 18,220, rust-tauri 18,219.
-- **End of bootstrap:** general **23,549**, java 23,752, dotnet-maui 24,122, python 23,724, dotnet 23,771, rust-tauri 23,941.
-- The `process share` row has no new measurement this release.
+## The agent team
 
-**v7.5.0 moves no file that loads at session start; every figure was re-measured with `wc -c` at this release's head, not carried forward.**
-- **What moved:** every `PROJECT_CONTEXT.md` is 41 B smaller (general 5,331). `AGENT_TEAM.md` grows with the three-place backlog rules (20,218 -> 20,477).
-- **Harness-injected:** general **18,177**, java 18,213, dotnet-maui 18,219, python 18,219, dotnet 18,220, rust-tauri 18,219.
-- **End of bootstrap:** general **23,508**, java 23,711, dotnet-maui 24,081, python 23,683, dotnet 23,730, rust-tauri 23,900.
-- **Not in the table:** the session line and the `/goal` note are hook output; their bytes are not measured.
+```mermaid
+flowchart LR
+  U(["User"]) --> L["Main session<br/>plans, hands out work"]
+  L --> C["Coder<br/>own worktree, gate"]
+  C --> R["Reviewer"]
+  R -->|"findings"| C
+  R -->|"approved"| T["Tester"]
+  T --> M["Merge"]
+  M --> L
+```
 
-**What a Codex session loads (new in v7.3.0, a separate set: Codex has no output style and does not read `CLAUDE.md`).** Measured with `wc -c` at v7.5.0, general variant:
+The main session acts as product owner. It plans and decides; agents write, test, build and search. The rules are in `AGENT_TEAM.md`.
 
-| Codex row | Bytes | Loaded |
-|---|---:|---|
-| `<codex home>/AGENTS.md` (the rendered user-level `CLAUDE.md` + the `pm-report` rules; the generated file, from `python3 scripts/codex-setup.py --codex-home <temp dir>` with no `codex` on PATH) | 10,273 | every session (Codex reads it itself) |
-| project files that `hooks/codex-context.sh` sends as SessionStart context: `CLAUDE.md` 6,058 + `project-instructions.md` seed 844 + unscoped `project.md` 742 | 7,644 | every session start, only under Codex (the hook prints nothing under Claude); a consumer's own content in those files is theirs and is not counted |
-| **Codex harness-injected, general** (the two rows above) | **17,917** | unconditional |
-| `<codex home>/agents/*.toml`, the ten generated agent types together | 64,343 | on spawn (one file per type, loaded into that agent's own context, not the main session's) |
+| Tier | Scope | Agents at most |
+|---|---|---|
+| T1 trivial | under 10 lines, settings or style | one coder |
+| T2 simple | 1 or 2 files, under 50 lines | coder, reviewer |
+| T3 standard | several files, under 200 lines | coder, reviewer, tester |
+| T4 complex | architecture, over 200 lines | architect, coders, reviewer, tester |
 
-The Codex rows are not part of check 35's cap, which budgets the Claude set only.
+| Agent | Model | Effort |
+|---|---|---|
+| `Explore` | `haiku` | `low` |
+| `coder` and the language coders, `tester`, `ops` | `sonnet` | `medium` |
+| `architect`, `code-reviewer` | `opus` | `xhigh` |
 
-Column file sets (each reproducible from its release tag): Baseline through v3.1 injected = `CLAUDE.md` + `CLAUDE.local.md` + user-level `CLAUDE.md`; v4.0.3 injected = `CLAUDE.md` + `project.md` + user-level `CLAUDE.md`; **v4.1.0 injected = `CLAUDE.md` + `project.md` + user-level `CLAUDE.md` + the `.claude/project-instructions.md` seed** (once-class; v4.1.0 makes it always-imported); "end of bootstrap" adds `PROJECT_CONTEXT.md` in every column. The v3.1 total counted `CLAUDE.local.md`, which v4.0.1 retired, and did not yet count `project.md`, which v4.0.1 measured as loading at every session start — the v4.0.3 column counted what loaded then, in two subtotals because they are two quantities (reviewer, #145): the harness-injected set changes by editing files and is unconditional; the `PROJECT_CONTEXT.md` read changes by changing an instruction, happens only if the model follows step 3, and may not recur after `/clear` or `/compact`. **v4.1.0 is the first release where the injected subtotal GROWS**, general 12,303 → 13,132 (+829 B), because the new project-instructions.md seed (823 B, always imported as of this release) outweighs the −29 B `CLAUDE.md` trim (Task 3, option B) and the +35 B `project.md` reword (R-G) landing in the same release; the seed row reports only its own bytes, never a consumer's added content. Per variant at v4.1.0 — harness-injected (variant `CLAUDE.md` + `project.md` + the user-level `CLAUDE.md` + the `project-instructions.md` seed): general **13,132** · java 13,124 · dotnet-maui 13,128 · python 13,128 · dotnet 13,129 · rust-tauri 13,130; at the end of bootstrap (+ `PROJECT_CONTEXT.md`): general **16,554** · python 16,683 · java 16,704 · dotnet 16,730 · rust-tauri 16,902 · dotnet-maui 17,081. The non-`general` variants defer their language conventions into `paths:`-scoped `.claude/rules/` files that arrive only on a matching file touch (all rules per variant, `project.md` included: dotnet 2,576 · dotnet-maui 2,992 · python 3,120 · java 3,301 · rust-tauri 4,132 B — each +35 B over v4.0.3's figures, R-G's `project.md` reword), and no project ever receives more than its own variant's set.
+- The user picks the model of the main session with `/model`.
+- Agent files name aliases, never a full model id.
+- An agent start names a model only to go one step up after a failure. For an agent type without its own model it always names one.
+- Coders work in their own git worktree.
 
-Two v3.1 movements are worth reading rather than skimming. **`AGENT_TEAM.md` fell 53,288 → 20,472 B** (20,467 at v4.0.3) — the largest single cut in the toolkit's history, and it is enforced rather than intended: consistency check 35 caps it at 20,480 B and `CLAUDE.md` at 6,144 B per variant, so neither can grow back without the check going red and someone deciding it should. **`PROJECT_CONTEXT.md` grew 946 → 3,170 B on purpose** (3,422 at v4.0.3, as declared keys were added), because that is where the declared keys live; every byte added there removes prose that a hook would otherwise have to trust an agent to remember.
+### Where tasks live
 
-Every **v2.0** figure is `wc -c` on the shipped file, not an arithmetic carry-forward — which is what the separate **pre-PR4** column is for: PR1–PR3 moved `CLAUDE.md` (13,735 → 13,892) and `CLAUDE.local.md` (9,352 → 9,413) for reasons unrelated to the trim, so those deltas must not be attributed to PR4. The user-level row's drop is PR5 deleting the context-mode routing block.
+`**Task source**` in `PROJECT_CONTEXT.md` picks one place. The [fields](templates.md#task-source-and-backlog-project) and the rest of the differences are in `AGENT_TEAM.md` under *Mode Behavior Table*.
 
-The largest single document in the repo is deliberately *not* in the always-loaded set. The three passes used different mechanisms:
+| Value | Backlog | A pull request names its item by |
+|---|---|---|
+| `github-issues` | GitHub issues | `Closes #12` |
+| `plan-files` | `## Backlog` in `PROJECT_STATE.md` | moving the item to `### Done` |
+| `open-brain` | the open-brain task list | a commit line `Item: T-12` |
 
-- **v1.4 moved** — ten MCP procedures into the `mcp-usage` skill, the per-agent Open Brain tables into `AGENT_TEAM.md`. The on-demand side growing while the always-loaded side shrinks is the intended direction.
-- **v1.5 deleted** — *Working Preferences* 18 bullets → 11, because five were already enforced by a hook or by the harness itself and two carried no behavioural content. Deleting prose that a mechanism enforces is safe in a way that deleting an unenforced rule is not; the section now names the enforcing hooks instead of restating their rules.
-- **v2.0-pr4 scoped** — language conventions (*Code Style (MANDATORY)*, *Enforcement Notes*, the per-variant *Project Conventions*) moved verbatim into `.claude/rules/*.md`, each with a `paths:` frontmatter glob list. A scoped rule loads only when Claude reads or edits a matching file, absent from a subagent's context at spawn even when scoped. **Corrected in v3.1, on measurement, then corrected again in v4.0.1 (item 14) because the v3.1 correction overshot:** v3.1 said a rule **without** `paths:` "is delivered to nobody" — false. An unscoped rule file loads at **every session start**, at `CLAUDE.md` priority; a missing `paths:` key means "always", not "never". Scoped rules stay the toolkit's default for language conventions because those apply to a subset of files, not because unscoped delivery is broken. The practical consequence: safety rules, prohibitions and always-on project conventions CAN live in an unscoped rules file (`.claude/rules/project.md` is exactly that, by design) — writing the same rule there AND in `CLAUDE.md`'s PROJECT-CUSTOM region is what actually goes wrong, because then it exists twice and drifts. The always-loaded CLAUDE.md now differs between variants by a single pointer line.
-- **v2.0-pr4 round 2 routed by audience** — two more sections left the always-loaded set once it was clear *who* each one binds. *Open Brain Context for Agents* said nothing `AGENT_TEAM.md` → *Open Brain Context for Agents* did not already say in more detail, so CLAUDE.md keeps a pointer and the tables stay on-demand. *Working Preferences* binds **developer agents**, not the PO, and all 12 coders preload `karpathy-guidelines` (`skills:`, PR3) — so its 11 bullets moved into that skill and reach the agents that act on them at spawn, at zero always-loaded cost. The hook-enforcement line stayed behind because it is PO-relevant. The routing question is not "is this important?" but "who needs it, and when?". Moving prose out of the always-loaded set removes the check that used to guard it implicitly, so check 20 pins the skill's heading and its bullet count — a floor of 11, the v1.5 post-trim set, parsed from the section rather than hard-coded to the file's current length.
+### How a session starts
 
-**CLAUDE.md is facts, not procedure.** The per-line test is "would removing this cause Claude to make a mistake?". Procedures belong in skills, "every time X do Y" belongs in a hook, "never X" belongs in a deterministic guardrail, and anything that only applies to a subset of files belongs in `.claude/rules/`. Emphasis is rationed: at most one `MUST`/`MANDATORY`-style line per CLAUDE.md (the Superpowers header, which hooks and the verify script both pin).
+1. The hooks above print their lines.
+2. Claude takes the role of product owner and reads `PROJECT_CONTEXT.md`.
+3. It looks up earlier notes, checks `git status` and the worktrees, and presents where things stand.
+4. It acts on reported agent failures first.
+5. It writes a task brief and starts an agent. Only now does it read `AGENT_TEAM.md`.
 
-Every literal a hook greps is pinned by `scripts/verify-template-consistency.sh`, so a cut cannot silently disable enforcement — notably the exact `## Superpowers Skills — MUST Invoke Before Responding` header and the `superpowers:` token that checks 2 and 3 require, both of which survived the Superpowers-block reduction. Check 19 (added in PR4) asserts that every non-`general` variant ships at least one `.claude/rules/*.md`, that every rules file carries a `paths:` glob list, and that each variant's CLAUDE.md still points at its rules — all counted by glob, never hard-coded. Check 20 does the same job for the preferences that moved into the `karpathy-guidelines` skill.
+## MCP servers
 
-## Session Bootstrap
-
-CLAUDE.md enforces a lightweight bootstrap sequence at the start of every session. `AGENT_TEAM.md` is **not** read up front -- the PO loads it when it first spawns agents. Since v4.5.0 no spawn carries a skills block: each agent opens its skills on demand from the `## Skills` table in its own definition.
-
-1. Assume the PO role. Load `AGENT_TEAM.md` on-demand when first spawning agents in a sprint, writing a spawn brief, or answering questions about merge/escalation rules
-2. Pick the session model -- T3/T4 session (multi-file or architectural): `/model fable`; otherwise Opus
-3. Read `PROJECT_CONTEXT.md` -- load build commands and workflow config
-4. Check Open Brain (`thoughts_search` / `thoughts_recent`) for project context. For synthesis-style questions on a known topic, prefer `wiki_get` first; fall back to `thoughts_search` if the response is marked stale (`stale_since_n_thoughts > 5`, `open_contradictions_count > 0`, or `compiled_at` older than 7 days)
-5. Present current state (from MEMORY.md) and ask what to work on. Check `git_status` and `git_worktree_list` — surface and resolve any stale branches, leftover worktrees, or uncommitted changes from prior tasks before starting new work
-6. Act on the RETRO brief, if one was printed (`retro-brief`, if `cct-learning` is installed) -- fix the cause of each entry (the agent's `tools:` allowlist, the spawn prompt, the hook) or delegate the fix, before starting new work
-7. Write the task brief (goal, constraints, acceptance criteria, files in scope, definition of done) and spawn
-
-### Agent Type Selection
-
-Each variant's CLAUDE.md carries a table mapping task domains to `subagent_type` (`AGENT_TEAM.md` is identical across variants and names no variant coder):
-
-| Variant | Task Domain | Agent |
-|---------|-------------|-------|
-| General | Any code task | `cct:coder` |
-| Dotnet | .NET backend | `cct:coder`; prefer `dotnet-tools:dotnet-coder` if installed |
-| Dotnet-MAUI | .NET backend / MAUI UI | `cct:coder`; prefer `dotnet-tools:dotnet-coder` if installed |
-| Rust-Tauri | Rust/Tauri backend | `cct:coder`; prefer `rust-tools:rust-coder` if installed |
-| Java | Java/Spring backend | `cct:coder`; prefer `java-tools:java-coder` if installed |
-| Python | Python backend | `cct:coder`; prefer `python-tools:python-coder` if installed |
-| All | Frontend / docs / other | `cct:coder` |
-
-## MCP Permissions & Hooks
-
-All templates grant permissions for **all** known MCP servers (git, github, ollama, dotnet-tools, rust-tools, windows-mcp, sqlite, searxng, playwright, context7, open-brain, template-sync-tools). If a server is not registered in the active scope, the permission is a harmless no-op.
-
-`CLAUDE.local.md` (retired v4.0.1: no longer offered by the template) held MCP usage rules (e.g., "prefer `cargo_build` over Bash `cargo build`"), gitignored because it referenced machine-specific paths. A project that already has one keeps it; the file is never touched by a sync.
+The project settings allow the known MCP servers. A permission for a server that is not there has no effect. The git writes of `git-tools` (commit, push, rebase, reset, revert) are denied, because they would pass by the git guards.
 
 ### MCP Layering
 
-MCP servers are registered at two scopes, chosen to keep the user-level context minimal and load language-specific tooling only where it's needed:
+A server is registered where it is needed, so that a session does not carry tools it never uses.
 
-| Scope | Where | Servers | When loaded |
-|-------|-------|---------|-------------|
-| **User-level** | **`~/.claude.json`** (top-level `mcpServers`) | Universal: `MCP_DOCKER`, `template-sync-tools`, `searxng`, `open-brain` (+ plugins: `context7`, `playwright`, `context-mode`) | Every session, every repo |
-| **Project-level** | **`<project-root>/.mcp.json`** | Language/framework: `windows-mcp`, `sqlite`, `godot-tools` | Only in repos that register them |
+| Where | Servers | Loaded in |
+|---|---|---|
+| `~/.claude.json`, top-level `mcpServers` | `MCP_DOCKER`, `template-sync-tools`, `searxng`, `open-brain` | every session |
+| `<project>/.mcp.json` | `windows-mcp`, `sqlite`, `godot-tools` | this project |
+| a plugin of this marketplace | `git-tools`, `github-tools`, `ollama-tools`, `dotnet-tools`, `python-tools`, `rust-tools` | where the plugin is enabled, for the user or one clone |
 
-The mcp-dev-servers (`git-tools`, `github-tools`, `dotnet-tools`, `ollama-tools`, `rust-tools`, `python-tools`) are marketplace plugins since v6.1, enabled at user scope or per clone with `--scope local`.
+- Claude Code reads no other place for a server you register yourself: not `~/.claude/.mcp.json`, not `<project>/.claude/.mcp.json`, and no `mcpServers` in a `settings.json`.
+- Projects set up before 2026-07-29 have the file in the wrong place: `git mv .claude/.mcp.json .mcp.json`.
+- Setup writes the project file: `windows-mcp` for `dotnet-maui` and `rust-tauri`, `sqlite` with `--sqlite-db-path`.
+- Details per server: [`mcp-servers/HOWTO.md`](../mcp-servers/HOWTO.md).
 
-> **Path correctness (2026-07-29).** These are the only two files Claude Code reads for MCP servers. `~/.claude/.mcp.json` does **not** exist as a concept — `claude mcp add --scope user` writes `~/.claude.json`. An `mcpServers` key inside any `settings.json` is silently ignored. `<project>/.claude/.mcp.json` is an open upstream feature request, not current behaviour.
->
-> **Migration (projects set up before 2026-07-29).** Earlier setup scripts wrote `<target>/.claude/.mcp.json`, which is never loaded. For `dotnet`, `dotnet-maui`, and `rust-tauri` that file was the sole registration of `dotnet-tools` / `rust-tools` / `windows-mcp`, so **those servers were never active** in affected projects. Fix by moving it to the repo root:
->
-> ```bash
-> git mv .claude/.mcp.json .mcp.json     # or merge into an existing root .mcp.json
-> ```
->
-> `scripts/check-activation.sh` reports this, and the setup scripts now warn when they find the legacy file. `enableAllProjectMcpServers` does not help — it governs auto-approval, not file discovery.
+## Context Budget
 
-The project-level file is **generated by `setup-project.{sh,ps1}`** per variant at setup time. dotnet-maui and rust-tauri get `windows-mcp`; `--sqlite-db-path` adds `sqlite`; `--mcp-dev-servers-path` is ignored since v6.1. See `docs/templates.md` for the per-variant matrix and `mcp-servers/HOWTO.md` for server details.
+Every byte that loads into each session costs room for the work. So the always-loaded files are small, and everything else loads when it is needed:
 
-The universal-permissions model still holds: `settings.json` permission entries for project-level servers are no-ops in repos that don't register them, and become active when they do — no per-project permission edits required.
+- **On demand:** `AGENT_TEAM.md` and skills load when their moment comes, language rules when a matching file is touched.
+- **Hooks instead of prose:** a rule that a hook enforces needs no long text.
+- **Declared once:** a project's facts are keys in `PROJECT_CONTEXT.md`, and hooks read them there.
+- **Capped:** consistency check 35 fails when a file outgrows its limit. Limits only go down.
 
-### Hooks
+### What loads
 
-**Hook scripts are root-tracked**: they live once at the toolkit ROOT `hooks/`, which is also the plugin's `hooks/` — variants do NOT ship a `hooks/` directory. Since v5.0 a project receives only `hooks/git-pre-push.sh`, `hooks/lib/git-cmd.sh` and `hooks/lib/json.sh` (setup copies them; the sync server's `ROOT_TRACKED_FILES` resolves exactly those against the root). Every other hook runs from the installed plugin. Consistency check 13 asserts that no variant `settings.json` command names a `hooks/<name>.sh`, and check 74 that every `hooks/hooks.json` entry exists. See `docs/template-sync.md` → "Hooks Are Root-Tracked".
+General variant, in bytes. The newest column is bold.
 
-**Bash and PowerShell guards run in one process (v6.0).** `hooks/hooks.json` registers two dispatcher entries instead of one per guard: matcher `Bash` runs `hooks/dispatch.sh bash`, matcher `PowerShell` runs `hooks/dispatch.sh powershell`, both through the closed plugin-missing preamble (the call is refused when the plugin files are gone) and both with `"timeout": 3360`, pre-commit-test's. The tables live in `cctd_main` in `dispatch.sh`, one `case` line each, in this order: `bash` = no-push-main, deny-secret-reads, gate-before-merge, backlog-item-check (v6.3), pre-commit-test, deny-hang-shapes, enforce-delegation; `powershell` = no-push-main, gate-before-merge, backlog-item-check (v6.3), pre-commit-test. Every guard in a table sees every call of that tool (no prefilter); exit 2 from a guard stops the run, any other code continues. A Bash call starts two hook processes (the dispatcher and agent-budget-warn) instead of seven. The other groups are unchanged except that `Read|Bash` is now `Read` and the `Bash` and `Bash|PowerShell` groups are gone. Consistency check 71 reads the tables from `dispatch.sh` and compares hooks.json with the frozen set per tool (each dispatcher entry expanded to one row per table guard), check 74 requires each table guard to exist and be classed, check 64 the 3360 s timeout on both entries, and `verify-hooks.sh` checks `dispatch.sh` and every guard in its tables. Design and reasons: `docs/plans/2026-11-01-v6.0-hook-dispatcher-design.md`.
+| | v7.2.1 | v7.3.0 | v7.4.0 | **v7.5.0** | Loaded |
+|---|---:|---:|---:|---:|---|
+| `CLAUDE.md` | 6,085 | 6,085 | 6,058 | **6,058** | every session |
+| user-level `CLAUDE.md` | 7,852 | 7,852 | 7,852 | **7,852** | every session |
+| report style `pm-report` | 2,681 | 2,681 | 2,681 | **2,681** | every session, when selected |
+| `.claude/rules/project.md` | 742 | 742 | 742 | **742** | every session |
+| `.claude/project-instructions.md`, as shipped | 844 | 844 | 844 | **844** | every session |
+| **harness-injected at session start** | 18,204 | 18,204 | 18,177 | **18,177** | always |
+| `PROJECT_CONTEXT.md` | 5,276 | 5,276 | 5,372 | **5,331** | Claude reads it at the start |
+| **at the end of bootstrap** | 23,480 | 23,480 | 23,549 | **23,508** | |
+| `AGENT_TEAM.md` | 20,436 | 20,436 | 20,218 | **20,477** | on demand |
+| `VERIFICATION_PLAYBOOK.md` | 2,519 | 2,519 | 2,519 | **2,519** | on demand |
+| skills in `cct` (with all optional plugins) | 3 (9) | 3 (9) | 4 (10) | **4 (10)** | on demand |
+| agents in `cct` (with the language plugins) | 6 (10) | 6 (10) | 6 (10) | **6 (10)** | when started, in their own context |
 
-The cct plugin registers hooks (`hooks/hooks.json`; the optional `cct-guards` plugin registers its four, the optional `cct-learning` plugin its two and the optional `cct-jev` plugin its two plus a session-marker writer, the same way from their own `hooks/hooks.json`; each through `hooks/run-hook.sh` or, for the Bash and PowerShell guards, `hooks/dispatch.sh`) that enforce workflow rules mechanistically; a template's `.claude/settings.json` registers only the plugin-off guard. `run-hook.sh` classes each hook `machine` (acts in every repo) or `project` (exits 0 unless the repo has `.claude/template-manifest.json`), steps aside when the project or `~/.claude/settings.json` still registers its own copy, and on a missing script applies the hook's polarity (exit 2 for the fail-closed gates, a WARN for enforce-delegation, and for read-size-gate and agent-budget-warn when `cct-guards` is installed, silent 0 for the rest). In the table below, *Templates* means the projects where the hook acts: every toolkit project, whatever its variant. Read the table as *what each hook does*, never as *what it is for* — a hook's reach is exactly the payload it inspects, and an intent-shaped reading credits it with more.
+The other variants at v7.5.0:
 
-> **The criterion that decides whether a gate is sound: a gate that reads its arguments is safe; a gate that reads mutable ambient state is racy against the command it gates.** `PreToolUse` hooks run **before** the command, so any premise the command itself can change was read one moment too early. v3.0.1 audited all of them: `gate-before-merge.sh` and `no-push-main.sh` both resolved the current branch with `git branch --show-current`, and both were bypassed by `git checkout main && git merge feature/x` / `&& git push` — the guard read a precondition the command then changed. `pre-commit-test.sh` is **safe by shape**, not by luck: a commit's target is the index it was handed, while the merge and push gates ask git where they are. `run-gate.sh` reads ambient state too and has no race, because it is a runner with no pending command. Both bugs are fixed in v3.0.1 by keying on the checkout's **target** — an argument in the payload. Verdict tables and the fix's exact shape: `docs/verification.md`.
->
-> **Interim rule for a project still on v2.4.0 or v3.0.0** — those are unpatched until they sync. **No branch change may PRECEDE a gated operation in the same call.** This is not "do not chain": `gh pr merge ; git checkout main ; git pull --ff-only` is safe, because the gated operation runs first and is evaluated on the branch the hook can see. Order is what matters. An explicit refspec — `git push origin <branch>` — is immune by construction, because it never consults ambient state at all.
+| | dotnet | dotnet-maui | java | python | rust-tauri |
+|---|---:|---:|---:|---:|---:|
+| harness-injected at session start | 18,220 | 18,219 | 18,213 | 18,219 | 18,219 |
+| at the end of bootstrap | 23,730 | 24,081 | 23,711 | 23,683 | 23,900 |
 
-| Hook Event | What it does | Templates |
-|------------|--------------|-----------|
-| **PreToolUse** on `Bash` and `PowerShell` (the dispatcher) | The three git gates — `hooks/pre-commit-test.sh`, `hooks/no-push-main.sh`, `hooks/gate-before-merge.sh` — read `tool_input.command`, split it into clauses, unwrap `bash -c "…"`-style payloads, and refuse anything they cannot parse. `git -C <path>` retargets the repo; `<cwd>/.claude/git-guard-off` disables all three, but never opens a pull request merge (v7.4.0). `hooks/pre-commit-test.sh`: the per-commit run has a budget (**Test timeout**, default 540 s); over it the whole process tree is killed and the commit refused (v4.3.1); the same budget bounds the Gate fallback when there is no **Test**. **Which command forms are gated is not derivable from this row and is deliberately not listed here** — `merge` is gated unless it is a pure catch-up to the branch's own configured upstream, `pull` is gated by form (only the refspec-free `--ff-only` is allowed), `--abort`/`--continue`/`--quit` are always allowed. The verdict table is in `docs/verification.md`, and the contract itself is the header comment of `hooks/gate-before-merge.sh`, which is the copy that syncs to consumers. Superseded the v2.0 blanket Bash-git block, which banned the git CLI outright and blocked 1,240 turns in 6 weeks (deleted in v2.1) | All |
-| **PreToolUse** on the MCP tools `push_files`, `create_or_update_file`, `delete_file` (any server) | `hooks/no-push-main.sh` (v7.5.0) — refuses a write to a protected branch, and a call with a missing, empty or unreadable `branch`. For `origin`'s repository the project's protected list counts, as for a push. For any other, or when it cannot be told, `main` and `master` count as well. `<cwd>/.claude/git-guard-off` opens it, as for a push. A tool of that name without `owner`, `repo` and `branch` (a file server's `delete_file`) passes | All |
-| **git pre-push** (native, per clone) | `hooks/git-pre-push.sh` (v4.3.2) — git runs it for every push however started; it refuses a create, update or delete of a protected branch (the set `no-push-main.sh` reads, via the same lib function) on any remote. Installed as a shim in `<git common dir>/hooks/pre-push` by setup or `--install`; `git push --no-verify` skips it by design | All |
-| **PreToolUse** on `Edit\|Write\|NotebookEdit` (its own entry) + `Bash` (the dispatcher) | `hooks/enforce-delegation.sh` — main-thread (PO) discrimination via the `agent_id` stdin field (present only inside subagents): denies PO edits outside the orchestration write surface, which is: `docs/plans/`, `PROJECT_STATE.md`, `PROJECT_CONTEXT.md`, `.claude/`, `CLAUDE.md` (pre-v4 manifests only; under manifest v4 write `.claude/project-instructions.md` — `deny-claude-md-writes.sh` enforces it), `CLAUDE.local.md`, `AGENT_TEAM.md`, **and any path outside the repo root** (scratchpad, `~/.claude`). Stated here because a PO otherwise learns the boundary by being blocked; note the hook's own DENY string omits `CLAUDE.local.md` and the outside-the-repo clause, so it under-reports what it allows. Also denies PO build/test-runner Bash (incl. `run-gate.sh` — the PO verifies via the gate artifact). Subagent calls always pass. Deliberately fail-open with a WARN form (a fail-closed form would paralyze subagent edits when the script is missing); kill-switch `.claude/delegation-off` | All |
-| **PreToolUse** on `Edit\|Write\|MultiEdit\|NotebookEdit` | `hooks/deny-claude-md-writes.sh` (v4.1.0, spec §6) — refuses (exit 2) an editing-tool write to `<project root>/CLAUDE.md` when a manifest v4 exists at that root (`.claude/template-manifest.json`, `manifest_version == 4`); allows on no manifest, on manifest v3, and on any other file (a symlinked folder or file that leads to the root `CLAUDE.md` is that file, B-41). Cannot-determine refuses (no JSON parser, unparsable stdin, an unreadable manifest). **Project scope only**: registered by the plugin's `hooks/hooks.json`, through `hooks/run-hook.sh` (class `project`) — where it exits 0 unless the repo has `.claude/template-manifest.json`, so it never refuses `CLAUDE.md` writes in a non-consumer repo, including this toolkit's own checkout. Never registered at user level. Scope is the editing tools only; a Bash write (`sed -i`, `>>`, a heredoc) bypasses it by design — a guardrail, not a boundary (Non-goal) | All |
-| **PreToolUse** on `Read` | `plugins/cct-guards/hooks/read-size-gate.sh` (if `cct-guards` is installed) — rewrites an unbounded `Read` to `limit: 500` via `updatedInput` and tells the caller which offset to pass next; it never refuses a call. Wired **fail-open** (a missing script prints a WARN and exits 0; since v4.4.0 the whole form is one bash, `exec bash`) | All |
-| **PreToolUse** on `Read` (its own entry) + `Bash` (the dispatcher) | `hooks/deny-secret-reads.sh` — refuses (exit 2) a `Read` of a secret-shaped path (`.env`, `.env.<anything>`, except `.env.example` and `.env.<name>.example`) and a Bash clause whose reader verb names one; fail-closed on an unparsable payload or a missing JSON parser. Registered by the plugin too (class `machine`: it acts in every repo), because the hazard is the same in every repo | All |
-| **PreToolUse** on `mcp__MCP_DOCKER__merge_pull_request\|mcp__github-tools__github_pr_auto_merge` | `hooks/gate-before-merge.sh` — the MCP half of the merge gate; hard-blocks PR merge/auto-merge unless a `<common git dir>/gate/last-pass.<sha>.json` artifact (v4.0.1, item 17 — shared across every worktree of the repo) is younger than `GC_GATE_TTL_S` (3600s = 60 minutes) **and** its `sha` equals HEAD **or** its `tree` equals `HEAD^{tree}` — the tree half has been there since v2.1.5 and is the half that survives a squash, so "SHA-matching" understates it; since v4.0.3 (item 13) an artifact past the TTL is still accepted for up to 24 h when its `tree` equals `HEAD^{tree}` **and** its `env` fingerprint (venv config, installed dist-info, python/node versions) matches, and the allow message says so (written by the non-hook runner `hooks/run-gate.sh` from the `**Gate**:` command in PROJECT_CONTEXT.md; no-op while Gate is unset). Its entries in both dispatcher tables (`Bash`, `PowerShell`) cover `gh pr merge`; since v5.0 no agent file carries it inline (the plugin registers it once, for every caller) | All |
-| **PreToolUse** on `Agent` | Retired in v4.5.0: `hooks/require-skills-block.sh` was unregistered and shipped as a no-op stub for one release (v4.5.0; reads stdin, exits 0), so a `settings.json` that still named it could not block every spawn through its 127 wrapper; it was deleted in v4.6.2. Skills open on demand from each agent's `## Skills` table. The only `Agent` hook left in the core plugin is `model-floor.sh`, which refuses only a model-less spawn of a type with no model of its own | All |
-| **PreToolUse** on `Bash` (the dispatcher) | `hooks/deny-hang-shapes.sh` (v4.3.0) — advisory and fail-open, registered by the plugin (class `machine`). Refuses (exit 2, one line of advice each) a heredoc written into a file, a sleep/until/while polling loop (also inside a `bash -c` / `sh -c` body; a `timeout`-bounded poll is still refused), and a leading `cd` followed by two or more commands (`cd <dir> && <one command>` stays allowed; one pipeline or one compound command counts as one). For the heredoc and polling-loop shapes, quoted text is not scanned, except the body of a shell `-c`; for the leading-`cd` shape, any quoted string counts as one word and a `-c` body is never opened. With no JSON parser available it allows silently | All |
-| **PreToolUse** on `Agent` | `hooks/model-floor.sh` (v4.3.0) — registered by the plugin (class `machine`). A spawn with no explicit `model`, whose agent type has no model of its own, is refused with exit 2 and the message names the project default (`**Subagent default model**`, default `sonnet`) (v7.2.0; until then it rewrote the call through `updatedInput`, which auto mode's server-side check refuses); never a permission decision. A `cct:<name>` spawn resolves to the plugin's `agents/<name>.md`; other names by frontmatter `name:`, project then home; unknown types, `statusline-setup`, `claude-code-guide` and `fork` are left alone; steps aside when `CLAUDE_CODE_SUBAGENT_MODEL` holds a real model (`inherit`/empty/junk count as unset) — for every spawn with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, otherwise only for `general-purpose` and an untyped spawn (Plan, Explore, `claude` and `model: inherit` agents keep the floor) — and while Jev routing is on (the clone's switch says `route: true` AND the session carries the `cct-jev` marker, below); the plugin's registration steps aside (`run-hook.sh`) when the project registers its own copy, so one copy runs per spawn | All |
-| **PostToolUse** on `Edit\|Write` | `plugins/cct-guards/hooks/post-edit-build.sh` (if `cct-guards` is installed) — runs the command declared as `**Post-edit build**:` in `PROJECT_CONTEXT.md` after an edit for immediate feedback; a no-op when the key is absent; always exits 0 (a post-edit check must never block). Registered by the plugin (class `project`); only projects that declare the key run anything — setup declares it for `dotnet` and `dotnet-maui` (`dotnet build --no-restore -v q`) and writes `none` elsewhere | All (key-driven) |
-| **PostToolUse** on `Bash\|PowerShell` | `plugins/cct-guards/hooks/bash-output-guard.sh` (if `cct-guards` is installed) — `tool_response.stdout` and `stderr` over 12,000 chars are each written whole to `$TMPDIR/claude-bash-out-$UID/<session>-<epoch>[-stderr].log` and replaced in the transcript by head 4,000 + a marker naming the log + tail 4,000, via `hookSpecificOutput.updatedToolOutput` (same shape as `tool_response`, sibling fields copied). Payload reaches `node` on stdin, never argv — a 200 KB log exceeds the platform argument caps. Always exits 0; registered through `run-hook.sh` with the silent-0 polarity — it can only ever pass output through | All |
-| **SubagentStop** | `hooks/enforce-agent-contract.sh` prints the `PIPELINE:` echo nudging the PO to advance the workstream (agents whose frontmatter says `pipeline: true` or `notify`) and is a stop-gate that exit-2 blocks a coder from ending without the short report (a `- [pass|fail|n/a]` line per brief item, `Commit:`, `Gate:`, `Concerns:`; v4.5.0) — the legacy `## Gate Results` + `## Spec Compliance` form still passes through v4.x and a reviewer from ending without findings or the literal word `clean`. A marker file bounds it to one forced continuation; a second non-compliant stop passes with a `CONTRACT-ENFORCER:` stderr signal to the PO. Deliberately fail-open when broken: `run-hook.sh` exits 0 on a missing script (a missing stop-gate must not trap agents in an unstoppable loop). Its verdict and loop-guard behaviour are covered by a behavioural fixture in `scripts/test-hooks.sh` (12 assertions, added v2.2.2 after a field report) — until then it had only degraded-path cases, which pass whatever the verdict logic does, and two defects lived in that gap | All |
-| **SubagentStop** (no matcher) | `plugins/cct-learning/hooks/retro-ledger.sh` (if `cct-learning` is installed) — parses the finished subagent's own transcript (`agent_transcript_path`), counts `tool_result` blocks matching `No such tool available\|BLOCKED:\|DELEGATE:\|CONTRACT VIOLATION\|hook error`, and appends one line per failing run to the project's auto-memory `memory/retro.md` (dead tools, blocking hook basenames, error count). Fail-open by construction (`run-hook.sh` silent-0 polarity) — it cannot block, so a fail-closed form would only invent a failure mode | All |
-| **SessionStart** (no matcher) | `plugins/cct-learning/hooks/retro-brief.sh` (if `cct-learning` is installed) — the **view** over `retro.md`, not the record: v3.0.1 drops budget-only rows and dedupes by agent id (last row wins) *before* tailing to 10, so the brief is one row per agent. Both transforms are measured fixes — a consumer's brief was 30 rows of nothing but budget warnings, and elsewhere one long-running agent held 11 of 30 rows and hid three of the four agents behind the tail. A row carrying `dead=` is never dropped: a missing tool grant is not a failure the agent reports, it just silently delivers something weaker. SessionStart stdout is injected as session context, so the PO fixes the cause (agent `tools:` allowlist, prompt, hook) before re-dispatching into the same wall. Fail-open | All |
-| **SessionStart** (no matcher) | `hooks/verify-hooks.sh` (v4.4.0) — once per session, reads the user, project and local `settings.json` registrations and the plugin's `hooks/hooks.json`, and prints one block (injected as session context) when a registered hook script is missing or fails `bash -n` (`MISSING:` / `BROKEN:`), an exec-form `command` program cannot be spawned (`MISSING PROGRAM:`), or an `@NAME@` placeholder was left unrendered; silent when all is well. Always exits 0; `--report` prints the problem lines only and exits 1 when there are any (the doctor and drift-script reader). Registered by the plugin (class `machine`) | All |
-| **PreToolUse** (no matcher) | `plugins/cct-guards/hooks/agent-budget-warn.sh` (if `cct-guards` is installed) — per-`agent_id` tool-call budget: WARN once at 60, then **block on every threshold crossing** — 120, 180, 240, … Bounds the runaway single spawn (measured: median 15 calls, 35 of 150 agents over 60, 19 over 120, worst 417 — a single block does not stop a runaway). Every test is `-eq`, never `-ge`, so calls between thresholds pass and a blocked agent can still report. **`SendMessage` is exempt since v3.0.0 — neither counted nor blocked**; exempting only the block would let a `SendMessage` land on call 120 and consume the one crossing that would have stopped the runaway. Pure-shell hot path, threshold events only in `<common git dir>/cct/liveness.log` (never the working tree); fail-open: a missing script prints `run-hook.sh`'s `WARN: <path> missing -- agent-budget-warn offline. Reinstall the plugin that registers this hook (...)` (that is `cct-guards`) and exits 0 | All |
-| **SessionStart** `compact` | `hooks/now-brief.sh` (v4.5.0) — after a compaction, prints `PROJECT_STATE.md` → `## Now` (goal, current step, next step) with the file's age, capped at 1,024 B; a one-line hint when the section is missing; silent otherwise. SessionStart stdout reaches the model; the PreCompact hook it replaces never did. Advisory, not mirrored | All |
-| **SessionStart** / **SessionEnd** (no matcher) | `hooks/cct-session.sh` (v5.0) — registered directly, not through `run-hook.sh`. At SessionStart it writes the marker `${TMPDIR:-/tmp}/cct-<uid>/<session_id>` that the project's plugin-off guard looks for; at SessionEnd (`cct-session.sh end`) it removes it | All |
-| **PreToolUse** (no matcher) | The plugin-off guard — the one hook a template's `.claude/settings.json` registers, inline (no script file). It refuses every tool call (exit 2, `BLOCKED: the cct plugin is not active in this session. ...`) unless the session's marker exists; it does not honour `.claude/git-guard-off` | All |
-| **PreToolUse** on `Agent` / **SessionStart** / **SessionEnd** | `plugins/cct-jev/hooks/jev-route.sh`, `jev-notice.sh` (v5.0, moved from `settings.local.json`; the optional `cct-jev` plugin since v7.0.0) — the Jev router and its session notice; inert unless `/cct-jev:jev on` wrote the clone's Jev config. The plugin also registers `cct-jev-session.sh`, which writes this session's marker into `${TMPDIR:-/tmp}/cct-jev-<uid>/` (a folder of its own, never `cct-<uid>/`, which the project template's guard reads) and removes it at SessionEnd; cct's `model-floor` steps aside only when the switch is on AND that marker exists, so with the plugin gone the floor applies | All |
-| **PreToolUse** on the pull request create and merge tools, and `gh pr create` / `gh pr merge` in `Bash` and `PowerShell` | `hooks/backlog-item-check.sh` (v7.0.0) — a pull request names its item: `Closes #N` (GitHub), a move into `### Done` (file), or a trailer `Item: <id>` (open-brain). `Item: none` is the exit. Fails closed. Since v7.5.0 it checks merges in all three places. [Refusals](verification.md#refusals-of-the-item-check). | All |
-| **UserPromptExpansion** on `cct:merges` | `hooks/merge-consent.sh` (v7.4.0): answers `/cct:merges on`, `off` or `status` itself, with no model call. The only writer of the consent file `~/.claude/cct/merge-consent/<project>`. `on` works only in an attended terminal session. Class `machine`; not run in Codex. | All |
-| **PreToolUse** on the merge tools and `gh` merges (inside `hooks/backlog-item-check.sh`) | The merge check (v7.4.0), before the item check: consent, newest trunk, trunk as target, a `**Gate**` command and its pass on exactly this commit, review record, always-ask paths (`hooks/lib/merge-consent.sh`). Refuses every `gh` merge and auto-merge. [What each refusal means](verification.md#merge-consent-v740). | All |
-| **SubagentStop** (inside `hooks/enforce-agent-contract.sh`) | Since v7.4.0 it reads a report handed back with `SubagentHandback` too, and stores or removes the review record on the reviewer's `Approved:` or `Not approved:` line. | All |
-| **SessionStart** (every source, no matcher) | `hooks/backlog-brief.sh` — one line about the backlog, for all three places: goal, items per state, next item, what is wrong. Reads through `hooks/lib/backlog.sh`, 3 seconds per call. Advisory, always exits 0. [The line](verification.md#the-session-line). | All |
-| **UserPromptSubmit** | `hooks/goal-note.sh` (v7.5.0) — a typed `/goal <text>` adds a note: record the goal as an item, derive items, sort the open ones. Any other prompt leaves at once. Advisory. Not enforced in Codex. | All |
-| **PostToolUse** on the MCP merge tools | `hooks/backlog-finish.sh` (v7.5.0) — `open-brain` only: after a merge it sets the items named in the trailers to `done`. Advisory; one line when it cannot. Not enforced in Codex. | All |
-| **PostToolUse** on `Agent` (a rule of `hooks/agent-result-notes.sh`) | v7.0.0 — a reviewer or tester report with a `Follow-ups:` list gets a fixed note: add them to the backlog, priority 4 unless one serves the goal or is urgent. The item text is never quoted. Foreground spawns only. Advisory. | All |
-| **SessionStart** (every source, no matcher) | `hooks/codex-context.sh` (v7.3.0) — under OpenAI Codex only (started by the Codex launcher, or a payload whose `transcript_path` is a `rollout-*.jsonl`), prints the project's `CLAUDE.md`, `.claude/project-instructions.md` and the unscoped `.claude/rules/*.md` as SessionStart `additionalContext`, because Codex reads none of them itself; above 8,000 bytes it opens with a line that names the files to read in full, because Codex cuts the middle out of a long hook text. Silent under Claude, and on every error path it prints nothing and exits 0 | Codex only |
-| Codex launcher: **SessionStart**, **PreToolUse**, **PostToolUse**, **SubagentStop**, **SessionEnd** | `hooks/codex-launch.py` (v7.3.0) — not a plugin registration: the one machine-level `hooks.json` (`/etc/codex/hooks.json`, or `%ProgramData%\OpenAI\Codex\hooks.json` on Windows; `codex-setup.py --print-root-steps` prints the install line) calls it once per event, through `<codex home>/cct/launch.sh`. It runs each enabled `dagonet` plugin's own `hooks.json` registrations of that event and merges the answers by Claude's contract (a deny leaves as exit 2 plus stderr). Which scripts apply under Codex, and which are named gaps, is `scripts/lib/codex-guards.txt` (consistency check 90) | Codex only |
+What moved:
 
-No agent file carries frontmatter `hooks:` since v5.0 (consistency check 75): the inline merge gate the coder agents used to carry is replaced by the plugin's one registration, which covers subagent calls. The v1.x `Bash(git *)` / `Bash(gh *)` frontmatter blocks are gone — developer agents drive git through the CLI now.
+- **v7.5.0:** `PROJECT_CONTEXT.md` is 41 bytes smaller; `AGENT_TEAM.md` grew with the backlog rules.
+- **v7.4.0:** `CLAUDE.md` names the Merge Protocol (-27); `PROJECT_CONTEXT.md` has a line for paths that always need the user (+96); one new skill, `merges`.
+- **v7.3.0, v7.2.1:** nothing.
+
+### How it is measured
+
+- `wc -c` on the shipped files, at the commit of the release. A number is measured each time, never carried forward or calculated from the last one.
+- **Harness-injected at session start** is what Claude Code loads by itself: the five files above that line.
+- **At the end of bootstrap** adds `PROJECT_CONTEXT.md`. Claude reads it because it is told to, so it may be missing after `/clear`.
+- What a project adds to its own files is not counted, nor is the output of hooks.
+- Every release adds a column. The table keeps four; the oldest one goes to [`history.md`](history.md#from-docsarchitecturemd), where all older ones are. The replaced figures of the other variants and the oldest line under "What moved" go there too.
+
+### Under Codex
+
+Codex does not read `CLAUDE.md` and has no report style, so it loads other files. General variant at v7.5.0; check 35 does not cap these:
+
+| What | Bytes | Loaded |
+|---|---:|---|
+| `AGENTS.md` in the Codex home: the user-level `CLAUDE.md` and the report rules, made by `scripts/codex-setup.py` | 10,273 | every session |
+| the project's instruction files, sent by `codex-context` | 7,644 | every session |
+| **both together** | **17,917** | |
+| ten agent files | 64,343 | one per started agent |
 
 ## Repository Structure
 
-```
-claude-code-toolkit/
-├── README.md · AGENTS.md · CHANGELOG.md · VERSION · CLAUDE.md   # CLAUDE.md = this repo's own project instructions
-├── setup-project.sh / setup-project.ps1   # Bootstrap a project from a variant (Linux/macOS · Windows)
-├── .claude-plugin/                        # plugin.json (cct, version == VERSION) + marketplace.json (marketplace dagonet)
-├── hooks/                                 # The plugin's hooks (24 scripts + hooks.json) + hooks/lib/; setup copies only git-pre-push.sh, lib/git-cmd.sh, lib/json.sh
-├── scripts/                               # verify-template-consistency.sh, test-hooks.sh, test-server.sh, verify-consumers.sh, propagation tooling
-├── server/                                # The template-sync MCP server (Python package template_sync; install.sh / install.ps1; tests/)
-├── docs/
-│   ├── getting-started.md                 # Prerequisites, adoption tiers, MCP servers
-│   ├── setup.md                           # Setup walkthrough (Windows + Linux/macOS)
-│   ├── templates.md                       # Variant comparison, placeholders, manifest
-│   ├── architecture.md                    # This file
-│   ├── design-rationale.md                # Why the template files say what they say (byte budgets, cuts)
-│   ├── verification.md                    # Verification playbook: gates, hooks, verdict table
-│   ├── template-sync.md                   # Keeping projects in sync with templates
-│   ├── template-sync-migration-contract.md# Manifest format contract the server implements
-│   └── plans/                             # Committed design specs and implementation plans, dated
-├── templates/
-│   ├── ownership.json                     # File classes (template / once), tracked paths, declared keys, skill floor
-│   ├── general/                           # Any project, any language
-│   │   ├── .claude/
-│   │   │   ├── settings.json              # Permissions, plugin enablement, plugin-off guard (identical across variants)
-│   │   │   ├── project-instructions.md    # project instructions seed (once-class)
-│   │   │   └── rules/project.md           # once-class project rules seed
-│   │   ├── CLAUDE.md · AGENT_TEAM.md · PROJECT_CONTEXT.md · PROJECT_STATE.md · VERIFICATION_PLAYBOOK.md · gitignore
-│   ├── dotnet/                            # + rules/csharp.md, .editorconfig
-│   ├── dotnet-maui/                       # + rules/csharp.md + xaml.md, .editorconfig
-│   ├── rust-tauri/                        # + rules/rust.md + frontend.md, rustfmt.toml, .prettierrc
-│   ├── java/                              # + rules/java.md, .editorconfig
-│   └── python/                            # + rules/python.md, .editorconfig
-├── agents/                                # the 6 core agents at the plugin root (cct:<name>); the 4 language coders live in plugins/<lang>-tools/agents/
-├── bin/                                   # cct-gate [<dir>]: runs the plugin's hooks/run-gate.sh in the current project, or in the work tree given (on PATH from the plugin)
-├── skills/                                # 3 skills at the plugin root (installed as /cct:<name>); the optional plugins carry the rest under plugins/<name>/skills/
-├── plugins/                               # the optional plugins (cct-guards, cct-learning, cct-helpers, cct-jev, the language plugins, the MCP server plugins); nothing is installed by default
-├── output-styles/                         # pm-report output style (selected as "outputStyle": "cct:pm-report")
-├── mcp-servers/
-│   └── HOWTO.md                           # MCP server installation guide
-└── user-level-reference/                  # ~/.claude/ reference for new machines
-    ├── CLAUDE.md · settings.json          # user-level instructions and settings (the whole user level since v5.0)
-    ├── routines/                          # scheduled-routine prompts
-    ├── .mcp.json.template                 # MCP server config template
-    └── settings-reference.md              # Annotated settings reference
-```
+| Path | What is there |
+|---|---|
+| `agents/`, `skills/`, `hooks/`, `output-styles/`, `bin/` | the plugin `cct`; `bin/cct-gate` runs a project's gate |
+| `.claude-plugin/` | the plugin's name and version, and the list of all plugins |
+| `plugins/` | the optional plugins |
+| `templates/<variant>/` | the six variants; `templates/ownership.json` says who owns which file |
+| `setup-project.sh`, `setup-project.ps1` | set up a project |
+| `server/` | the MCP server `template-sync-tools` behind `/cct:sync-template` |
+| `scripts/` | consistency check, tests, installer, self-review counter |
+| `tools/` | a script that measures how sessions fill their context |
+| `user-level-reference/` | the source for `~/.claude` |
+| `mcp-servers/HOWTO.md` | how to install MCP servers |
+| `docs/` | this documentation; `docs/plans/` holds the [plans](plans/README.md) |
 
-`AGENT_TEAM.md` is byte-identical across the six variants; `scripts/verify-template-consistency.sh` asserts it.
+| Document | Answers |
+|---|---|
+| [`getting-started.md`](getting-started.md), [`setup.md`](setup.md) | What do I need, how do I set it up? |
+| [`templates.md`](templates.md) | Which variant, which fields? |
+| [`template-sync.md`](template-sync.md) | How do updates reach my project? |
+| [`verification.md`](verification.md) | Does it work, and what does this refusal mean? |
+| [`design-rationale.md`](design-rationale.md) | Why do the template files say this? |
+| [`hook-enforcement-ideas.md`](hook-enforcement-ideas.md), [`workflow-audit.md`](workflow-audit.md) | What can no hook check, and which gaps are open? |
+| [`self-review/`](self-review/README.md) | What did the sessions teach us? |

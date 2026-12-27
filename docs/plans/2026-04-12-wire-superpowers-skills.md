@@ -27,7 +27,7 @@ Meanwhile, the CLAUDE.md files carry home-grown narratives for Debugging and Bui
 - **Thin pointers**, not deletion. Home-grown Debugging and Build & Test Discipline sections compress to ~2-3 lines each: a skill pointer plus the project-specific one-liner the skill doesn't carry. Plan Challenge Protocol pointer section in CLAUDE.md gets cut (substance stays in AGENT_TEAM.md).
 - **Core 8 actionable skills + 2 meta notes** in the CLAUDE.md matrix. The 4 overlapping skills (`using-git-worktrees`, `finishing-a-development-branch`, `dispatching-parallel-agents`, `subagent-driven-development`) stay in AGENT_TEAM.md's Binding/phase table as reference only — no CLAUDE.md trigger entries.
 - **No agent file edits.** Spawn-prompt injection is the binding; agent files would duplicate it and drift.
-- **No hook changes.** `tier-before-coder.sh` and `no-push-main.sh` stay as-is. Hook hardening is deferred to follow-up PR B (see [workflow-audit.md](../workflow-audit.md#follow-up-pr-b--hook-hardening)).
+- **No hook changes.** `tier-before-coder.sh` and `no-push-main.sh` stay as-is. Hook hardening is deferred to follow-up PR B (see [workflow-audit.md](../workflow-audit.md)).
 - **No `<EXTREMELY-IMPORTANT>` emphasis wrapper.** Plain markdown for the Required Skills block. Add emphasis later only if subagents empirically skip it.
 - **Manual propagation** across 6 variants + user-level-reference. `template_propagate_to_variants` behavior with variant-specific sections is unverified — safer to apply a shared patch 13 times.
 - **user-level-reference/CLAUDE.md gets a leaner mirror** — solo triggers only, no Spawn-Prompt Binding cross-reference.
@@ -42,7 +42,7 @@ Meanwhile, the CLAUDE.md files carry home-grown narratives for Debugging and Bui
 - `setup-project.{sh,ps1}` prerequisite notes
 - `template_propagate_to_variants` tool behavior verification
 - Line-757 plan-file template appendix in AGENT_TEAM.md (different artifact)
-- Weaknesses W1-W14 surfaced by the workflow audit — see [workflow-audit.md](../workflow-audit.md#follow-up-pr-roadmap) for the follow-up PR roadmap.
+- Weaknesses W1-W14 surfaced by the workflow audit — see [workflow-audit.md](../workflow-audit.md) for the follow-up PR roadmap.
 
 ## Deliverables
 
