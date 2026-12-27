@@ -352,17 +352,24 @@ _dd_plugins() { # <end> <claude folder>
 }
 
 _dd_cache() { # <end> <folder>: one scan per entry, so a huge one does not hide the others
-  local end=$1 d rc left i=0 slow= all=()
-  for d in "$2"/*; do all+=("$d"); done
-  [ ${#all[@]} != 0 ] || { echo "~/.cache: nothing"; return; }
+  local end=$1 d pass rc left i n slow='' todo=() late=()
+  for d in "$2"/*; do todo+=("$d"); done
+  [ ${#todo[@]} != 0 ] || { echo "~/.cache: nothing"; return; }
   : >"$DD_SCAN.all"
-  for d in "${all[@]}"; do
-    left=$((end - SECONDS))
-    _dd_scan "$((SECONDS + (left > 0 ? (left + ${#all[@]} - i - 1) / (${#all[@]} - i) : 0)))" "$d"
-    rc=$?
-    i=$((i + 1))
-    if [ "$rc" = 2 ]; then slow="$slow${slow:+, }$(dd_safe "${d##*/}")"; else cat "$DD_SCAN" >>"$DD_SCAN.all"; fi
+  for pass in 1 2; do # the second time for the big ones, with the time the others left
+    n=${#todo[@]} i=0 late=()
+    [ "$n" != 0 ] || break
+    for d in "${todo[@]}"; do
+      left=$((end - SECONDS))
+      _dd_scan "$((SECONDS + (left > 0 ? (left + n - i - 1) / (n - i) : 0)))" "$d"
+      rc=$?
+      i=$((i + 1))
+      if [ "$rc" = 2 ]; then late+=("$d"); else cat "$DD_SCAN" >>"$DD_SCAN.all"; fi
+    done
+    todo=()
+    [ ${#late[@]} = 0 ] || todo=("${late[@]}")
   done
+  for d in ${todo[@]+"${todo[@]}"}; do slow="$slow${slow:+, }$(dd_safe "${d##*/}")"; done
   mv "$DD_SCAN.all" "$DD_SCAN"
   echo "~/.cache:"
   [ ! -s "$DD_SCAN" ] || DD_ROOT=$2 DD_INDENT='  ' _dd_table group 10

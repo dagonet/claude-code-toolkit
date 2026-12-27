@@ -15596,6 +15596,14 @@ mkdir -p "$IV/slow"; printf '#!/bin/sh\nexec sleep 30\n' > "$IV/slow/find"; chmo
 iv_start=$SECONDS; iv env CCT_DATA_SECONDS=2 PATH="$IV/slow:$PATH"
 expect "inventory: a place that takes too long is named, within the limit" "0 yes yes" \
   "$DA_RC $(iv_line 'session records' | grep -q 'not measured' && echo yes || echo no) $([ $((SECONDS - iv_start)) -lt 15 ] && echo yes || echo no)"
+# in ~/.cache one folder takes 3 s and one never ends; the 14 others leave the first round about 1 s for each
+for i in 0 1 2 3 4 5 6 7 8 9 a b; do mkdir -p "$IVH/.cache/small$i" && printf 'x' > "$IVH/.cache/small$i/f"; done
+mkdir -p "$IVH/.cache/big-slowish" "$IVH/.cache/big-endless"; printf 'x' > "$IVH/.cache/big-slowish/f"
+printf '#!/bin/sh\ncase "$1" in */big-endless) exec sleep 30 ;; */big-slowish) sleep 3 ;; esac\nPATH=%s exec find "$@"\n' "'$PATH'" > "$IV/slow/find"
+iv env CCT_DATA_SECONDS=14 PATH="$IV/slow:$PATH"
+expect "inventory: a big cache folder gets the time the small ones left" yes "$(iv_line big-slowish | grep -q ' 1 files' && echo yes || echo no)"
+expect "inventory: one that never ends is named, the others are measured" "yes yes" \
+  "$(iv_line 'not measured, it takes' | grep -q 'big-endless' && echo yes || echo no) $(iv_line small0 | grep -q ' 1 files' && echo yes || echo no)"
 DA_OUT=$(cd "$DA_P" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$IV/nothing" TMPDIR="$IVT" bash "$ROOT/bin/cct-data" --inventory 2>&1); DA_RC=$?
 expect "inventory: an empty home: exit 0, creates nothing" "0 no" "$DA_RC $(da_there "$IV/nothing")"
 
