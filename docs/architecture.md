@@ -128,7 +128,7 @@ One row per hook. The comment at the top of each script has the details; the scr
 | every tool | plugin-off guard, inline in the project's `settings.json` | Checks that `cct` is loaded in this session | every call without the plugin |
 | shell; MCP tools that write files on GitHub | `no-push-main` | Protects `main`, `master` or the branches in `**Protected branches**` | a push or write to them, also when the branch cannot be told |
 | `Read`, Bash | `deny-secret-reads` | Protects secret files | reading `.env` and `.env.*`; examples such as `.env.example` pass |
-| shell; MCP merge tools | `gate-before-merge` | Asks for a passed `**Gate**` on this commit or the same content. A pass holds 60 minutes, or a day when content and tools are unchanged | a merge without it. Without a `**Gate**` line it does nothing |
+| shell; MCP merge tools | `gate-before-merge` | Asks for a passed `**Gate**` on this commit or the same content. A pass holds 60 minutes, or a day when content and tools are unchanged | a merge without it, and every merge started on a protected branch. Without a `**Gate**` line it does nothing |
 | shell; `mcp__MCP_DOCKER__create_pull_request`; any server's `merge_pull_request` and the auto-merge tools | `backlog-item-check` | Ties a pull request to a backlog item; for a merge also asks for the user's consent, a review and the newest trunk | a pull request without an item; a merge that lacks one of them; every merge through `gh` |
 | shell | `pre-commit-test` | Runs `**Test**` before a commit | a commit with red tests, or over the time limit (540 s, `**Test timeout**`) |
 | Bash | `deny-hang-shapes` | Prevents commands that stall a session | a heredoc into a file, a polling loop, a leading `cd` before two or more commands |

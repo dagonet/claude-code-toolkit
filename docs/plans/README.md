@@ -29,5 +29,6 @@ A comment such as `v5.0 spec §3.1` or `v4.0.3 item 13` means the design file wi
 | `v4.3.0`, rulings `R-A` to `R-C` | [`2026-09-28-agent-time-sinks-implementation.md`](2026-09-28-agent-time-sinks-implementation.md) |
 | `plan R-6` in `pre-commit-test.sh` | [`2026-10-04-v4.3.2-implementation.md`](2026-10-04-v4.3.2-implementation.md) |
 | `v6.1 S1` to `S5` | [`2026-11-09-v6.1-implementation-plan.md`](2026-11-09-v6.1-implementation-plan.md) |
+| `spec R-5` in the server's tests | [`2026-10-04-hook-slimming-implementation.md`](2026-10-04-hook-slimming-implementation.md) |
 | `v4.4.0 C2` | [`2026-10-04-hook-slimming-design.md`](2026-10-04-hook-slimming-design.md) |
 | `v4.4.0 spec D1` | [`2026-09-28-jev-phase1-design.md`](2026-09-28-jev-phase1-design.md) |
