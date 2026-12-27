@@ -4,8 +4,8 @@
 
 - **Goal:** projects that stay in order and follow the user's goal (B-48).
 - **Done:** v7.4.0 (B-43) and v7.5.0 (B-44, B-47), released and installed on the Linux server. Open there: the first live merge by an agent and the first live `/goal`.
-- **Current step:** v7.6.0, order in the project (B-45). Plan: `docs/plans/2026-12-27-order-plan.md`.
-- **Next step:** v7.7.0, data and short texts (B-46).
+- **Current step:** v7.7.0, data and short texts (B-46). Plan: `docs/plans/2026-12-27-data-plan.md`.
+- **Next step:** the user tries the goal and the merge consent live, then the Windows tests.
 - **Waits for the user:** the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
 
 ## Backlog
@@ -16,9 +16,7 @@
 
 - B-48 [p1] [2026-12-26] Goal: projects that stay in order and follow the user's goal
   Text: projects that stay in order and work towards the user's goal, in four small releases: `docs/plans/2026-12-26-order-and-goal-plan.md`.
-- B-45 [p2] [in progress] [2026-12-27] Order in the project (v7.6.0): one health line at session start, clean-up of merged branches and worktrees, a docs answer in every pull request
-  Helps: it keeps branches, worktrees and docs in order.
-- B-46 [p3] Data and short texts (v7.7.0): one data folder per project with an index, an inventory per machine, length limits for reports, pull requests and documents
+- B-46 [p2] [in progress] [2026-12-27] Data and short texts (v7.7.0): one data folder per project with an index, an inventory per machine, length limits for reports, pull requests and documents
   Helps: it keeps data and texts in order, and short.
 - B-21 [p4] sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 [p4] Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
@@ -41,6 +39,7 @@
 
 ### Done
 
+- B-45 Order in the project: one line at session start and `cct-clean` for finished branches and worktrees; a docs answer in every pull request; readable documents, 42 old plans removed (v7.6.0)
 - B-47 `no-push-main` also refuses the GitHub MCP tools that write to a protected branch directly (push_files, create_or_update_file, delete_file) (v7.5.0)
 - B-44 Backlog that follows the goal: `/goal` creates and sorts the items; one set of rules for the project file, GitHub issues and open-brain; one line at session start; a pull request names its item in all three places (v7.5.0)
 - B-43 Merge consent per project: `/cct:merges on`, typed by the user, lets an agent merge a pull request alone when the gate, the review, the newest trunk and the ask paths allow it; the hook suite runs in ten parts (v7.4.0)

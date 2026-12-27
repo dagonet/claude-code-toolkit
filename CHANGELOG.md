@@ -1,5 +1,42 @@
 # Changelog
 
+## v7.6.0 — 2026-12-27
+
+Minor. The project stays in order by itself: finished branches and worktrees are cleaned up, and every pull request answers for its documents. Backlog item: B-45. [Design](docs/plans/2026-12-26-order-design.md) and [plan](docs/plans/2026-12-27-order-plan.md).
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Of the template files only `AGENT_TEAM.md` changed; no manifest, ownership or server rule did. The sync server needs no reinstall.
+
+### Added
+- **`cct-clean`** lists finished branches and worktrees; `cct-clean --do` removes them. What could lose work stays and is [listed with its reason](docs/verification.md#cct-clean-v760).
+- **`hooks/order-brief.sh`:** one line at session start, only when something is left over. Local, under 0.1 s with 50 branches.
+- **The docs answer.** A pull request that changes no document needs a line `Docs: none, <reason>`. Pull requests that only sort the backlog are exempt.
+
+### Changed
+- **The reviewer** judges the docs answer, and lists code that a change adds or leaves without a caller.
+- **`AGENT_TEAM.md`:** agents run `cct-clean --do` after a merge and name the docs line.
+- **`docs/architecture.md`** is written anew: 21 KB instead of 104, with diagrams. About a dozen statements that were no longer true are corrected.
+- **The Context Budget table** keeps the newest four releases; older columns are in `docs/history.md`.
+
+### Removed
+- **42 old plans** that nothing refers to, except perhaps this file. [How to read one](docs/plans/README.md).
+
+### Fixed
+- **`docs/verification.md`** said that `git merge --ff-only` is allowed on a protected branch. It has been refused since v3.0.2; `git pull --ff-only` is the way to catch up.
+
+### Known gaps
+- `cct-clean` sees a running program only where the system shows its folder (`/proc`). Elsewhere it says that it could not check.
+- It does not delete branches on GitHub: it lists them.
+- The docs check cannot tell whether the changed document is the right one. The reviewer judges that.
+
+### Downstream migration
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.6.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project.
+3. Look at `cct-clean` once in each project before the first `cct-clean --do`.
+
+### Measured
+Follows with the full test run.
+
 ## v7.5.0 — 2026-12-26
 
 Minor. The backlog follows your goal: type `/goal`, and the next task is the one that brings it closer. Backlog item: B-44. [Design](docs/plans/2026-12-26-backlog-goal-design.md) and [plan](docs/plans/2026-12-26-backlog-goal-plan.md).

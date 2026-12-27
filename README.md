@@ -129,6 +129,25 @@ goal: Ship the pit stop planner | 12 open, 2 in progress, 1 waiting | next: B-12
 
 [Each part explained](docs/verification.md#the-session-line). [The fields](docs/templates.md#task-source-and-backlog-project). The `/goal` note does not run in Codex yet.
 
+### A project that stays in order
+
+**One line at session start,** only when something is left over:
+
+```
+order: 2 branches already in main, 1 finished worktree (cct-clean shows them)
+```
+
+**`cct-clean`** cleans up. Agents run it after a merge; you can ask for it any time.
+
+| Command | What happens |
+|---|---|
+| `cct-clean` | lists what is left over and why |
+| `cct-clean --do` | removes what is finished: the branch is in the trunk or its pull request is merged, and nothing in the worktree would be lost |
+
+Everything else stays and is listed for you: unmerged work, changed or untracked files, ignored files such as `.env`, stashes. [Each reason explained](docs/verification.md#cct-clean-v760).
+
+**Documents stay current.** A pull request changes a document, or says why not: `Docs: none, tests only`. The reviewer judges whether that is true.
+
 ### Project templates
 
 Six variants give a project its instructions, workflow, tool permissions and build gate: `general`, `dotnet`, `dotnet-maui`, `rust-tauri`, `java`, `python`.
@@ -148,7 +167,7 @@ Without `node`, six hooks do nothing: delegation, read-size capping and the Bash
 In Claude Code, once per machine (the same on Windows, macOS and Linux), then restart the session:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.5.0
+/plugin marketplace add dagonet/claude-code-toolkit#v7.6.0
 /plugin install cct@dagonet
 ```
 
@@ -159,7 +178,7 @@ Its `settings.json` needs merging, not copying: see [`user-level-reference/READM
 - **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (see [Optional: OpenAI Codex](#optional-openai-codex)).
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
-  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.5.0 && claude plugin install cct@dagonet`
+  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.6.0 && claude plugin install cct@dagonet`
   To add MCP server plugins (next section), install `uv` first and append `&& claude plugin install <name>@dagonet` for each. `uv` is present in cloud sessions, and PyPI and GitHub are reachable from them.
 - **Moving to a new release:** a pinned install does not advance by itself: `claude plugin marketplace update` and `claude plugin update cct@dagonet` leave it where it is.
   Note every `@dagonet` plugin in `claude plugin list`, run `claude plugin marketplace remove dagonet` (this uninstalls `cct` and every other `@dagonet` plugin), add the new `#tag` the same way, run `claude plugin install cct@dagonet`, then reinstall each noted plugin by name (details: [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md), *Later releases*)
