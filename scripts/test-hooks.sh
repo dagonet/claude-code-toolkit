@@ -15485,6 +15485,384 @@ else
 fi
 # ---- end B-44 backlog-lib
 
+# ---- v7.7.0 B-46: bin/cct-data with hooks/lib/data.sh -- a project's data folder outside the repository (design:
+# docs/plans/2026-12-27-data-design.md). Everything runs against a throwaway HOME; --clean deletes, so every refusal row
+# also asserts that the file it would have removed is still there.
+echo ""
+echo "=== bin/cct-data (data folder) ==="
+DA="$TMPROOT/dat"; DA_H="$DA/home"; DA_P="$DA/proj"; DA_D="$DA_H/cct-data/Widget"
+mkdir -p "$DA_H" "$DA_P"
+git -C "$DA_P" init -q && git -C "$DA_P" remote add origin "git@github.com:Acme/Widget.git"
+
+da_in() { # <cwd> <args...> -> DA_OUT (both streams), DA_RC; DA_BIN picks another copy of the script
+  local c=$1; shift
+  DA_OUT=$(cd "$c" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$DA_H" PATH="${DA_PATH:-$PATH}" bash "${DA_BIN:-$ROOT/bin/cct-data}" "$@" 2>&1)
+  DA_RC=$?
+}
+da() { da_in "$DA_P" "$@"; }
+# touch cannot set the change time back: for rows with an old entry this `find` looks at the modification time only
+mkdir -p "$DA/aged" "$DA/mnt" "$DA/rmx"
+printf '#!/bin/sh\nfor a; do shift; [ "$a" != -cmin ] || a=-mmin; set -- "$@" "$a"; done\nexec "%s" "$@"\n' "$(command -v find)" > "$DA/aged/find"
+printf '#!/bin/sh\nexec cat "%s"\n' "$DA/mounts" > "$DA/mnt/mount" # fails when there is no such file
+chmod +x "$DA/aged/find" "$DA/mnt/mount"
+dao() { DA_PATH="$DA/aged:$PATH" da "$@"; }
+dam() { DA_PATH="$DA/mnt:$DA/aged:$PATH" da "$@"; }
+da_has() { case $DA_OUT in *"$1"*) echo yes ;; *) echo no ;; esac; } # <text in the last output>
+da_there() { if [ -e "$1" ] || [ -L "$1" ]; then echo yes; else echo no; fi; }
+da_ago() { date -d "$1 days ago" +%Y%m%d%H%M 2>/dev/null || date -v-"$1"d +%Y%m%d%H%M; }
+da_age() { local d; d=$(da_ago "$1"); shift; touch -h -t "$d" "$@"; } # <days> <path>... (a link itself, not its target)
+da_age_tmp() { find "$DA_D/tmp/" -mindepth 1 -exec touch -h -t "$(da_ago 15)" {} +; } # everything in tmp/, folders too
+da_reset() { chmod -R u+rwx "$DA_D" 2>/dev/null; rm -rf "$DA_D"; da --init; }
+da_ctx() { # <value> -- the project's **Data folder** field; `-` removes the file
+  if [ "$1" = - ]; then rm -f "$DA_P/PROJECT_CONTEXT.md"; else printf -- '- **Data folder**: %s\n' "$1" > "$DA_P/PROJECT_CONTEXT.md"; fi
+}
+
+# -- the folder
+da
+expect "data: no folder: exit 0, says how to start one" "0 yes" "$DA_RC $(da_has 'cct-data --init')"
+expect "data: no folder: nothing is created" no "$(da_there "$DA_H/cct-data")"
+da --clean
+expect "data: --clean with no folder: exit 0, creates nothing" "0 no" "$DA_RC $(da_there "$DA_H/cct-data")"
+da --init
+expect "data: --init: ~/cct-data/<last part of origin> with INDEX.md and tmp/" "0 yes yes" \
+  "$DA_RC $([ -f "$DA_D/INDEX.md" ] && echo yes) $([ -d "$DA_D/tmp" ] && echo yes)"
+expect "data: --init: the index has the three columns and no row" "| what | why it is kept | keep until |" "$(grep '^| what' "$DA_D/INDEX.md")"
+printf '| what | mine | keep until |\n' > "$DA_D/INDEX.md"; da --init
+expect "data: --init again keeps the index" "| what | mine | keep until |" "$(cat "$DA_D/INDEX.md")"
+mkdir -p "$DA_P/sub"; da_in "$DA_P/sub"
+expect "data: from a subfolder of the project: the same folder" yes "$(da_has 'cct-data/Widget')"
+printf -- '- **Backlog project**: Other\n' > "$DA_P/PROJECT_CONTEXT.md"; da
+expect "data: the name is the origin's, not **Backlog project**" "yes no" "$(da_has 'cct-data/Widget') $(da_has Other)"
+da_ctx -
+git init -q "$DA/Main Repo" && git -C "$DA/Main Repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+git -C "$DA/Main Repo" worktree add -q "$DA/wt-a" -b wt-a 2>/dev/null
+git clone -q --bare "$DA/Main Repo" "$DA/Bare One.git" 2>/dev/null; git -C "$DA/Bare One.git" remote remove origin
+git -C "$DA/Bare One.git" worktree add -q "$DA/wt-b" -b wt-b 2>/dev/null
+for v in "Main Repo:Main Repo" "wt-a:Main Repo" "wt-b:Bare One"; do
+  da_in "$DA/${v%%:*}"
+  expect "data: no origin, in ${v%%:*}: the main checkout's name" "$DA_H/cct-data/${v#*:}" "$(printf '%s\n' "$DA_OUT" | sed -n 's/^no data folder: //p')"
+done
+mkdir -p "$DA/plain folder"; da_in "$DA/plain folder" --init
+expect "data: no origin and no repository: the folder's name" yes "$(da_there "$DA_H/cct-data/plain folder/INDEX.md")"
+da --bogus
+expect "data: an unknown option is refused" 2 "$DA_RC"
+da --clean extra
+expect "data: a second argument is refused" 2 "$DA_RC"
+da_ctx '`~/elsewhere/data one/`'; da --init
+expect "data: the field, with ~ and a space" "0 yes" "$DA_RC $(da_there "$DA_H/elsewhere/data one/INDEX.md")"
+da_ctx "$DA/abs-data"; da --init
+expect "data: the field, an absolute path" "0 yes" "$DA_RC $(da_there "$DA/abs-data/INDEX.md")"
+for v in '' '{{DATA_FOLDER}}'; do
+  da_ctx "$v"; da
+  expect "data: the field '$v' is unset: the default folder" "0 yes" "$DA_RC $(da_has 'cct-data/Widget')"
+done
+printf -- '- **Data folder**: `%s`\r\n' "$DA/abs-data" > "$DA_P/PROJECT_CONTEXT.md"; da
+expect "data: the field in a CRLF file" "0 yes" "$DA_RC $(da_has 'abs-data')"
+da_ctx "Q:/data"; DA_OUT=$(cd "$DA_P" && HOME="$DA_H" OSTYPE=msys timeout 10 bash "$ROOT/bin/cct-data" 2>&1); DA_RC=$?
+expect "data: a path on a drive that is missing: refused, no endless loop" 1 "$DA_RC"
+da_ctx "$DA/photos"; mkdir -p "$DA/photos/tmp"; printf 'x' > "$DA/photos/tmp/savegame"; da_age 99 "$DA/photos/tmp/savegame"; da
+expect "data: somebody's folder with a tmp/: the list does not advise --init" "0 yes no" "$DA_RC $(da_has 'no INDEX.md') $(da_has '--init')"
+da --init
+expect "data: somebody's folder with a tmp/: --init refuses, writes nothing" "1 no" "$DA_RC $(da_there "$DA/photos/INDEX.md")"
+dao --clean
+expect "data: somebody's folder with a tmp/: --clean leaves it alone" "1 yes" "$DA_RC $(da_there "$DA/photos/tmp/savegame")"
+mkdir -p "$DA/no-tmp"; da_ctx "$DA/no-tmp"; da
+expect "data: a folder without INDEX.md and tmp/: the list advises --init" yes "$(da_has '--init')"
+da --init
+expect "data: a folder without INDEX.md and tmp/: --init starts it" "0 yes" "$DA_RC $(da_there "$DA/no-tmp/INDEX.md")"
+da_ctx -
+
+# -- the report: index against folder
+da_reset
+printf 'x' > "$DA_D/kept.bin"; printf 'x' > "$DA_D/old.sav"; printf 'x' > "$DA_D/loose file"; mkdir "$DA_D/shots"; printf 'x' > "$DA_D/shots/a.png"
+printf 'x' > "$DA_D/when"; printf 'x' > "$DA_D/-dash \"q\" 'a'"; printf 'x' > "$DA_D/a|b"; printf 'x' > "$DA_D/.hidden"
+printf '| what | why it is kept | keep until | size |\r\n|---|:--|--:|---|\r\n| kept.bin | fixture | always | 1 |\r\n| `shots/` | pictures | 2999-01-01 |\r\n| old.sav | a save | 2000-01-31 |\r\n| gone.zip | export | always |\r\n| when | unclear | 2026-02-30 |\r\n| -dash "q" '\''a'\'' | quotes | always |\r\n| a\\|b | pipe | always |\r\n| shots/a.png | one picture | Always |\r\n| shots/b.png | gone | ALWAYS |\r\n| ../Widget | outside | always |\r\n' > "$DA_D/INDEX.md"
+da
+da_sec() { printf '%s\n' "$DA_OUT" | awk -v h="$1" 'index($0, h) == 1 { f = 1; next } !/^  / { f = 0 } f { sub(/^  /, ""); print }' | LC_ALL=C sort | tr '\n' ';'; }
+expect "data: report: exit 0" 0 "$DA_RC"
+expect "data: report: entries without a row" ".hidden;loose file;" "$(da_sec 'not in INDEX.md')"
+expect "data: report: rows without an entry" "../Widget;gone.zip;shots/b.png;" "$(da_sec 'in INDEX.md, but missing')"
+expect "data: report: rows past their date" "old.sav (2000-01-31);" "$(da_sec 'past its date')"
+expect "data: report: a date that cannot be read: what to write" yes "$(da_has 'use YYYY-MM-DD or always')"
+expect "data: report: a date that cannot be read" "when (2026-02-30);" "$(da_sec 'date not readable')"
+expect "data: report: a size" yes "$(printf '%s' "$DA_OUT" | head -1 | grep -qE '[0-9]+(\.[0-9])? ?[KMG]' && echo yes || echo no)"
+printf '| what | why it is kept | keep until |\n|---|---|---|\n' > "$DA_D/INDEX.md"; da
+expect "data: an index with a header only: every entry is without a row" "-dash \"q\" 'a';.hidden;a b;kept.bin;loose file;old.sav;shots;when;" "$(da_sec 'not in INDEX.md')"
+rm "$DA_D/INDEX.md"; da
+expect "data: no index: said, and the entries are listed" "0 yes yes" "$DA_RC $(da_has 'no INDEX.md') $(da_has 'loose file')"
+da_broken() { # <label> -- the index cannot be used: said, nothing listed, nothing removed
+  printf 'x' > "$DA_D/tmp/stale"; da_age 15 "$DA_D/tmp/stale"; dao
+  expect "data: an index that is $1: said, exit 1, nothing listed" "1 yes no" "$DA_RC $(da_has 'INDEX.md cannot be read') $(da_has 'loose file')"
+  dao --clean
+  expect "data: an index that is $1: --clean removes nothing" "1 yes" "$DA_RC $(da_there "$DA_D/tmp/stale")"
+}
+printf 'my notes\n' > "$DA_D/INDEX.md"; da_broken "somebody's own text"
+rm "$DA_D/INDEX.md"; mkdir "$DA_D/INDEX.md"; da_broken "a folder"; rmdir "$DA_D/INDEX.md"
+if [ "$(id -u)" != 0 ] && [ "$T_MSYS" != 1 ]; then
+  printf '| what | why it is kept | keep until |\n' > "$DA_D/INDEX.md"; chmod 000 "$DA_D/INDEX.md"; da_broken "unreadable"
+  rm -f "$DA_D/INDEX.md"; ln -s "$DA/nowhere" "$DA_D/INDEX.md"; da_broken "a broken link"
+else
+  skip_host "data: an unreadable or broken index" "root or no POSIX permissions" 4
+fi
+da_reset; printf 'x' > "$DA_D/$(printf 'a\npast its date (9):\033[31m')"; da
+expect "data: a newline or escape in a name cannot forge a line" "no no" \
+  "$(printf '%s\n' "$DA_OUT" | grep -q '^past its date' && echo yes || echo no) $(da_has "$(printf '\033')")"
+da_reset; printf 'x' > "$DA_D/tmp/stale"; da_age 15 "$DA_D/tmp/stale"; printf 'x' > "$DA_D/tmp/fresh"; dao
+expect "data: report: tmp/ entries older than 14 days are listed, with what removes them" "stale; yes" \
+  "$(da_sec 'older than 14 days in tmp/') $(da_has 'cct-data --clean removes')"
+expect "data: report: removes nothing" yes "$(da_there "$DA_D/tmp/stale")"
+
+# -- --clean: what goes and what stays
+da_reset
+T="$DA_D/tmp"
+printf 'x' > "$T/old"; printf 'x' > "$T/young"; printf 'x' > "$T/-old dash"; printf 'x' > "$T/old \"q\" 'a'"
+printf 'x' > "$T/$(printf 'old\nline')"; printf 'x' > "$T/.old-hidden"; printf 'x' > "$T/future"; printf 'x' > "$DA_D/outside-tmp"
+mkdir -p "$T/deep/a/b" "$T/newdir" "$T/empty-old" "$T/empty-new" "$T/all-old/a"
+printf 'x' > "$T/deep/a/old"; printf 'x' > "$T/deep/a/b/new"; printf 'x' > "$T/newdir/old"; printf 'x' > "$T/all-old/a/old"
+da_age 15 "$T/old" "$T/-old dash" "$T/old \"q\" 'a'" "$T/$(printf 'old\nline')" "$T/.old-hidden" "$T/deep/a/old" "$T/newdir/old" "$T/all-old/a/old" "$DA_D/outside-tmp"
+da_age 13 "$T/young"; touch -t 209901010000 "$T/future"
+da_age 15 "$T/deep/a/b" "$T/deep/a" "$T/deep" "$T/all-old/a" "$T/all-old" "$T/empty-old"
+dao --clean
+expect "data: clean: exit 0" 0 "$DA_RC"
+for n in old '-old dash' "old \"q\" 'a'" .old-hidden empty-old all-old; do
+  expect "data: clean: removed: $n" "no yes" "$(da_there "$T/$n") $(da_has "removed: tmp/$n")"
+done
+expect "data: clean: removed: a name with a newline, named on one line" "no yes" "$(da_there "$T/$(printf 'old\nline')") $(da_has 'removed: tmp/old line')"
+for n in young future empty-new newdir/old; do expect "data: clean: kept: $n" yes "$(da_there "$T/$n")"; done
+expect "data: clean: an old folder with one new file deep inside stays whole" "yes yes" "$(da_there "$T/deep/a/b/new") $(da_there "$T/deep/a/old")"
+expect "data: clean: nothing outside tmp/ goes" "yes yes yes" "$(da_there "$DA_D/outside-tmp") $(da_there "$DA_D/INDEX.md") $(da_there "$T")"
+expect "data: clean: kept entries are not named as removed" no "$(da_has 'removed: tmp/young')"
+da_reset; printf 'x' > "$T/moved"; da_age 15 "$T/moved"; da --clean
+expect "data: clean: old by its date, but moved or changed in its rights today: kept" "0 yes yes" "$DA_RC $(da_there "$T/moved") $(da_has 'nothing removed')"
+da_reset; printf 'x' > "$T/a"; da_age 15 "$T/a"
+DA_OUT=$(cd "$DA_P" && PATH="$DA/aged:$PATH" HOME="$DA_H" TZ=Pacific/Kiritimati bash "$ROOT/bin/cct-data" --clean 2>&1)
+printf 'x' > "$T/b"; da_age 13 "$T/b"
+DA_OUT=$(cd "$DA_P" && PATH="$DA/aged:$PATH" HOME="$DA_H" TZ=Etc/GMT+12 bash "$ROOT/bin/cct-data" --clean 2>&1)
+expect "data: clean: the time zone changes nothing" "no yes" "$(da_there "$T/a") $(da_there "$T/b")"
+da_reset; for i in 1 2 3 4 5 6 7 8 9; do printf 'x' > "$T/r$i"; done; da_age 15 "$T"/r*
+(dao --clean; echo "$DA_RC" > "$DA/race1") & (dao --clean; echo "$DA_RC" > "$DA/race2"); wait
+expect "data: clean: two runs at once: both exit 0, all gone" "0 0 0" "$(cat "$DA/race1") $(cat "$DA/race2") $(find "$T" -type f | wc -l | tr -d ' ')"
+
+# -- --clean: symlinks
+da_reset; mkdir -p "$DA/target"; printf 'x' > "$DA/target/precious"; da_age 15 "$DA/target/precious"
+if tln "$DA/target" "$T/link" && [ -L "$T/link" ]; then
+  mkdir "$T/holder"; tln "$DA/target" "$T/holder/link"
+  da_age 15 "$T/link" "$T/holder/link" "$T/holder"; dao --clean
+  expect "data: clean: a symlink in tmp/ goes, its target stays" "no yes" "$(da_there "$T/link") $(da_there "$DA/target/precious")"
+  expect "data: clean: a symlink inside an old folder is not followed" "no yes" "$(da_there "$T/holder") $(da_there "$DA/target/precious")"
+  rm -rf "$T"; tln "$DA/target" "$T"; dao --clean
+  expect "data: clean: tmp/ itself a symlink: refused, nothing goes" "1 yes yes" "$DA_RC $(da_there "$DA/target/precious") $(da_has 'symlink')"
+  rm -f "$T"; da_reset
+  tln "$DA_H" "$DA/to-home"; mkdir -p "$DA_H/tmp"; printf 'x' > "$DA_H/tmp/s"; cp "$DA_D/INDEX.md" "$DA_H/INDEX.md"; da_age 15 "$DA_H/tmp/s"
+  da_ctx "$DA/to-home"; dao --clean
+  expect "data: clean: a data folder that is a symlink to the home folder: refused" "1 yes" "$DA_RC $(da_there "$DA_H/tmp/s")"
+  da_ctx -
+else
+  skip_host "data: clean: symlinks" "this host cannot create a symlink" 4
+fi
+
+# -- --clean and --init: a folder that may not be used. Each has an index and an old file in tmp/.
+da_bait() { mkdir -p "$1/tmp" && printf 'x' > "$1/tmp/s" && da_age 15 "$1/tmp/s" && printf '| what | why it is kept | keep until |\n' > "$1/INDEX.md"; }
+da_bait "$DA_H"; da_bait "$DA"; da_bait "$DA_P"; da_bait "$DA_P/inside"
+mkdir -p "$DA/other/.git" "$DA/bare.git/objects" "$DA/bare.git/refs"; : > "$DA/bare.git/HEAD"
+da_bait "$DA/other/data"; da_bait "$DA/bare.git/data"; da_bait "$DA/dots/in"; da_bait "$DA_P/rel"
+da_refused() { # <label> <field value> <file that must survive>
+  da_ctx "$2"; dao --clean
+  expect "data: clean refused: $1" "1 yes" "$DA_RC $(da_there "$3")"
+  da --init
+  expect "data: --init refused: $1" 1 "$DA_RC"
+}
+da_refused "the home folder" '~' "$DA_H/tmp/s"
+da_refused "the home folder as a path" "$DA_H/" "$DA_H/tmp/s"
+da_refused "a parent of the home folder and project" "$DA" "$DA/tmp/s"
+da_refused "the project, a repository" "$DA_P" "$DA_P/tmp/s"
+da_refused "inside the project's repository" "$DA_P/inside" "$DA_P/inside/tmp/s"
+da_refused "inside another repository" "$DA/other/data" "$DA/other/data/tmp/s"
+da_refused "inside a bare repository" "$DA/bare.git/data" "$DA/bare.git/data/tmp/s"
+da_refused "a relative path" "rel" "$DA_P/rel/tmp/s"
+da_refused "a path with .." "$DA/dots/in/../in" "$DA/dots/in/tmp/s"
+da_ctx /; da --clean
+expect "data: clean refused: /" 1 "$DA_RC"
+da_ctx "$DA/not-yet/.."; da --init
+expect "data: --init refused: .. behind a folder that does not exist" "1 no" "$DA_RC $(da_there "$DA/not-yet")"
+mkdir -p "$DA/noproj/p"; printf -- '- **Data folder**: %s\n' "$DA/noproj" > "$DA/noproj/p/PROJECT_CONTEXT.md"; da_bait "$DA/noproj"
+DA_PATH="$DA/aged:$PATH" da_in "$DA/noproj/p" --clean
+expect "data: clean refused: a parent of a project without a repository" "1 yes" "$DA_RC $(da_there "$DA/noproj/tmp/s")"
+printf -- '- **Data folder**: rel\n' > "$DA/noproj/p/PROJECT_CONTEXT.md"; da_bait "$DA/noproj/p/rel"
+DA_PATH="$DA/aged:$PATH" da_in "$DA/noproj/p" --clean
+expect "data: clean refused: a relative path, no repository around" "1 yes" "$DA_RC $(da_there "$DA/noproj/p/rel/tmp/s")"
+da_bait "$DA/noindex"; rm "$DA/noindex/INDEX.md"; da_ctx "$DA/noindex"; dao --clean
+expect "data: clean refused: a folder without INDEX.md" "1 yes" "$DA_RC $(da_there "$DA/noindex/tmp/s")"
+da_ctx -
+DA_OUT=$(cd "$DA_P" && env -u HOME bash "$ROOT/bin/cct-data" --clean 2>&1); DA_RC=$?
+expect "data: no HOME: refused" 1 "$DA_RC"
+
+# -- --clean: old entries that stay, each with its reason; the ordinary old one next to them goes
+da_reset; TR=$(cd "$T" && pwd -P); DA_TAB=$(printf 'tab\there')
+mkdir -p "$T/repo/a/.git" "$T/wt" "$T/disk" "$T/img/deep/mnt" "$T/$DA_TAB" "$T/plain"
+printf 'x' > "$T/wt/.git"; printf 'x' > "$T/disk/f"; printf 'x' > "$T/plain/f"; da_age_tmp
+printf '/dev/x on / type ext4 (rw)\n/dev/loop0 on %s type ext4 (rw)\ntmpfs on %s type tmpfs (rw)\n/dev/disk4 on %s (hfs, local)\n' \
+  "$TR/disk" "$TR/tab?here" "$TR/img/deep/mnt" > "$DA/mounts"
+dam
+expect "data: report: old entries that stay, and why" \
+  "disk (something is mounted in it);img (something is mounted in it);repo (it holds a git repository);tab here (something is mounted in it);wt (it holds a git repository);" "$(da_sec 'kept in tmp/')"
+expect "data: report: the ordinary old one is what --clean removes" "plain;" "$(da_sec 'older than 14 days in tmp/')"
+dam --clean
+for v in "repo/a/.git:repo (it holds a git repository)" "wt/.git:wt (it holds a git repository)" "disk/f:disk (something is mounted in it)" \
+  "img/deep/mnt:img (something is mounted in it)" "$DA_TAB:tab here (something is mounted in it)"; do
+  expect "data: clean: kept, with the reason: ${v#*:}" "yes yes" "$(da_there "$T/${v%%:*}") $(da_has "kept: tmp/${v#*:}")"
+done
+expect "data: clean: the ordinary old folder next to them goes, exit 0" "no 0" "$(da_there "$T/plain") $DA_RC"
+rm -f "$DA/mounts"; da_reset; printf 'x' > "$T/a"; da_age_tmp; dam --clean
+expect "data: clean: the mounts cannot be read: everything stays, exit 1" "1 yes yes" "$DA_RC $(da_there "$T/a") $(da_has 'cannot tell what is mounted')"
+da_reset; printf 'x' > "$T/a"; da_age_tmp; echo 'usage: mount [options]' > "$DA/mounts"; dam --clean
+expect "data: clean: mount answers without a list: everything stays, exit 1" "1 yes yes" "$DA_RC $(da_there "$T/a") $(da_has 'cannot tell what is mounted')"
+da_reset; mkdir "$T/Disk"; da_age_tmp; printf '/dev/x on / (apfs)\n/dev/y on %s (apfs)\n' "$TR/disk" > "$DA/mounts"; dam --clean
+expect "data: clean: a mount written in another letter case: kept" yes "$(da_there "$T/Disk")"
+da_reset; git init -q --bare "$T/mirror"; mkdir "$T/deep"; git init -q --bare "$T/deep/x.git"; da_age_tmp; dao --clean
+expect "data: clean: bare repositories are kept" "yes yes" "$(da_there "$T/mirror/HEAD") $(da_there "$T/deep/x.git/HEAD")"
+rm -f "$DA/mounts"
+case ${OSTYPE:-} in
+  linux*)
+    da_reset; mkdir -p "$T/busy one/in" "$T/busy"; da_age_tmp
+    (cd "$T/busy one/in" && exec sleep 60) & da_pid=$!
+    for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$da_pid/cwd") in */in) break ;; esac; sleep 0.2; done
+    QUOTING_STYLE=shell-always dao --clean
+    expect "data: clean: a running program works in it: kept, its neighbour goes" "yes yes no no" \
+      "$(da_there "$T/busy one/in") $(da_has 'kept: tmp/busy one (a running program uses it)') $(da_there "$T/busy") $(da_has 'not checked')"
+    kill "$da_pid"; wait "$da_pid" 2>/dev/null
+    dao --clean
+    expect "data: clean: the program has ended: the entry goes" no "$(da_there "$T/busy one")"
+    da_reset; printf 'x' > "$T/open.db"; mkdir "$T/prog"; cp "$(command -v sleep)" "$T/prog/sleep"; da_age_tmp
+    sleep 60 9<"$T/open.db" & da_pid=$!
+    (cd / && exec "$T/prog/sleep" 60) & da_pid2=$!
+    for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$da_pid2/exe") in */prog/*) break ;; esac; sleep 0.2; done
+    dao --clean
+    expect "data: clean: a program holds a file open, another one runs from the folder: both kept" "yes yes" "$(da_there "$T/open.db") $(da_there "$T/prog/sleep")"
+    kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null ;;
+  *) skip_host "data: clean: a running program works in it" "no Linux /proc" 3 ;;
+esac
+da_reset; printf 'x' > "$T/a"; da_age_tmp; OSTYPE=darwin20 dao
+expect "data: report: not on Linux: says that running programs were not checked" "yes a;" "$(da_has 'not checked') $(da_sec 'older than 14 days in tmp/')"
+OSTYPE=darwin20 dao --clean
+expect "data: clean: not on Linux: says so, once" "1 no" "$(printf '%s\n' "$DA_OUT" | grep -c 'not checked') $(da_there "$T/a")"
+# while a is removed, the others change: each is looked at again directly before its own turn
+da_reset; printf 'x' > "$T/a"; mkdir "$T/b" "$T/c" "$T/d" "$T/e"; da_age_tmp; echo '/dev/x on / type ext4 (rw)' > "$DA/mounts"
+printf '#!/bin/sh\ncase "$*" in */a) mkdir b/.git; touch -t %s b/.git b; echo "x on %s type ext4 (rw)" >> "%s"; echo x > d/new ;; esac\nexec "%s" "$@"\n' \
+  "$(da_ago 15)" "$TR/c" "$DA/mounts" "$(command -v rm)" > "$DA/rmx/rm"; chmod +x "$DA/rmx/rm"
+DA_PATH="$DA/rmx:$DA/mnt:$DA/aged:$PATH" da --clean
+expect "data: clean: a repository, a mount, a new file that came during the run: all stay" "no yes yes yes no" \
+  "$(da_there "$T/a") $(da_there "$T/b/.git") $(da_there "$T/c") $(da_there "$T/d/new") $(da_there "$T/e")"
+
+# a row in INDEX.md keeps an entry of tmp/, also when it names something inside it
+da_reset; printf 'x' > "$T/save game"; mkdir "$T/set" "$T/setup"; printf 'x' > "$T/set/f"; printf 'x' > "$T/other"; da_age_tmp
+printf '| what | why it is kept | keep until |\n|---|---|---|\n| tmp/save game | the only one | always |\n| ./tmp/set/f | x | 2000-01-01 |\n' > "$DA_D/INDEX.md"
+dao --clean
+expect "data: clean: entries that INDEX.md lists stay, their neighbours go" "yes yes no no yes" \
+  "$(da_there "$T/save game") $(da_there "$T/set/f") $(da_there "$T/setup") $(da_there "$T/other") $(da_has 'kept: tmp/save game (INDEX.md lists it)')"
+dao
+expect "data: report: entries that INDEX.md lists are among the kept ones" "save game (INDEX.md lists it);set (INDEX.md lists it);" "$(da_sec 'kept in tmp/')"
+# the age is looked at once more after the other checks: a file written during them keeps the entry
+da_reset; mkdir "$T/late"; da_age_tmp; echo '/dev/x on / type ext4 (rw)' > "$DA/mounts"; mkdir -p "$DA/mntw"
+printf '#!/bin/sh\necho x > "%s/late/new"\nexec cat "%s"\n' "$T" "$DA/mounts" > "$DA/mntw/mount"; chmod +x "$DA/mntw/mount"
+DA_PATH="$DA/mntw:$DA/aged:$PATH" da --clean
+expect "data: clean: a file written during the checks: kept" yes "$(da_there "$T/late/new")"
+rm -f "$DA/mounts"
+
+# -- --clean: an entry that cannot be read or removed
+if [ "$(id -u)" != 0 ] && [ "$T_MSYS" != 1 ]; then
+  da_reset
+  mkdir -p "$T/noread/sub" "$T/noremove/sub"; printf 'x' > "$T/noread/sub/f"; printf 'x' > "$T/noremove/sub/f"; printf 'x' > "$T/plain"
+  da_age 15 "$T/noread/sub/f" "$T/noread/sub" "$T/noread" "$T/noremove/sub/f" "$T/noremove/sub" "$T/noremove" "$T/plain"
+  chmod 000 "$T/noread/sub"; chmod 500 "$T/noremove/sub"; dao --clean; chmod 700 "$T/noread/sub" "$T/noremove/sub"
+  expect "data: clean: an unreadable entry is kept and named" "yes yes" "$(da_there "$T/noread/sub/f") $(da_has 'kept: tmp/noread (it cannot be read)')"
+  expect "data: clean: an entry that cannot be removed is named, exit 1" "yes 1" "$(da_has 'not removed, or only partly: tmp/noremove') $DA_RC"
+  expect "data: clean: the other entries still go" no "$(da_there "$T/plain")"
+  da_reset; mkdir -p "$T/half/sub"; printf 'x' > "$T/half/sub/f"; printf 'x' > "$T/half/free"; da_age_tmp
+  chmod 500 "$T/half/sub"; dao --clean; chmod 700 "$T/half/sub"
+  expect "data: clean: a part is gone: said so, never 'nothing removed'" "1 no yes no" \
+    "$DA_RC $(da_there "$T/half/free") $(da_has 'not removed, or only partly: tmp/half') $(da_has 'nothing removed')"
+  da_reset; chmod 000 "$T"; da; chmod 700 "$T"
+  expect "data: report: an unreadable tmp/ is said" yes "$(da_has 'tmp/ cannot be read')"
+else
+  skip_host "data: clean: unreadable and unremovable entries" "root or no POSIX permissions" 5
+fi
+
+# -- where the script is found
+mkdir -p "$DA/plug dir/bin" "$DA/plug dir/hooks" "$DA/lnk"
+cp "$ROOT/bin/cct-data" "$DA/plug dir/bin/" 2>/dev/null; cp -r "$ROOT/hooks/." "$DA/plug dir/hooks/"
+if tln "$DA/plug dir/bin/cct-data" "$DA/lnk/cct-data" && [ -L "$DA/lnk/cct-data" ]; then
+  DA_BIN="$DA/lnk/cct-data" da
+  expect "data: via a symlink into a path with a space" 0 "$DA_RC"
+else
+  skip_host "data: via a symlink into a path with a space" "this host cannot create a symlink" 1
+fi
+expect "data: index mode 100755" yes "$(git -C "$ROOT" ls-files -s bin/cct-data | grep -q '^100755' && echo yes || echo no)"
+
+# -- --inventory
+IV="$DA/iv"; IVH="$IV/home"; IVT="$IV/tmp"
+IVE=$(printf '%s' "$IVH" | sed 's/[^A-Za-z0-9]/-/g')
+mkdir -p "$IVH/.claude/projects/$IVE-git-Alpha/s" "$IVH/.claude/projects/$IVE-git-Alpha--claude-worktrees-agent-1" \
+  "$IVH/.claude/plugins/cache/mk/pl/1.0.0" "$IVH/.claude/plugins/cache/mk/pl/2.0.0" "$IVH/.claude/backups" \
+  "$IVH/.cache/toolx/deep" "$IVH/.codex/sessions" "$IVT"
+printf 'secret-content\n' > "$IVH/.claude/projects/$IVE-git-Alpha/s/private-name.jsonl"
+printf 'x' > "$IVH/.claude/projects/$IVE-git-Alpha--claude-worktrees-agent-1/w.jsonl"
+printf 'x' > "$IVH/.claude/plugins/cache/mk/pl/1.0.0/f"; printf 'x' > "$IVH/.claude/plugins/cache/mk/pl/2.0.0/f"
+printf '{"version":2,"plugins":{"pl@mk":[{"scope":"user","installPath":"%s","version":"2.0.0"}]}}\n' "$IVH/.claude/plugins/cache/mk/pl/2.0.0" > "$IVH/.claude/plugins/installed_plugins.json"
+printf 'x' > "$IVH/.claude/settings.json.bak-1"; printf 'x' > "$IVH/.claude/backups/b"; printf 'x' > "$IVH/.codex/config.toml.bak-1"
+printf 'x' > "$IVH/.cache/toolx/deep/f"; printf 'x' > "$IVH/.codex/sessions/r"; printf 'x' > "$IVT/t"
+da_age 30 "$IVH/.cache/toolx/deep/f"
+iv() { DA_OUT=$(cd "$DA_P" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$IVH" TMPDIR="$IVT" "$@" bash "$ROOT/bin/cct-data" --inventory 2>&1); DA_RC=$?; }
+iv_files() { find "$IVH" "$IVT" -type f | wc -l | tr -d ' '; }
+iv_line() { printf '%s\n' "$DA_OUT" | grep -F -- "$1" | head -1; } # <text>
+iv_before=$(iv_files); iv env
+expect "inventory: exit 0" 0 "$DA_RC"
+expect "inventory: a project and its worktrees are one line" "1 yes" "$(printf '%s\n' "$DA_OUT" | grep -c 'git-Alpha') $(iv_line git-Alpha | grep -q ' 2 files' && echo yes || echo no)"
+expect "inventory: no file name from a project, no content" "no no" "$(da_has private-name) $(da_has secret-content)"
+expect "inventory: the plugin version that is not installed" "yes no" "$(da_has 'mk/pl/1.0.0') $(da_has 'mk/pl/2.0.0')"
+expect "inventory: settings backups" yes "$(iv_line 'backups of settings' | grep -q ' 3 files' && echo yes || echo no)"
+expect "inventory: ~/.cache by folder, with its age" yes "$(iv_line toolx | grep -q '30d' && echo yes || echo no)"
+expect "inventory: Codex and the temporary folder" "yes yes" "$(da_has Codex) $(da_has 'temporary folder')"
+expect "inventory: deletes nothing" "$iv_before" "$(iv_files)"
+rm "$IVH/.claude/plugins/installed_plugins.json"; iv env
+expect "inventory: no list of installed plugins: not measured, none called unused" "yes no" \
+  "$(iv_line 'plugin versions' | grep -q 'not measured' && echo yes || echo no) $(da_has 'mk/pl/1.0.0')"
+mkdir -p "$IV/slow"; printf '#!/bin/sh\nexec sleep 30\n' > "$IV/slow/find"; chmod +x "$IV/slow/find"
+iv_start=$SECONDS; iv env CCT_DATA_SECONDS=2 PATH="$IV/slow:$PATH"
+expect "inventory: a place that takes too long is named, within the limit" "0 yes yes" \
+  "$DA_RC $(iv_line 'session records' | grep -q 'not measured' && echo yes || echo no) $([ $((SECONDS - iv_start)) -lt 15 ] && echo yes || echo no)"
+printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 30\n' "$IV/pid" > "$IV/slow/find"
+(cd "$DA_P" && exec env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$IVH" TMPDIR="$IVT" PATH="$IV/slow:$PATH" bash "$ROOT/bin/cct-data" --inventory >/dev/null 2>&1) & iv_run=$!
+for i in 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0; do [ ! -s "$IV/pid" ] || break; sleep 0.2; done
+kill "$iv_run"; wait "$iv_run" 2>/dev/null; iv_find=$(cat "$IV/pid"); iv_gone=no
+for i in 1 2 3 4 5 6 7 8 9 0; do kill -0 "$iv_find" 2>/dev/null || { iv_gone=yes; break; }; sleep 0.2; done
+expect "inventory: interrupted: its own find is ended, no scratch folder stays" "yes 0" "$iv_gone $(find "$IVT" -name 'cct-data.*' | wc -l | tr -d ' ')"
+[ "$iv_gone" = yes ] || kill "$iv_find" 2>/dev/null
+rm -rf "$IVT"/cct-data.*
+# in ~/.cache one folder takes 2 s and one never ends; the 14 others leave the first round about 1 s for each
+for i in 0 1 2 3 4 5 6 7 8 9 a b; do mkdir -p "$IVH/.cache/small$i" && printf 'x' > "$IVH/.cache/small$i/f"; done
+mkdir -p "$IVH/.cache/big-slowish" "$IVH/.cache/big-endless"; printf 'x' > "$IVH/.cache/big-slowish/f"
+printf '#!/bin/sh\ncase "$1" in */big-endless) exec sleep 30 ;; */big-slowish) sleep 2 ;; esac\nPATH=%s exec find "$@"\n' "'$PATH'" > "$IV/slow/find"
+iv env CCT_DATA_SECONDS=14 PATH="$IV/slow:$PATH"
+expect "inventory: a big cache folder gets the time the small ones left" yes "$(iv_line big-slowish | grep -q ' 1 files' && echo yes || echo no)"
+expect "inventory: one that never ends is named, the others are measured" "yes yes" \
+  "$(iv_line 'not measured, it takes' | grep -q 'big-endless' && echo yes || echo no) $(iv_line small0 | grep -q ' 1 files' && echo yes || echo no)"
+DA_OUT=$(cd "$DA_P" && env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$IV/nothing" TMPDIR="$IVT" bash "$ROOT/bin/cct-data" --inventory 2>&1); DA_RC=$?
+expect "inventory: an empty home: exit 0, creates nothing" "0 no" "$DA_RC $(da_there "$IV/nothing")"
+
+# -- enforce-agent-contract.sh: its markers in the temporary folder do not pile up
+CM="$DA/cm"; mkdir -p "$CM/proj" "$CM/tmp/.contract-prod-dir" "$CM/tmp/sub"
+: > "$CM/tmp/sub/.contract-prod-s-deep"; mkfifo "$CM/tmp/.contract-prod-pipe"; da_age 3 "$CM/tmp/sub/.contract-prod-s-deep" "$CM/tmp/.contract-prod-pipe"
+for n in old fresh; do : > "$CM/tmp/.contract-prod-s-$n"; done; : > "$CM/tmp/.contract-other"
+da_age 3 "$CM/tmp/.contract-prod-s-old" "$CM/tmp/.contract-other" "$CM/tmp/.contract-prod-dir"; da_age 1 "$CM/tmp/.contract-prod-s-fresh"
+trow_text "just prose, no findings" > "$CM/t.jsonl"
+mkstop "$CM/proj" cct:code-reviewer cm "$CM/t.jsonl" | TMPDIR="$CM/tmp" CLAUDE_PROJECT_DIR="$CM/proj" bash "$ROOT/hooks/enforce-agent-contract.sh" >/dev/null 2>&1
+expect "contract markers: a new one still blocks the stop" 2 "$?"
+expect "contract markers: older than two days goes; younger, the new one and other files stay" "no yes yes yes yes" \
+  "$(da_there "$CM/tmp/.contract-prod-s-old") $(da_there "$CM/tmp/.contract-prod-s-fresh") $(da_there "$CM/tmp/.contract-prod-t-cm") $(da_there "$CM/tmp/.contract-other") $(da_there "$CM/tmp/.contract-prod-dir")"
+expect "contract markers: only ordinary files, and nothing in a subfolder" "yes yes" "$(da_there "$CM/tmp/.contract-prod-pipe") $(da_there "$CM/tmp/sub/.contract-prod-s-deep")"
+# ---- end v7.7.0 B-46 cct-data
+
 # ---- v6.3 backlog discipline: hooks/backlog-brief.sh -- one line of backlog debt at every session start (advisory, exit 0).
 # Since v7.5.0 (B-44) one line for all three places, read by hooks/lib/backlog.sh. gh and brain are fakes on a private PATH
 # (never a real network call). `date` is a fake too, so ages are fixed. A PATH without gh is a directory of wrappers for just the tools the hook uses.

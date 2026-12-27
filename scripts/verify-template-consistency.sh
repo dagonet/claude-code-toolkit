@@ -257,6 +257,12 @@ if [ -s hooks/run-gate.sh ]; then
 else
   ko "hook-ref: hooks/run-gate.sh MISSING/empty at repo root (cct-gate has nothing to run)"
 fi
+# v7.7.0: the plugin's bin/cct-data runs hooks/lib/data.sh; on PATH it needs the exec bit in the index.
+if [ -s hooks/lib/data.sh ] && git ls-files -s bin/cct-data | grep -q '^100755'; then
+  ok "hook-ref: bin/cct-data is 100755 and hooks/lib/data.sh exists"
+else
+  ko "hook-ref: bin/cct-data is not tracked as 100755, or hooks/lib/data.sh is missing or empty"
+fi
 
 # ---------------------------------------------------------------------------
 # 14. v1.2 liveness sizing invariants.

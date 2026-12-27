@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# cct plugin: the project's data folder, for what is needed again but is not for the repository (v7.7.0, B-46).
+# On PATH via the plugin's bin/. The work is in hooks/lib/data.sh, found relative to this file like cct-gate does.
+self="$0"; command -v readlink >/dev/null 2>&1 && self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+r=$(cd "$(dirname "$self")/.." && pwd)
+. "$r/hooks/lib/data.sh" || exit 1
+
+usage() {
+  cat <<'EOF'
+usage: cct-data [--init | --clean | --inventory]
+  (none)       the data folder: its size, and where it and INDEX.md disagree
+  --init       create the folder with INDEX.md and tmp/
+  --clean      remove entries in tmp/ unchanged for 14 days and not in use; nothing else
+  --inventory  sizes and ages of the places on this machine that grow; removes nothing
+The folder is **Data folder** in PROJECT_CONTEXT.md, else ~/cct-data/<project>.
+EOF
+}
+
+[ $# -le 1 ] || { usage >&2; exit 2; }
+case ${1:-} in
+  '') act=dd_report ;;
+  --init) act=dd_init ;;
+  --clean) act=dd_clean ;;
+  --inventory) dd_inventory; exit ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+if ! dd_locate "$PWD"; then
+  printf 'cct-data: the data folder %s is not used: %s\n' "$(dd_safe "${DD_DIR:-?}")" "$DD_WHY" >&2
+  exit 1
+fi
+"$act"
