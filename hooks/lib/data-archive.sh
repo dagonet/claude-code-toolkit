@@ -460,14 +460,14 @@ _dda_copy() {
   else
     _dda_cp -p$DDA_CPU -- "$from" "$part"
   fi || { _dda_no "the copy failed; the original is untouched"; return 1; }
-  sync
+  _dda_flush || { _dda_no "sync failed; the original is untouched"; return 1; }
   echo comparing
   _dda_same "$from" "$part"; rc=$?
   [ $rc != 2 ] || return 1
   [ $rc != 0 ] || return 0
   _dda_reach || { _dda_no "the archive is not connected any more; the original is untouched"; return 1; }
   _dda_again "$from" "$part" || { _dda_no "the copy failed; the original is untouched"; return 1; }
-  sync
+  _dda_flush || { _dda_no "sync failed; the original is untouched"; return 1; }
   _dda_same "$from" "$part"; rc=$?
   [ $rc != 2 ] || return 1
   [ $rc != 0 ] || return 0
@@ -554,11 +554,12 @@ _dda_move() {
   DDA_MOVED=1 # from here on everything that goes wrong is taken back
   _dda_rename "$DDA_PART" "$DDA_FINAL" || { _dda_undo "the copy could not be renamed"; return 1; }
   [ $DDA_OP != add ] || _dda_put add || { _dda_undo "the archive's index cannot be written"; return 1; }
-  _dda_sure || { _dda_undo "$DDA_NOT"; return 1; }
+  # the two folders are on two drives, and each writes when it likes: what INDEX.md will point to must be on disk first
+  _dda_flush && _dda_sure || { _dda_undo "$DDA_NOT"; return 1; }
   _dda_put set || { _dda_undo "INDEX.md cannot be written"; return 1; }
   [ $DDA_OP != del ] || _dda_put del || { _dda_undo "the archive's index cannot be written"; return 1; }
-  # once more, directly before the original goes: the steps above can take long
-  _dda_is set "$DDA_INDEX" && _dda_is $DDA_OP "$DDA_T/INDEX.md" && _dda_sure || { _dda_undo "$DDA_NOT"; return 1; }
+  # everything on disk; then once more all checks, directly before the original goes: the steps above can take long
+  _dda_flush && _dda_is set "$DDA_INDEX" && _dda_is $DDA_OP "$DDA_T/INDEX.md" && _dda_sure || { _dda_undo "$DDA_NOT"; return 1; }
   DDA_MOVED= DDA_SAY="a complete copy is at $(dd_safe "$DDA_FINAL") and counts; the original may be partly removed"
   _dda_remove "${DDA_SRC%/*}" "$DDA_N" && return 0
   _dda_no "not all of the original could be removed. The complete copy at $(dd_safe "$DDA_FINAL") counts. Left:"
@@ -566,8 +567,12 @@ _dda_move() {
   return 1
 }
 
+_dda_flush() { # everything written so far is on disk
+  DDA_NOT='sync failed'
+  sync && DDA_NOT='something changed at the end'
+}
+
 _dda_sure() { # the original and its copy are as compared, and nothing holds the original; else DDA_NOT says what
-  DDA_NOT='something changed at the end'
   _dd_held "$DDA_SRC" "$DDA_SRC" && [ -z "$DD_KEEP" ] || { DDA_NOT=${DD_KEEP:-the original is gone}; return 1; }
   _dda_on && _dda_compared "$DDA_FINAL" && _dda_unchanged "$DDA_SRC"
 }

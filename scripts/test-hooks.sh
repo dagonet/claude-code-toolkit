@@ -16295,7 +16295,57 @@ for ar_sig in TERM HUP; do
   expect "data: break: $ar_sig between the rename and the removal: taken back" "130 safe yes no no row yes 0" "$ar_rc $(arc_back)"
 done
 
+# sync: what the next step relies on is on disk before it. The stand-in writes down how far the run is at each call.
+ar_far='echo "$([ -e "@D/.part-set" ] || [ -n "$(find "@W" -maxdepth 1 -name ".part-*")" ] && echo part)$([ -e "@TO/set" ] && [ -e "@FROM/set" ] && echo both) $(grep -c "| archive |" "@D/INDEX.md") $(grep -c "^| set |" "@W/INDEX.md")" >> "@A/synced"'
+arc_far() { printf '%s' "$ar_far" | sed "s|@D|$DA_D|g; s|@W|$ARW|g; s|@TO|$1|g; s|@FROM|$2|g; s|@A|$AR|g"; } # <to> <from>
+arc_reset; rm -f "$AR/synced"; arc_break sync "$(arc_far "$ARW" "$DA_D"); exec \"\$real\""; ar --archive set
+expect "data: sync: after the copy, after the rename and the archive's row, and after the mark: always with both copies there" "0 part 0 0;both 0 1;both 1 1;" \
+  "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+rm "$AR/synced"; arc_break sync "$(arc_far "$DA_D" "$ARW"); exec \"\$real\""; ar --fetch set
+expect "data: sync: fetch: after the copy, after the rename, and after the mark and the archive's row" "0 part 1 1;both 1 1;both 0 0;" \
+  "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+arc_reset; arc_break sync ': > "$fired"; exit 1'; arc_refused "sync fails after the copy" 'sync failed'
+for v in 2 3; do
+  arc_reset; arc_break sync 'echo x >> "$fired"; [ "$(grep -c "" < "$fired")" != '$v' ] || exit 1; exec "$real"'; ar --archive set
+  expect "data: sync fails, call $v: taken back" "1 yes safe yes no no row yes 0" "$DA_RC $(da_has 'sync failed') $(arc_back)"
+done
+
+# The last checks. Each change comes during the last sync (3), so only what is asked after it can see it; during the sync
+# before the mark (2), INDEX.md must never have been marked. The stand-in does it once.
+arc_at_sync() { # <number of the call> <shell text>
+  arc_break sync "echo x >> \"\$fired\"; [ \"\$(grep -c '' < \"\$fired\")\" != $1 ] || { $2; }; exec \"\$real\""
+}
+arc_reset; arc_at_sync 2 "echo late >> '$DA_D/set/a'"; echo late >> "$AR/ref/set/a"; ar --archive set
+expect "data: last checks: the original changes before the mark: INDEX.md was never marked" "1 safe yes no no row yes 0 same" \
+  "$DA_RC $(arc_back) $(cmp -s "$AR/index0" "$DA_D/INDEX.md" && echo same)"
+while IFS='~' read -r ar_n ar_c ar_w; do
+  arc_reset; arc_at_sync 3 "$ar_c"; ar --archive set
+  expect "data: last checks: $ar_n: the original stays, and INDEX.md says so" "1 yes yes $ar_w" \
+    "$DA_RC $(arc_eq set "$DA_D/set" && echo yes) $(da_has 'The original counts') $(arc_safe set)"
+done <<EOF
+a lock here is gone~rm -r '$DA_D/.archiving'~safe
+a lock there belongs to another run~echo 'pc process 7 1' > '$ARW/.archiving/holder'~safe
+the archive's row is gone~grep -v '^| set |' '$ARW/INDEX.md' > '$AR/x'; cat '$AR/x' > '$ARW/INDEX.md'~safe
+the archive's row names another machine~sed 's/| $ar_box |/| pc |/' '$ARW/INDEX.md' > '$AR/x'; cat '$AR/x' > '$ARW/INDEX.md'~safe
+the mark here is gone~cat '$AR/index0' > '$DA_D/INDEX.md'~safe
+the copy lost a file~rm '$ARW/set/a'~safe
+the copy lost an empty folder~rmdir '$ARW/set/empty'~safe
+the copy is gone~rm -r '$ARW/set'~safe
+the place was set to another folder~mkdir -p '$NAS/o'; cp '$NAS/.cct-archive' '$NAS/o/'; sed 's|\\(.*\\)/nas\$|\\1/nas/o|' '$DA_H/cct-data/archive-place' > '$AR/x'; cat '$AR/x' > '$DA_H/cct-data/archive-place'~safe
+EOF
+case ${OSTYPE:-} in
+  linux*)
+    arc_reset; arc_at_sync 3 "(cd '$DA_D/set' && exec sleep 60 >/dev/null 2>&1) & echo \$! > '$AR/pid'; for i in 1 2 3 4 5 6 7 8 9; do case \$(readlink /proc/\$!/cwd) in */set) break ;; esac; sleep 0.2; done"
+    ar --archive set; kill "$(cat "$AR/pid")"
+    expect "data: last checks: a program uses it now: named, the original stays" "1 yes safe yes" "$DA_RC $(da_has 'a running program uses it') $(arc_safe set) $(da_there "$DA_D/set")" ;;
+  *) skip_host "data: last checks: a program uses it now: named, the original stays" "no /proc" ;;
+esac
+
 # step 11: the removal
+arc_reset; mv "$DA_D" "$DA_D.real"; mkdir "$DA_D"; cp "$DA_D.real/INDEX.md" "$DA_D/"; cp -Rp "$DA_D.real/set" "$DA_D/"
+arc_at_sync 3 "mv '$DA_D' '$DA_D.moved'; ln -s '$DA_D.moved' '$DA_D'"; ar --archive set
+expect "data: break: a link is put in the place of the data folder: nothing is removed through it" "1 yes" "$DA_RC $(arc_eq set "$DA_D.moved/set" && echo yes)"
+rm "$DA_D"; rm -rf "${DA_D:?}.real" "${DA_D:?}.moved"
 for v in 'removes a part and fails:"$real" -f "./set/a"; exit 1' 'does nothing:exit 0'; do
   arc_reset; arc_break rm "case \" \$* \" in *' ./set ') : > \"\$fired\"; ${v#*:} ;; esac; exec \"\$real\" \"\$@\""
   ar --archive set
