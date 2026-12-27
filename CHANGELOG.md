@@ -31,6 +31,7 @@ Minor. Data gets one place per project, and texts get a length limit. Backlog it
 - `cct-data` sees running programs only on Linux, and only your own. It does not see that a Python environment is in use.
 - `skills/sync-template/SKILL.md` still has its long paragraphs (B-49).
 - No check judges whether a text is good, only whether it is long.
+- Data that is moved to another drive shows as missing in the index, there is no warning when a drive gets full, and a data folder on a drive that is not connected reads as "no data folder" (B-55).
 - A data folder on a disk that does not answer delays the start of a session, by at most 10 seconds.
 - The PowerShell script's new refusal is not tested yet: there is no PowerShell on the server.
 
