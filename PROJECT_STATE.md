@@ -37,6 +37,7 @@
 - B-58 [p4] [waiting] [2026-12-27] Left of the goal B-48: look at the inventory of both machines with the user, and give each active project its data folder
 - B-59 [p4] Archive of `cct-data`, small things from its second safety review: some interrupts print nothing (58 of 1,582); a full copy left in the archive is not in the report; inodes that change on a network drive are untested (found 2026-12-27)
 - B-60 [p3] The line at session start (`order-brief`) takes a fixed 3.5 s on the idle PC, whatever the project; two rows with a time limit fail there. 42 process starts at 18 ms explain only a part: trace it with times first. A third row, `cct-clean: git refuses`, expects `/tmp/...` where git on Windows prints `C:/Users/...` (v7.7.0, 2026-12-27)
+- B-61 [p4] The drift check does not say that `permissions.deny` lacks entries of the reference: on the PC the five names of the `git-tools` plugin's writing tools were missing, only the old names were denied (seen at the installation of v7.7.0, 2026-12-27)
 - B-8 [p5] (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 [p5] (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 [p5] (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
