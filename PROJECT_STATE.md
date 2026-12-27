@@ -6,7 +6,7 @@
 - **Done:** v7.4.0 (B-43) and v7.5.0 (B-44, B-47), released and installed on the Linux server. Open there: the first live merge by an agent and the first live `/goal`.
 - **Current step:** the user tries the goal and the merge consent live. The self-review for v7.4.0 to v7.7.0 is written.
 - **Next step:** the Windows tests, then the installation on the PC.
-- **Waits for the user:** the design of v7.7.0 (`docs/plans/2026-12-27-data-design.md`), the data folder of this project and the inventory of both machines; ten untracked notes from October in the server's checkout; the nine items of the self-review of 2026-12-27, which also sorts the 18 older ones.
+- **Waits for the user:** the design of v7.7.0 (`docs/plans/2026-12-27-data-design.md`), the data folder of this project and the inventory of both machines; ten untracked notes from October in the server's checkout; the ten items of the self-review of 2026-12-27, which also sorts the 18 older ones.
 
 ## Backlog
 
@@ -16,6 +16,8 @@
 
 - B-48 [p1] [2026-12-26] Goal: projects that stay in order and follow the user's goal
   Text: projects that stay in order and work towards the user's goal, in four small releases: `docs/plans/2026-12-26-order-and-goal-plan.md`.
+- B-52 [p2] This repository does not run `enforce-agent-contract` and `goal-note`: no approving review is recorded, so an agent merge is refused here after `/cct:merges on`, and a typed `/goal` is not carried into the backlog (self-review 2026-12-27, item 1)
+- B-53 [p2] `enforce-agent-contract` reads the record file before the hand-back is in it: complete reports are sent back, and a verdict can be missed (self-review 2026-12-27, item 2)
 - B-21 [p4] sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 [p4] Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
 - B-29 [p4] Plugin `bin/` folder: `claude plugin validate` (Claude Code 2.1.336 and later) warns that claude.ai refuses a plugin with files in `bin/`, and `--strict` fails on it; cct ships `bin/cct-gate`. Terminal sessions load the plugin unchanged. Decide before any publication on claude.ai; `--strict` also fails on the missing marketplace description and on the root `CLAUDE.md` (measured 2026-12-11 on 2.1.345)
