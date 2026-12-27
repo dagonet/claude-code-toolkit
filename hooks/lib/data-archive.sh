@@ -265,6 +265,8 @@ _dda_begin() {
   if command -v sha256sum >/dev/null 2>&1; then DDA_SUM=(sha256sum)
   elif command -v shasum >/dev/null 2>&1; then DDA_SUM=(shasum -a 256)
   else _dda_no "no sha256sum and no shasum: files cannot be compared"; return 1; fi
+  DDA_SYNC=
+  ! sync -f "$DDA_WORK" 2>/dev/null || DDA_SYNC=1 # plain sync does not report a write error
   if stat -c %Y / >/dev/null 2>&1; then DDA_STAT=-c DDA_SIZE='%s %y' DDA_STATUS='%f %z' DDA_PATH=%n
   else DDA_STAT=-f DDA_SIZE='%z %Fm' DDA_STATUS='%p %Fc' DDA_PATH=%N; fi
 }
@@ -535,9 +537,9 @@ _dda_move() {
   return 1
 }
 
-_dda_flush() { # everything written so far is on disk
+_dda_flush() { # everything written so far is on both drives
   DDA_NOT='sync failed'
-  sync && DDA_NOT='something changed at the end'
+  if [ -n "$DDA_SYNC" ]; then sync -f "$DD_REAL" "$DDA_T"; else sync; fi && DDA_NOT='something changed at the end'
 }
 
 # An original that somebody else removed meanwhile is no reason to stop: the copy is complete, and now the entry.

@@ -16419,6 +16419,15 @@ for v in 2 3; do
   expect "data: sync fails, call $v: taken back" "1 yes safe yes no no row no 0" "$DA_RC $(da_has 'sync failed') $(arc_back)"
 done
 
+for v in archive fetch; do
+  arc_reset; [ $v = archive ] || ar --archive set
+  rm -f "$AR/synced"; arc_sync "printf '%s\\n' \"\$*\" >> '$AR/synced'"; ar --$v set
+  if sync -f "$AR" 2>/dev/null; then ar_a="-f $(cd "$DA_D" && pwd -P) $ar_nasreal"; else ar_a=; fi
+  expect "data: sync: $v: three times, always both drives, with -f where sync knows it: only that one reports a write error" "0 $ar_a;$ar_a;$ar_a;" "$DA_RC $(tr '\n' ';' < "$AR/synced")"
+done
+arc_reset; rm -f "$AR/synced"; arc_break sync "[ \$# = 0 ] || exit 1; echo plain >> '$AR/synced'; exec \"\$real\""; ar --archive set
+expect "data: sync: without -f: plain sync instead" "0 safe plain;plain;plain;" "$DA_RC $(arc_safe set) $(tr '\n' ';' < "$AR/synced")"
+
 # The last checks. Each change comes during the last sync (3), so only what is asked after it can see it; during the sync
 # before the mark (2), INDEX.md must never have been marked. The stand-in does it once.
 arc_at_sync() { # <number of the call> <shell text>
