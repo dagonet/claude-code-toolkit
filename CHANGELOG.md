@@ -77,7 +77,13 @@ Minor. The project stays in order by itself: finished branches and worktrees are
 3. Look at `cct-clean` once in each project before the first `cct-clean --do`.
 
 ### Measured
-Follows with the full test run.
+On de7f000, on the Linux server; the commit after it changes only documents.
+- **`scripts/test-hooks-parser-matrix.sh`, 761 s:** node 8698, 0, 6; python3 8128, 0, 517; jq 7843, 0, 800 (passed, failed, skipped).
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **Reviews:** three parts, then the whole. Each was sent back at least once; the last verdict is `Approved`.
+- **`cct-clean` for real:** the plain list in this repository. `--do` ran only in throwaway repositories.
+- **Not run:** Windows, macOS.
+- **Self-review:** one report for v7.4.0 to v7.7.0, with v7.7.0.
 
 ## v7.5.0 — 2026-12-26
 
