@@ -15541,6 +15541,235 @@ printf '#!/bin/sh\nexec sleep 30\n' > "$BB_FAKE/gh"
 bb_expect "backlog-brief: issue mode, a gh that hangs is cut off by timeout 3: silent, exit 0" "" "$BB_IS" startup "$BB_FAKE"
 # ---- end v6.3 backlog-brief
 
+# ---- v7.6.0 B-45: leftovers -- hooks/lib/leftovers.sh, bin/cct-clean, hooks/order-brief.sh. It deletes, so both sides
+# of every rule. Throwaway repositories with a bare origin; gh is a stand-in on PATH (never a real network call).
+echo "=== bin/cct-clean and hooks/order-brief.sh (leftovers) ==="
+LOV="$TMPROOT/lov"; mkdir -p "$LOV/bin"; LOV=$(cd "$LOV" && pwd -P)
+printf '#!/bin/sh\necho "$*" >> "%s/gh.args"\n[ ! -f "%s/gh.fail" ] || exit 1\ncat "%s/gh.out" 2>/dev/null\nexit 0\n' "$LOV" "$LOV" "$LOV" > "$LOV/bin/gh"
+chmod +x "$LOV/bin/gh"
+lov_repo() { # <name> [trunk] -> $LOV/<name> with a bare origin, one pushed commit, origin/HEAD set
+  local d="$LOV/$1" t=${2:-main}
+  git init -q --bare "$d.git"; git -C "$d.git" symbolic-ref HEAD "refs/heads/$t"
+  git init -q "$d"; git -C "$d" symbolic-ref HEAD "refs/heads/$t"
+  git -C "$d" config user.email t@t.t; git -C "$d" config user.name t; git -C "$d" config commit.gpgsign false
+  printf 'ignored/\n*.log\n.claude/\n' > "$d/.gitignore"; echo seed > "$d/seed.txt"
+  git -C "$d" add -A; git -C "$d" commit -q -m seed
+  git -C "$d" remote add origin "$d.git"; git -C "$d" push -q -u origin "$t" 2>/dev/null
+  git -C "$d" remote set-head origin "$t"
+}
+lov_commit() { # <repo> <parent> <message> -> a new commit id on the parent's tree
+  git -C "$LOV/$1" commit-tree "$2^{tree}" -p "$2" -m "$3"
+}
+lov_branch() { # <repo> <name> [start] -> branch with one own commit; prints its id
+  local c; c=$(lov_commit "$1" "${3:-main}" "$2"); git -C "$LOV/$1" update-ref "refs/heads/$2" "$c"; printf '%s\n' "$c"
+}
+lov_merge() { # <repo> <commit> -> origin's main gets a merge commit of it; the local main stays behind
+  local t m; t=$(git -C "$LOV/$1" rev-parse origin/main)
+  m=$(git -C "$LOV/$1" commit-tree "$t^{tree}" -p "$t" -p "$2" -m merge)
+  git -C "$LOV/$1" push -q origin "$m:refs/heads/main" 2>/dev/null
+}
+lov_squash() { # <repo> <message> -> origin's main gets a commit with no link to the branch (squash or rebase merge)
+  local s; s=$(lov_commit "$1" origin/main "$2")
+  git -C "$LOV/$1" push -q origin "$s:refs/heads/main" 2>/dev/null
+}
+lov_push() { git -C "$LOV/$1" push -q -u origin "$2" 2>/dev/null; }          # <repo> <branch>
+lov_drop() { git -C "$LOV/$1.git" update-ref -d "refs/heads/$2"; }            # <repo> <branch> gone on the remote
+lov_pr() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-main}" >> "$LOV/gh.out"; }   # <head> <sha> [base]
+lov_tree() { git -C "$LOV/$1" worktree add -q "$LOV/wt/$2" "$3" >/dev/null 2>&1; } # <repo> <dir> <branch>
+lov_done() { # <repo> <name> -> worktree wt-<name> on branch w-<name>: pushed, merged, remote branch deleted
+  local c; c=$(lov_branch "$1" "w-$2"); lov_push "$1" "w-$2"; lov_merge "$1" "$c"; lov_drop "$1" "w-$2"
+  lov_tree "$1" "wt-$2" "w-$2"
+}
+lov_run() { # <dir> [args...] -> LOV_OUT (stdout and stderr), LOV_RC
+  local d=$1; shift
+  LOV_OUT=$(cd "$d" && PATH="$LOV/bin:$PATH" bash "$ROOT/bin/cct-clean" "$@" 2>&1); LOV_RC=$?
+}
+lov_line() { # <dir> -> LOV_OUT (the session line), LOV_RC
+  LOV_OUT=$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | CLAUDE_PROJECT_DIR="$1" bash "$ROOT/hooks/order-brief.sh" 2>&1); LOV_RC=$?
+}
+lov_g() { # <needle> -> safe|yours|none: the group of LOV_OUT that lists it
+  printf '%s\n' "$LOV_OUT" | awk -v n="$1" '
+    /^Safe to remove/ { g = "safe"; next } /^Yours to decide/ { g = "yours"; next } /^[^ ]/ { g = ""; next }
+    index($0, n) && g != "" { print g; f = 1; exit } END { if (!f) print "none" }'
+}
+lov_expect() { expect "cct-clean: $1" "$2" "$(lov_g "$3")"; } # <label> <group> <needle>
+lov_branches() { git -C "$LOV/$1" for-each-ref --format='%(refname:short)' refs/heads | LC_ALL=C sort | tr '\n' ' '; }
+
+lov_repo r
+LOV_R="$LOV/r"
+git -C "$LOV_R" config status.showUntrackedFiles no   # hides untracked files from a plain `git status`
+printf -- '- **Protected branches**: release\n' > "$LOV_R/PROJECT_CONTEXT.md"
+git -C "$LOV_R" add PROJECT_CONTEXT.md; git -C "$LOV_R" commit -q -m ctx; git -C "$LOV_R" push -q origin main 2>/dev/null
+git -C "$LOV_R" branch release main
+c=$(lov_branch r b-merge); lov_merge r "$c"
+c=$(lov_branch r b-squash); lov_squash r squash; lov_pr b-squash "$c"
+c=$(lov_branch r b-rebase); lov_squash r rebase; lov_pr b-rebase "$c"
+c=$(lov_branch r b-more); lov_pr b-more "$c"; lov_squash r more
+git -C "$LOV_R" update-ref refs/heads/b-more "$(lov_commit r b-more one-more)"
+c=$(lov_branch r b-stacked); lov_pr b-stacked "$c" feature/base
+lov_branch r b-unmerged >/dev/null
+git -C "$LOV_R" branch b-new main
+c=$(lov_branch r feature/slash); lov_merge r "$c"
+git -C "$LOV_R" update-ref refs/heads/-dash main
+LOV_ODD='x;$(touch$IFS$9PWNED)'"'"'q'
+git -C "$LOV_R" update-ref "refs/heads/$LOV_ODD" main
+c=$(lov_branch r b-stash); lov_merge r "$c"
+git -C "$LOV_R" checkout -q b-stash; echo wip >> "$LOV_R/seed.txt"; git -C "$LOV_R" stash push -q -m keepme
+c=$(lov_branch r cur); lov_merge r "$c"; git -C "$LOV_R" checkout -q cur
+# worktrees
+git -C "$LOV_R" worktree add -q -b w-new "$LOV/wt/wt-new" main >/dev/null 2>&1
+git -C "$LOV_R" worktree add -q -b w-track "$LOV/wt/wt-track" origin/main >/dev/null 2>&1
+lov_done r done
+lov_done r ignored; mkdir -p "$LOV/wt/wt-ignored/ignored"; echo x > "$LOV/wt/wt-ignored/ignored/a"
+lov_done r untracked; echo x > "$LOV/wt/wt-untracked/note.txt"
+lov_done r changed; echo x >> "$LOV/wt/wt-changed/seed.txt"
+lov_done r locked; git -C "$LOV_R" worktree lock --reason busy "$LOV/wt/wt-locked"
+lov_done r missing; rm -rf "$LOV/wt/wt-missing"
+lov_done r outer; git -C "$LOV_R" worktree add -q -b w-inner "$LOV/wt/wt-outer/ignored/inner" main >/dev/null 2>&1
+lov_done r here; mkdir -p "$LOV/wt/wt-here/sub"
+c=$(lov_branch r w-gone); lov_push r w-gone; lov_drop r w-gone; lov_tree r wt-gone w-gone
+c=$(lov_branch r w-more); lov_push r w-more; lov_pr w-more "$c"; lov_squash r wmore; lov_drop r w-more
+git -C "$LOV_R" update-ref refs/heads/w-more "$(lov_commit r w-more local-only)"; lov_tree r wt-more w-more
+c=$(lov_branch r w-pr); lov_push r w-pr; lov_pr w-pr "$c"; lov_squash r wpr; lov_tree r wt-pr w-pr
+c=$(lov_branch r w-kept); lov_push r w-kept; lov_merge r "$c"; lov_tree r wt-kept w-kept
+git -C "$LOV_R" worktree add -q --detach "$LOV/wt/wt-detached" main >/dev/null 2>&1
+# the harness's own worktrees: one new, one that switched away from its worktree-agent-* branch
+git -C "$LOV_R" worktree add -q -b worktree-agent-new "$LOV_R/.claude/worktrees/agent-new" main >/dev/null 2>&1
+git -C "$LOV_R" worktree add -q -b agent-work "$LOV_R/.claude/worktrees/agent-busy" main >/dev/null 2>&1
+git -C "$LOV_R" branch worktree-agent-busy main
+git -C "$LOV_R" branch worktree-agent-left main
+# untracked files in the main checkout
+echo o > "$LOV_R/old.txt"; echo o > "$LOV_R/-old file.txt"; echo n > "$LOV_R/fresh.txt"
+touch -t 202001010000 "$LOV_R/old.txt" "$LOV_R/-old file.txt"
+
+lov_run "$LOV_R"
+expect "cct-clean: the list exits 0" 0 "$LOV_RC"
+lov_expect "merged by a merge commit, local main behind" safe "  branch b-merge:"
+lov_expect "squash merge, known through gh" safe "  branch b-squash:"
+lov_expect "rebase merge, known through gh" safe "  branch b-rebase:"
+lov_expect "one commit more than its merged pull request" yours "  branch b-more:"
+lov_expect "merged into another branch than the trunk" yours "  branch b-stacked:"
+lov_expect "unmerged commits, with their number" yours "  branch b-unmerged: 1 commit(s) not in main"
+lov_expect "a new branch without commits and without a worktree" safe "  branch b-new:"
+lov_expect "a name with a slash" safe "  branch feature/slash:"
+lov_expect "a name with a leading dash" safe "  branch -dash:"
+lov_expect "a name with shell characters" safe "  branch $LOV_ODD:"
+lov_expect "the current branch is not offered" none "  branch cur:"
+lov_expect "the trunk is not offered" none "  branch main:"
+lov_expect "a protected branch is not offered" none "  branch release:"
+lov_expect "a merged branch with a stash" safe "  branch b-stash:"
+lov_expect "the stash itself is yours" yours "keepme"
+lov_expect "a new branch without commits in a worktree is not listed" none "/wt-new ("
+lov_expect "the same with an upstream on the trunk" none "/wt-track ("
+lov_expect "pushed, merged, remote branch gone: finished" safe "/wt-done ("
+lov_expect "merged but the remote branch is still there, no pull request" none "/wt-kept ("
+lov_expect "remote gone but commits not in the trunk" yours "/wt-gone ("
+lov_expect "a worktree with a commit after its merged pull request" yours "/wt-more ("
+lov_expect "a squash-merged worktree" safe "/wt-pr ("
+lov_expect "only ignored files: finished" safe "/wt-ignored ("
+expect "cct-clean: ignored files are said to go with the worktree" yes "$(printf '%s' "$LOV_OUT" | grep -q '/wt-ignored (.*ignored files go with it' && echo yes || echo no)"
+lov_expect "an untracked file keeps the worktree, although the config hides it" yours "/wt-untracked ("
+lov_expect "a changed file keeps the worktree" yours "/wt-changed ("
+lov_expect "a locked worktree" yours "/wt-locked ("
+lov_expect "a worktree whose directory is missing" yours "/wt-missing ("
+lov_expect "a worktree with another worktree inside it" yours "/wt-outer ("
+lov_expect "a detached worktree" yours "/wt-detached ("
+lov_expect "the harness's new worktree is not listed" none "/agent-new ("
+lov_expect "the harness branch of a worktree that switched away" yours "  branch worktree-agent-busy:"
+lov_expect "a harness branch whose worktree is gone" safe "  branch worktree-agent-left:"
+lov_expect "an old untracked file" yours "old.txt"
+lov_expect "an old untracked file with a dash and a space" yours "-old file.txt"
+lov_expect "a fresh untracked file is not listed" none "fresh.txt"
+expect "cct-clean: gh is asked for merged pull requests" yes "$(grep -q -- '^pr list --state merged --limit 1000' "$LOV/gh.args" && echo yes || echo no)"
+expect "cct-clean: the list removes nothing" "yes yes" \
+  "$(git -C "$LOV_R" show-ref -q --verify refs/heads/b-merge && echo yes || echo no) $([ -d "$LOV/wt/wt-done" ] && echo yes || echo no)"
+lov_run "$LOV/wt/wt-here/sub"
+lov_expect "the worktree that holds the current directory is not offered" none "/wt-here ("
+lov_expect "from there, another finished worktree still is" safe "/wt-done ("
+
+# The session line: local git only, so squash merges are not counted.
+lov_line "$LOV_R"
+expect "order-brief: the line counts merged branches, finished worktrees and old untracked files" \
+  "rc=0 out=order: 7 merged branches, 3 finished worktrees, 2 untracked files older than 7 days (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
+
+# gh failing and gh missing: what it could not check is yours, what git itself knows stays safe.
+: > "$LOV/gh.fail"; lov_run "$LOV_R"; rm "$LOV/gh.fail"
+expect "cct-clean: a failing gh is said" yes "$(printf '%s' "$LOV_OUT" | grep -q '^note: could not ask GitHub (gh failed)' && echo yes || echo no)"
+lov_expect "gh failing: a squash merge is yours" yours "  branch b-squash:"
+lov_expect "gh failing: a squash-merged worktree is yours" yours "/wt-pr ("
+lov_expect "gh failing: a merge commit is still safe" safe "  branch b-merge:"
+mkdir -p "$LOV/nogh"
+for t in bash git sed awk find xargs grep head sh tr wc timeout readlink dirname cat env; do bb_tool "$LOV/nogh" "$t"; done
+LOV_OUT=$(cd "$LOV_R" && PATH="$LOV/nogh" "$LOV/nogh/bash" "$ROOT/bin/cct-clean" 2>&1)
+expect "cct-clean: a missing gh is said" yes "$(printf '%s' "$LOV_OUT" | grep -q '^note: could not ask GitHub (no gh)' && echo yes || echo no)"
+lov_expect "gh missing: a squash merge is yours" yours "  branch b-squash:"
+
+lov_run "$LOV_R" --do
+expect "cct-clean: --do exits 0 when everything it offered went" 0 "$LOV_RC"
+expect "cct-clean: --do leaves exactly the branches that are not safe" \
+  "agent-work b-more b-stacked b-unmerged cur main release w-changed w-gone w-inner w-kept w-locked w-missing w-more w-new w-outer w-track w-untracked worktree-agent-busy worktree-agent-new " \
+  "$(lov_branches r)"
+LOV_LEFT=""; for t in "$LOV"/wt/*; do LOV_LEFT="$LOV_LEFT${t##*/} "; done
+expect "cct-clean: --do removes exactly the finished worktrees" \
+  "wt-changed wt-detached wt-gone wt-kept wt-locked wt-more wt-new wt-outer wt-track wt-untracked " "$LOV_LEFT"
+expect "cct-clean: --do keeps the untracked and changed files and the stash" "yes yes yes 1" \
+  "$([ -f "$LOV/wt/wt-untracked/note.txt" ] && echo yes) $(grep -q '^x$' "$LOV/wt/wt-changed/seed.txt" && echo yes) $([ -f "$LOV_R/old.txt" ] && echo yes) $(git -C "$LOV_R" stash list | wc -l | tr -d ' ')"
+expect "cct-clean: a shell-character name ran nothing" no "$([ -e "$LOV_R/PWNED" ] || [ -e "$LOV_R/9PWNED" ] && echo yes || echo no)"
+expect "cct-clean: --do names what it removed, with the commit" yes "$(printf '%s' "$LOV_OUT" | grep -qE '^deleted branch b-squash \(was [0-9a-f]{7}\)$' && echo yes || echo no)"
+lov_run "$LOV_R" --do
+expect "cct-clean: a second run right after --do finds nothing safe" "rc=0 removed=0" "rc=$LOV_RC removed=$(printf '%s\n' "$LOV_OUT" | grep -cE '^(removed|deleted|left:)')"
+
+# The tip is read again directly before -D: a stand-in git moves the branch after the scan.
+lov_repo moved
+c=$(lov_branch moved b-squash); lov_squash moved s; : > "$LOV/gh.out"; lov_pr b-squash "$c"
+LOV_NEW=$(lov_commit moved b-squash late)
+mkdir -p "$LOV/move"; LOV_GIT=$(command -v git)
+printf '#!/bin/sh\ncase "$*" in *"stash list"*) "%s" -C "%s" update-ref refs/heads/b-squash %s ;; esac\nexec "%s" "$@"\n' "$LOV_GIT" "$LOV/moved" "$LOV_NEW" "$LOV_GIT" > "$LOV/move/git"
+chmod +x "$LOV/move/git"
+LOV_OUT=$(cd "$LOV/moved" && PATH="$LOV/move:$LOV/bin:$PATH" bash "$ROOT/bin/cct-clean" --do 2>&1); LOV_RC=$?
+expect "cct-clean: a squash-merged branch that moved before -D is kept, rc 1" "rc=1 $LOV_NEW" "rc=$LOV_RC $(git -C "$LOV/moved" rev-parse b-squash)"
+
+# The trunk under another name; no origin; an origin that cannot be reached; a clean repository; misuse.
+lov_repo dev develop
+git -C "$LOV/dev" branch main develop~0
+c=$(lov_branch dev x develop)
+git -C "$LOV/dev" push -q origin "$c:refs/heads/develop" 2>/dev/null
+lov_run "$LOV/dev"
+lov_expect "trunk develop: merged into it is safe" safe "  branch x: in develop"
+lov_expect "trunk develop: develop itself is not offered" none "  branch develop:"
+lov_expect "trunk develop: main is not offered" none "  branch main:"
+
+git init -q "$LOV/solo"; git -C "$LOV/solo" symbolic-ref HEAD refs/heads/main
+git -C "$LOV/solo" config user.email t@t.t; git -C "$LOV/solo" config user.name t
+git -C "$LOV/solo" commit -q --allow-empty -m seed; git -C "$LOV/solo" branch merged
+lov_branch solo open >/dev/null
+lov_run "$LOV/solo"
+expect "cct-clean: no origin is said" yes "$(printf '%s' "$LOV_OUT" | grep -q '^note: no origin' && echo yes || echo no)"
+lov_expect "no origin: a branch in the local trunk is safe" safe "  branch merged:"
+lov_expect "no origin: unmerged commits are yours" yours "  branch open:"
+
+lov_repo off; git -C "$LOV/off" branch merged main; git -C "$LOV/off" remote set-url origin "$LOV/nowhere.git"
+lov_run "$LOV/off"
+expect "cct-clean: a failing fetch is said" yes "$(printf '%s' "$LOV_OUT" | grep -q '^note: could not fetch' && echo yes || echo no)"
+lov_expect "no network: what local git knows is still safe" safe "  branch merged:"
+
+lov_repo clean; : > "$LOV/gh.out"
+lov_run "$LOV/clean"
+expect "cct-clean: a clean repository" "rc=0 out=Nothing left over." "rc=$LOV_RC out=$LOV_OUT"
+lov_line "$LOV/clean"
+expect "order-brief: a clean repository: silent" "rc=0 out=" "rc=$LOV_RC out=$LOV_OUT"
+git -C "$LOV/clean" branch one main
+lov_line "$LOV/clean"
+expect "order-brief: one merged branch, singular" "rc=0 out=order: 1 merged branch (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
+mkdir -p "$LOV/plain"
+lov_line "$LOV/plain"
+expect "order-brief: outside a repository: silent" "rc=0 out=" "rc=$LOV_RC out=$LOV_OUT"
+lov_run "$LOV/plain"
+expect "cct-clean: outside a repository: rc 2" 2 "$LOV_RC"
+lov_run "$LOV/clean" --force
+expect "cct-clean: an unknown option: rc 2, nothing done" "2 yes" "$LOV_RC $(git -C "$LOV/clean" show-ref -q --verify refs/heads/one && echo yes)"
+# ---- end v7.6.0 B-45 leftovers
+
 # ---- v7.4.0 B-43: merge-consent.sh, the switch behind /cct:merges (UserPromptExpansion) ----
 echo "=== hooks/merge-consent.sh ==="
 MCS_HOME="$TMPROOT/mcs-home"; mkdir -p "$MCS_HOME"
@@ -16410,6 +16639,10 @@ expect "codex: cct-session a Codex SessionStart writes the session marker, as on
 CXP_B=$(cx_proj p-backlog); printf '# Ctx\n\n- **Task source**: `plan-files`\n' > "$CXP_B/PROJECT_CONTEXT.md"; printf '%b' "$BB_FULL" > "$CXP_B/PROJECT_STATE.md"
 cxrun "$CXP_B" "$(cx_ss startup "$CXP_B" s)" hooks/run-hook.sh backlog-brief
 expect "codex: backlog-brief a Codex SessionStart prints the backlog line, as on Claude" "rc=0 out=$BB_WANT" "rc=$CX_RC out=$(cat "$CXCOV/out")"
+CXP_O=$(cx_proj p-order); git -C "$CXP_O" init -q; git -C "$CXP_O" symbolic-ref HEAD refs/heads/main
+git -C "$CXP_O" -c user.email=t@t.t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m seed; git -C "$CXP_O" branch merged
+cxrun "$CXP_O" "$(cx_ss startup "$CXP_O" s)" hooks/run-hook.sh order-brief
+expect "codex: order-brief a Codex SessionStart prints the leftovers line, as on Claude" "rc=0 out=order: 1 merged branch (cct-clean shows them)" "rc=$CX_RC out=$(cat "$CXCOV/out")"
 CXP_R=$(cx_proj p-retro); CX_LEDGER="$CXCOV/home/.claude/projects/$(printf '%s' "$CXP_R" | tr ':\\/._' '-----')/memory"
 mkdir -p "$CX_LEDGER"; printf 'cx-entry-1\n' > "$CX_LEDGER/retro.md"
 if [ -n "$HAVE_NODE" ]; then

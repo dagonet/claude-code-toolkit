@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# order-brief.sh -- SessionStart (every source): one line, only when something is left over (B-45, v7.6.0):
+#   order: 2 merged branches, 1 finished worktree, 4 untracked files older than 7 days (cct-clean shows them)
+# ADVISORY, class project, polarity open: every path exits 0, silent when it cannot answer. Local git only, no
+# network: squash and rebase merges need GitHub, so cct-clean can show more than this line counts.
+
+[ -t 0 ] || cat >/dev/null 2>&1
+
+case ${BASH_SOURCE[0]} in */*) ob_dir=${BASH_SOURCE[0]%/*} ;; *) ob_dir=. ;; esac
+[ -f "$ob_dir/lib/leftovers.sh" ] || exit 0
+. "$ob_dir/lib/leftovers.sh"
+
+top=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --show-toplevel 2>/dev/null) || exit 0
+lo_scan "$top" "" fast
+
+branches=0 trees=0
+while IFS=$LO_S read -r group kind _; do
+  [ "$group" = safe ] || continue
+  if [ "$kind" = branch ]; then branches=$((branches + 1)); else trees=$((trees + 1)); fi
+done <<<"$LO_OUT"
+files=$(lo_old_untracked "$top" | wc -l)
+files=$((files))
+
+line=""
+add() { # <count> <one> <many>
+  [ "$1" -gt 0 ] || return 0
+  local word=$3
+  [ "$1" != 1 ] || word=$2
+  line="$line${line:+, }$1 $word"
+}
+add "$branches" "merged branch" "merged branches"
+add "$trees" "finished worktree" "finished worktrees"
+add "$files" "untracked file older than 7 days" "untracked files older than 7 days"
+[ -z "$line" ] || printf 'order: %s (cct-clean shows them)\n' "$line"
+exit 0
