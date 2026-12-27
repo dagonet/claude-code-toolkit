@@ -1,5 +1,44 @@
 # Changelog
 
+## v7.7.0 — 2026-12-27
+
+Minor. Data gets one place per project, and texts get a length limit. Backlog item: B-46. [Design](docs/plans/2026-12-27-data-design.md) and [plan](docs/plans/2026-12-27-data-plan.md).
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Of the template files only `AGENT_TEAM.md` changed; no manifest, ownership or server rule did. The sync server needs no reinstall.
+
+### Added
+- **`cct-data`:** one [data folder per project](README.md#one-place-for-data), outside the repository, with an index. `--clean` removes only entries in its `tmp/` that did not change for 14 days and that nothing uses.
+- **`cct-data --inventory`:** sizes and ages of what grows on this machine. It removes nothing.
+- **Consistency check 91:** no paragraph, bullet or table row over 400 bytes in the documents. Older exceptions are counted, and their number may only go down.
+
+### Changed
+- **Answers** in the report style `pm-report` have at most about 150 words and one table, unless you ask for more.
+- **Pull requests:** at most 200 words. The check gives a note over 300, never a refusal.
+- **`AGENT_TEAM.md`:** files that are not code go into the data folder, with a row in its index.
+- **At session start** a second line, `data:`, names data without a row and data past its date.
+- **Thirteen documents** are written anew, 102 KB instead of 253. About two dozen statements that were no longer true are corrected.
+
+### Fixed
+- **`setup-project`** refuses at the start without `node`, and when its target is the toolkit itself. Before, it stopped half-way, or changed the toolkit.
+- **The place of `autoMode`:** setup and the drift check named `permissions.autoMode.environment`; the key is `autoMode.environment`.
+- **`/cct-helpers:commit` and `/cct-helpers:contribute-upstream`** know the status names of manifest v3 and v4. Before, they found nothing. The second one no longer makes a call that the server refuses.
+- **`enforce-agent-contract`** removes its own markers in the temporary folder after two days.
+
+### Known gaps
+- `cct-data` sees running programs only on Linux, and only your own. It does not see that a Python environment is in use.
+- `skills/sync-template/SKILL.md` still has its long paragraphs (B-49).
+- No check judges whether a text is good, only whether it is long.
+
+### Downstream migration
+**Nothing existing is moved or deleted.**
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.7.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project.
+3. When a project has data: `cct-data --init`, move it there, and add its rows.
+
+### Measured
+Follows with the full test run.
+
 ## v7.6.0 — 2026-12-27
 
 Minor. The project stays in order by itself: finished branches and worktrees are cleaned up, and every pull request answers for its documents. Backlog item: B-45. [Design](docs/plans/2026-12-26-order-design.md) and [plan](docs/plans/2026-12-27-order-plan.md).

@@ -104,6 +104,14 @@ Two fields say where the backlog lives.
 - `**Backlog project**` is optional and only `open-brain` reads it. Unset, it is the last part of the origin address.
 - The rules for all three places are in `AGENT_TEAM.md` → *Backlog*.
 
+### Data folder
+
+```
+- **Data folder**: ~/data/pit-planner
+```
+
+Optional. Where files go that are not code; unset, it is `~/cct-data/<project>`. It must lie outside every repository. [What `cct-data` does with it](../README.md#one-place-for-data).
+
 ## Project-level MCP matrix
 
 Setup writes `<project>/.mcp.json` only when there is an entry for it:

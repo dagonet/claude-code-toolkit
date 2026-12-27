@@ -169,7 +169,7 @@ These refuse nothing.
 | session start and end | `cct-session` | Writes and removes the marker that the plugin-off guard looks for | nothing |
 | session start | `verify-hooks` | Reports registered hooks that are missing or broken | nothing |
 | session start | `backlog-brief` | Shows [one line](verification.md#the-session-line) about goal and backlog | nothing |
-| session start | `order-brief` | Shows [one line](verification.md#cct-clean-v760) when finished branches or worktrees, or old untracked files, are left over | nothing |
+| session start | `order-brief` | Shows [one line](verification.md#cct-clean-v760) when finished branches or worktrees, old untracked files, or data without a row in its index are left over | nothing |
 | session start after a compaction | `now-brief` | Shows `## Now` from `PROJECT_STATE.md` again | nothing |
 | session start, Codex only | `codex-context` | Prints the project's instruction files, which Codex does not read | nothing |
 | session start | `retro-brief` (`cct-learning`) | Shows the last ten agent failures | nothing |
@@ -272,34 +272,34 @@ Every byte that loads into each session costs room for the work. So the always-l
 
 General variant, in bytes. The newest column is bold.
 
-| | v7.3.0 | v7.4.0 | v7.5.0 | **v7.6.0** | Loaded |
+| | v7.4.0 | v7.5.0 | v7.6.0 | **v7.7.0** | Loaded |
 |---|---:|---:|---:|---:|---|
-| `CLAUDE.md` | 6,085 | 6,058 | 6,058 | **6,058** | every session |
+| `CLAUDE.md` | 6,058 | 6,058 | 6,058 | **6,058** | every session |
 | user-level `CLAUDE.md` | 7,852 | 7,852 | 7,852 | **7,852** | every session |
-| report style `pm-report` | 2,681 | 2,681 | 2,681 | **2,681** | every session, when selected |
+| report style `pm-report` | 2,681 | 2,681 | 2,681 | **2,829** | every session, when selected |
 | `.claude/rules/project.md` | 742 | 742 | 742 | **742** | every session |
 | `.claude/project-instructions.md`, as shipped | 844 | 844 | 844 | **844** | every session |
-| **harness-injected at session start** | 18,204 | 18,177 | 18,177 | **18,177** | always |
-| `PROJECT_CONTEXT.md` | 5,276 | 5,372 | 5,331 | **5,331** | Claude reads it at the start |
-| **at the end of bootstrap** | 23,480 | 23,549 | 23,508 | **23,508** | |
-| `AGENT_TEAM.md` | 20,436 | 20,218 | 20,477 | **20,434** | on demand |
+| **harness-injected at session start** | 18,177 | 18,177 | 18,177 | **18,325** | always |
+| `PROJECT_CONTEXT.md` | 5,372 | 5,331 | 5,331 | **5,331** | Claude reads it at the start |
+| **at the end of bootstrap** | 23,549 | 23,508 | 23,508 | **23,656** | |
+| `AGENT_TEAM.md` | 20,218 | 20,477 | 20,434 | **20,478** | on demand |
 | `VERIFICATION_PLAYBOOK.md` | 2,519 | 2,519 | 2,519 | **2,519** | on demand |
-| skills in `cct` (with all optional plugins) | 3 (9) | 4 (10) | 4 (10) | **4 (10)** | on demand |
+| skills in `cct` (with all optional plugins) | 4 (10) | 4 (10) | 4 (10) | **4 (10)** | on demand |
 | agents in `cct` (with the language plugins) | 6 (10) | 6 (10) | 6 (10) | **6 (10)** | when started, in their own context |
 
-The other variants at v7.6.0:
+The other variants at v7.7.0:
 
 | | dotnet | dotnet-maui | java | python | rust-tauri |
 |---|---:|---:|---:|---:|---:|
-| harness-injected at session start | 18,220 | 18,219 | 18,213 | 18,219 | 18,219 |
-| at the end of bootstrap | 23,730 | 24,081 | 23,711 | 23,683 | 23,900 |
+| harness-injected at session start | 18,368 | 18,367 | 18,361 | 18,367 | 18,367 |
+| at the end of bootstrap | 23,878 | 24,229 | 23,859 | 23,831 | 24,048 |
 
 What moved:
 
+- **v7.7.0:** the report style has a length limit (+148); `AGENT_TEAM.md` says where files go that are not code.
 - **v7.6.0:** only `AGENT_TEAM.md`: the docs answer and `cct-clean` came in, four explanations went out.
 - **v7.5.0:** `PROJECT_CONTEXT.md` is 41 bytes smaller; `AGENT_TEAM.md` grew with the backlog rules.
 - **v7.4.0:** `CLAUDE.md` names the Merge Protocol (-27); `PROJECT_CONTEXT.md` has a line for paths that always need the user (+96); one new skill, `merges`.
-- **v7.3.0:** nothing.
 
 ### How it is measured
 
@@ -324,7 +324,7 @@ Codex does not read `CLAUDE.md` and has no report style, so it loads other files
 
 | Path | What is there |
 |---|---|
-| `agents/`, `skills/`, `hooks/`, `output-styles/`, `bin/` | the plugin `cct`; `bin/cct-gate` runs a project's gate, `bin/cct-clean` removes finished branches and worktrees |
+| `agents/`, `skills/`, `hooks/`, `output-styles/`, `bin/` | the plugin `cct`; `bin/cct-gate` runs a project's gate, `bin/cct-clean` removes finished branches and worktrees, `bin/cct-data` looks after the data folder |
 | `.claude-plugin/` | the plugin's name and version, and the list of all plugins |
 | `plugins/` | the optional plugins |
 | `templates/<variant>/` | the six variants; `templates/ownership.json` says who owns which file |

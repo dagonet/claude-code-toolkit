@@ -135,6 +135,7 @@ goal: Ship the pit stop planner | 12 open, 2 in progress, 1 waiting | next: B-12
 
 ```
 order: 2 branches already in main, 1 finished worktree (cct-clean shows them)
+data: 1 entry not in INDEX.md (cct-data shows them)
 ```
 
 **`cct-clean`** cleans up. The main session runs it after a merge; you can ask for it any time.
@@ -147,6 +148,31 @@ order: 2 branches already in main, 1 finished worktree (cct-clean shows them)
 Everything else stays and is listed for you: unmerged work, changed or untracked files, ignored files such as `.env`, stashes. [Each reason explained](docs/verification.md#cct-clean-v760).
 
 **Documents stay current.** A pull request changes a document, or says why not: `Docs: none, tests only`. The reviewer judges whether that is true.
+
+### One place for data
+
+Files that you need again but that are not code (exports, databases, recordings) get one folder per project, outside the repository:
+
+```
+~/cct-data/my-project/
+  INDEX.md      what lies here, why, and until when
+  tmp/          may go 14 days after the last change
+```
+
+| Command | What happens |
+|---|---|
+| `cct-data` | size, what is missing in the index, what is past its date |
+| `cct-data --init` | creates the folder |
+| `cct-data --clean` | removes old entries in `tmp/`, nothing else |
+| `cct-data --inventory` | sizes and ages of what grows on this machine: session records, caches, old plugin versions. Removes nothing |
+
+Another folder: `**Data folder**` in `PROJECT_CONTEXT.md`. [What stays, and why](docs/verification.md#cct-data-v770).
+
+### Short texts
+
+- **Answers** in the report style `pm-report`: about 150 words and one table, unless you ask for more.
+- **Pull requests:** at most 200 words. Over 300 the agent gets a note.
+- **Never cut:** a failed or skipped check, a risk, a decision or a command that waits for you.
 
 ### Project templates
 
@@ -167,7 +193,7 @@ Without `node`, six hooks do nothing: delegation, read-size capping and the Bash
 In Claude Code, once per machine (the same on Windows, macOS and Linux), then restart the session:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.6.0
+/plugin marketplace add dagonet/claude-code-toolkit#v7.7.0
 /plugin install cct@dagonet
 ```
 
@@ -178,7 +204,7 @@ Its `settings.json` needs merging, not copying: see [`user-level-reference/READM
 - **Linux:** `bash scripts/install-user-level-linux.sh` from a checkout sets up the user-level files and migrates a v4.x setup. Add `--with cct-guards,cct-learning,cct-helpers` to install optional plugins (below) in the same run, and `--codex` to set up OpenAI Codex too (see [Optional: OpenAI Codex](#optional-openai-codex)).
 - **Upgrading from v4.x on a Windows PC?** See [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md).
 - **Cloud sessions** (claude.ai/code, routines) load no local plugins. Add this to the environment's setup script:
-  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.6.0 && claude plugin install cct@dagonet`
+  `claude plugin marketplace add dagonet/claude-code-toolkit#v7.7.0 && claude plugin install cct@dagonet`
   To add MCP server plugins (next section), install `uv` first and append `&& claude plugin install <name>@dagonet` for each. `uv` is present in cloud sessions, and PyPI and GitHub are reachable from them.
 - **Moving to a new release:** a pinned install does not advance by itself: `claude plugin marketplace update` and `claude plugin update cct@dagonet` leave it where it is.
   Note every `@dagonet` plugin in `claude plugin list`, run `claude plugin marketplace remove dagonet` (this uninstalls `cct` and every other `@dagonet` plugin), add the new `#tag` the same way, run `claude plugin install cct@dagonet`, then reinstall each noted plugin by name (details: [`docs/plugin-migration-windows.md`](docs/plugin-migration-windows.md), *Later releases*)
@@ -230,7 +256,12 @@ You need [`uv`](https://docs.astral.sh/uv/) on your PATH (the servers start with
 Once, after installing, warm the `uvx` cache so the first session does not wait on the download (a cold start on Windows took about 10 s, close to the MCP connect timeout):
 `uvx --from "mcp-dev-servers @ git+https://github.com/dagonet/mcp-dev-servers@0a20b97dd42733c629e369e16f4e79af81f93d47" mcp-git-tools </dev/null`
 
-**Where a server is on.** `claude plugin install` enables the plugin for you in every project (user scope). To have a server in some projects only, install it, switch it off at user scope (`claude plugin disable <name>@dagonet`), and enable it per clone with `claude plugin enable <name>@dagonet --scope local`. That writes the gitignored `.claude/settings.local.json`, so it stays personal. For the `dotnet` and `rust-tauri` templates, `setup-project` does the local enable for you when the plugin is installed.
+**Where a server is on.** `claude plugin install` enables it in every project. To have it in some projects only:
+
+1. `claude plugin disable <name>@dagonet`
+2. In each clone that needs it: `claude plugin enable <name>@dagonet --scope local`. This writes the gitignored `.claude/settings.local.json`, so it stays personal.
+
+For the `dotnet` and `rust-tauri` templates `setup-project` does step 2, when the plugin is installed.
 
 **Cost.** An enabled server starts with every session and holds about 15-27 MB of memory.
 

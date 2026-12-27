@@ -23,11 +23,11 @@ Keep this order. The plugin comes before anything is removed, so the machine is 
 In Claude Code:
 
 ```
-/plugin marketplace add dagonet/claude-code-toolkit#v7.6.0
+/plugin marketplace add dagonet/claude-code-toolkit#v7.7.0
 /plugin install cct@dagonet
 ```
 
-`claude plugin list` must show `cct@dagonet` at `7.6.0`. While the old hooks are still registered, the plugin steps aside for them, so nothing runs twice.
+`claude plugin list` must show `cct@dagonet` at `7.7.0`. While the old hooks are still registered, the plugin steps aside for them, so nothing runs twice.
 
 Parts of v4.x that are now [optional plugins](../README.md#optional-plugins) do not come with it. Install those you use:
 
@@ -78,7 +78,7 @@ Install `cct-jev`. Then type `/cct-jev:jev off` and `/cct-jev:jev on` in each ch
 Restart all sessions; a running one keeps its old hooks. Then, in the toolkit checkout:
 
 ```bash
-bash scripts/verify-user-level-drift.sh v7.6.0
+bash scripts/verify-user-level-drift.sh v7.7.0
 ```
 
 It must report 0 drift.

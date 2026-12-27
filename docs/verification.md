@@ -146,7 +146,7 @@ Without an option it lists, and updates only origin's tracking references (`git 
 | `a program is running in it` | a terminal or a session is open there | close it |
 | `locked` | an agent is at work, or somebody locked it | wait, or `git worktree unlock` |
 | `its folder is missing` | deleted by hand, or a disk is not mounted | mount it, or `git worktree prune` |
-| `finished, but you are in it` | no command can remove the folder it runs in | switch to the trunk, or run `cct-clean` in another checkout |
+| `finished, but you are in it` | `cct-clean` does not remove the folder you are in | run it in another checkout |
 | `no branch is checked out`, `its state cannot be read` | nobody can tell whether it is finished | look into it |
 | `4 untracked files not changed for more than 7 days` | files that Git does not have | commit, ignore or delete them. Until then the line at session start stays |
 | `stash@{0}` | changes put aside | `git stash pop`, or `git stash drop` |
@@ -154,6 +154,23 @@ Without an option it lists, and updates only origin's tracking references (`git 
 - **Squash and rebase merges** are found through `gh`. Without it they show as not merged.
 - **A mirror clone** is refused: a fetch there would overwrite local branches.
 - **The line at session start** only counts and asks no network, so `cct-clean` may list something it counted as finished.
+
+### `cct-data` (v7.7.0)
+
+| It says | Means | Do this |
+|---|---|---|
+| `not in INDEX.md` | a file or folder without a row | add a row: what, why, keep until (`YYYY-MM-DD` or `always`) |
+| `in INDEX.md, but missing` | a row without its file | remove the row, or bring the file back |
+| `past its date` | it was to be kept until then | delete it yourself, or set a new date |
+| `older than 14 days in tmp/` | nothing in it changed for 14 days, content or status | `cct-data --clean` removes it |
+| `kept in tmp/` | old, but `INDEX.md` lists it, it holds a git repository, something is mounted in it, a program uses it, or it cannot be read | look into it; `--clean` never touches it |
+| `not removed, or only partly` | the system refused, for example for missing rights | look into it, remove it yourself |
+| `not started: it has a tmp/ but no INDEX.md` | the folder may belong to something else | choose another folder |
+| `the data folder ... is not used` | the path is `/`, your home folder, the project, or inside a repository | correct `**Data folder**` |
+
+- **Moved or unpacked files** count as new for 14 days, also with an old date.
+- **Running programs** are seen on Linux only, and only your own. A Python environment in use is not seen, because the program itself lies elsewhere. On other systems a line says that nothing was checked.
+- **Nothing outside `tmp/`** is ever removed by a command. You decide.
 
 ### Refusals of the item check
 
@@ -178,6 +195,7 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 | no base branch, or does not exist locally | any; on GitHub only without a `Docs: none` line | `git remote set-head origin -a`, or `git fetch` |
 | checkout is on another branch, or push first | any; on GitHub only without a `Docs: none` line | run from the pushed branch of the pull request |
 | cannot read the diff, commits or trailers | any; on GitHub only without a `Docs: none` line | run from the pull request's own checkout |
+| (a note, no refusal) `this pull request's text has 412 words` | any | shorten it, but keep failed checks, risks and decisions |
 | `gh pr` must be one plain command, or `--body-file` | any | run `gh pr create --body-file F` alone |
 | the title holds a flag-shaped word | any | reword: no word starting with `-` |
 | a flag has no value, or is given twice | any | give each flag once, with a value |
