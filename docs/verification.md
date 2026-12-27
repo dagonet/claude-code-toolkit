@@ -195,7 +195,7 @@ A step that fails stops the move, and the original stays. Most messages say what
 | `it holds a link or a special file` | a NAS often cannot store these | pack the entry into one file first |
 | `another run is at work` | a run on the machine it names, or a killed one that left its lock | wait. Only when no run and no copy works there any more, remove the folder it names |
 | `once more, without times and rights` | a NAS may refuse them; the contents are compared all the same | nothing; to keep them, pack the entry into one file first |
-| `an archive is set already` | the new folder has another marker | copy the whole old archive, marker included. Only the marker is checked, so run `cct-data` in each project before you delete the old one. Or remove `~/cct-data/archive-place` when nothing is archived |
+| `an archive is set already` | the new folder has another marker | copy the whole old archive, marker included. Only the marker is checked: before you delete the old one, `diff -r <old> <new>` must print nothing. Or remove `~/cct-data/archive-place` when nothing is archived |
 
 - **The archive explains itself:** `<archive>/<project>/INDEX.md` has each row, with the machine that moved the entry.
 - **It takes time:** each file is read twice. Large entries can run in the background. A move that broke off starts from the beginning.

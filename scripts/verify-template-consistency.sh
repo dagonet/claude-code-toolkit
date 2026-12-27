@@ -5951,7 +5951,7 @@ echo
 note "Check 91: documents hold no more lines over 400 characters than their fixed number (0 for a file not listed)"
 C91_CAPS='
 7 .claude/skills/self-review/SKILL.md
-7 PROJECT_STATE.md
+6 PROJECT_STATE.md
 2 agents/coder.md
 4 plugins/cct-jev/skills/jev/SKILL.md
 2 plugins/dotnet-tools/agents/dotnet-coder.md

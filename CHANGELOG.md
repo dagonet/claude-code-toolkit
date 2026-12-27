@@ -35,7 +35,12 @@ Minor. Large data can move to a NAS or a second drive and come back. Backlog ite
 3. Only if you want an archive: `cct-data --archive-to <folder on another drive>`, once per machine.
 
 ### Measured
-Follows with the full test run.
+On 592bad7, on the Linux server; the commit after it changes only documents and lowers one number of check 91.
+- **`scripts/test-hooks-parser-matrix.sh`, 1172 s:** node 9160, 0, 6; python3 8576, 0, 530; jq 8291, 0, 813 (passed, failed, skipped).
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **Safety review of the moving code:** sent back twice, each time for a way to lose an original. `Approved` in the third round: about 9,500 kills, interrupts and injected faults without a loss.
+- **For real:** 1,510 files, 442 MB, from the disk to `/dev/shm` and back: identical in SHA-256, size, time and rights. Also with the archive not connected, with a 200 MB drive that ran full, and killed while copying.
+- **Not run:** a real NAS, Windows, macOS.
 
 ## v7.7.0 — 2026-12-27
 
