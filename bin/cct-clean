@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # cct plugin: list what is left over in the repository of the current directory (B-45, v7.6.0). On PATH via bin/.
-#   cct-clean        fetches with prune, asks gh for merged pull requests, lists. Removes nothing.
-#   cct-clean --do   removes the safe part (hooks/lib/leftovers.sh says what is safe). Never --force, and
-#                    `branch -D` only for a squash or rebase merge whose exact last commit GitHub reports as merged.
+#   cct-clean        fetches with prune, asks gh for merged pull requests, lists. Changes only origin's tracking refs.
+#   cct-clean --do   removes the safe part (hooks/lib/leftovers.sh says what is safe). Everything is read again directly
+#                    before; a worktree is never removed with --force. The full commit id is printed, so
+#                    `git branch <name> <id>` brings a branch back.
 self="$0"; command -v readlink >/dev/null 2>&1 && self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
 r=$(cd "$(dirname "$self")/.." && pwd)
 . "$r/hooks/lib/leftovers.sh" || exit 2
@@ -14,15 +15,20 @@ case "$#:${1:-}" in
   *) echo "usage: cct-clean [--do]" >&2; exit 2 ;;
 esac
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "cct-clean: not inside a git work tree" >&2; exit 2; }
+if git -C "$top" config --get-all remote.origin.fetch | grep ':.' | grep -qv ':refs/remotes/'; then
+  echo "cct-clean: remote.origin.fetch writes outside refs/remotes/ (a mirror clone): not supported, nothing was changed" >&2
+  exit 2
+fi
 
 timed() { # <seconds> <command...>: without a `timeout` program the command just runs
   if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
 }
 
 prs="" notes=""
-note() { notes="$notes$1$LO_NL"; }
+note() { notes="${notes}note: $1$LO_NL"; }
 if git -C "$top" remote get-url origin >/dev/null 2>&1; then
-  GIT_TERMINAL_PROMPT=0 timed 60 git -C "$top" fetch -q --prune origin >/dev/null 2>&1 </dev/null ||
+  GIT_TERMINAL_PROMPT=0 timed 60 git -C "$top" fetch -q --prune --no-tags --no-prune-tags --no-recurse-submodules --no-auto-gc \
+    origin >/dev/null 2>&1 </dev/null ||
     note "could not fetch from origin: a deleted remote branch may still look present"
   if ! command -v gh >/dev/null 2>&1; then
     note "could not ask GitHub (no gh): squash and rebase merges show as unmerged"
@@ -37,85 +43,62 @@ fi
 
 lo_scan "$top" "$prs"
 [ -n "$LO_TRUNK" ] || note "cannot tell which branch is the trunk: no branch counts as merged into it"
-
-label() { # <kind> <name> <path>
-  if [ "$1" = branch ]; then printf 'branch %s' "$2"; else printf 'worktree %s (%s)' "$3" "$2"; fi
-}
-
-# delete_branch <name> <sha> <how>: the tip is read again directly before.
-delete_branch() {
-  local name=$1 sha=$2 ref old_remote old_merge
-  if [ "$(git -C "$top" rev-parse -q --verify "refs/heads/$name")" != "$sha" ]; then
-    echo "left: branch $name: it changed meanwhile"; return 1
-  fi
-  if [ "$3" = pr ]; then
-    git -C "$top" branch -q -D -- "$name" >/dev/null 2>&1
-  else
-    # `branch -d` compares with the upstream or HEAD, not the trunk; point the upstream at the trunk ref that holds
-    # the commit, so git checks it itself.
-    git -C "$top" branch -q -d -- "$name" >/dev/null 2>&1 || {
-      old_remote=$(git -C "$top" config "branch.$name.remote")
-      old_merge=$(git -C "$top" config "branch.$name.merge")
-      for ref in $LO_REFS; do
-        git -C "$top" merge-base --is-ancestor "$sha" "$ref" 2>/dev/null || continue
-        git -C "$top" branch -q --set-upstream-to="$ref" -- "$name" >/dev/null 2>&1 &&
-          git -C "$top" branch -q -d -- "$name" >/dev/null 2>&1 && break
-      done
-      if git -C "$top" show-ref -q --verify "refs/heads/$name"; then
-        git -C "$top" config --unset-all "branch.$name.remote"
-        git -C "$top" config --unset-all "branch.$name.merge"
-        [ -z "$old_remote" ] || git -C "$top" config "branch.$name.remote" "$old_remote"
-        [ -z "$old_merge" ] || git -C "$top" config "branch.$name.merge" "$old_merge"
-        false
-      fi
-    }
-  fi || { echo "left: branch $name: git refused to delete it"; return 1; }
-  echo "deleted branch $name (was ${sha:0:7})"
-}
+[ -z "$LO_NOPROC" ] || note "could not check whether a program is running in a worktree"
 
 failed=0 safe="" yours=""
+left() { echo "left: $what: $1"; failed=1; }
+landed() { # the last commit is still in the trunk, or its pull request is merged
+  [ "$how" = pr ] || git -C "$top" merge-base --is-ancestor "$sha" "$LO_REF" 2>/dev/null ||
+    { left "its commit is no longer in $LO_TRUNK"; false; }
+}
+label() { if [ "$kind" = branch ]; then what="branch $name"; else what="worktree $path ($name)"; fi; }
+
 while IFS=$LO_S read -r group kind name path sha how why; do
   [ -n "$group" ] || continue
-  if [ "$group" = yours ]; then
-    if [ "$why" = "commits not in the trunk" ] && [ -n "$LO_REFS" ]; then
-      count=$(git -C "$top" rev-list --count "$sha" --not $LO_REFS 2>/dev/null)
-      [ -z "$count" ] || why="$count commit(s) not in $LO_TRUNK"
-    fi
-    yours="$yours  $(label "$kind" "$name" "$path"): $why$LO_NL"
+  label
+  if [ "$group" = safe ]; then
+    if [ "$how" = pr ]; then why="its pull request is merged"; else why="already in $LO_TRUNK"; fi
+    safe="$safe  $what: $why$LO_NL"
     continue
   fi
-  if [ "$how" = pr ]; then why="its pull request is merged"; else why="in $LO_TRUNK"; fi
-  if [ "$kind" = worktree ]; then
-    why="$why, nothing changed"
-    ignored=$(GIT_OPTIONAL_LOCKS=0 git -C "$path" status --porcelain --ignored --untracked-files=normal 2>/dev/null | grep -c '^!!')
-    [ "$ignored" = 0 ] || why="$why; its ignored files go with it"
+  if [ "$why" = "commits not in the trunk" ] && [ -n "$LO_REF" ]; then
+    count=$(git -C "$top" rev-list --count "$sha" --not "$LO_REF" 2>/dev/null) && why="$count commit(s) not in $LO_TRUNK"
   fi
-  safe="$safe  $(label "$kind" "$name" "$path"): $why$LO_NL"
+  yours="$yours  $what: $why$LO_NL"
 done <<<"$LO_OUT"
-while IFS= read -r s; do
-  [ -z "$s" ] || yours="$yours  stash $s$LO_NL"
-done <<<"$(git -C "$top" stash list --format='%gd: %gs' 2>/dev/null)"
-while IFS= read -r s; do
-  [ -z "$s" ] || yours="$yours  untracked for more than 7 days: $s$LO_NL"
-done <<<"$(lo_old_untracked "$top")"
+stashes=$(git -C "$top" stash list --format='  stash %gd: %gs' 2>/dev/null)
+yours="$yours$stashes${stashes:+$LO_NL}"
+old=$(lo_old_untracked "$top")
+if [ -n "$old" ]; then
+  count=$(($(printf '%s\n' "$old" | wc -l)))
+  yours="$yours  $count untracked files not changed for more than 7 days:$LO_NL$(head -10 <<<"$old" | sed 's/^/    /')$LO_NL"
+  [ "$count" -le 10 ] || yours="$yours    and $((count - 10)) more$LO_NL"
+fi
 
-[ -z "$notes" ] || printf '%s' "$notes" | sed 's/^/note: /'
+printf '%s' "$notes"
 if [ -z "$do_it" ]; then
   [ -z "$safe" ] || printf 'Safe to remove (cct-clean --do):\n%s' "$safe"
 else
-  while IFS=$LO_S read -r group kind name path sha how why; do
+  while IFS=$LO_S read -r group kind name path sha how _; do
     [ "$group" = safe ] || continue
+    label
     if [ "$kind" = worktree ]; then
-      # Read again directly before: the branch, its last commit, and a clean tree.
-      if [ "$(git -C "$path" symbolic-ref -q HEAD)" != "refs/heads/$name" ] ||
-         [ "$(git -C "$path" rev-parse -q --verify HEAD)" != "$sha" ] || ! lo_clean "$path"; then
-        echo "left: worktree $path: it changed meanwhile"; failed=1; continue
+      landed || continue
+      lo_tree_why "$path" "refs/heads/$name" "$sha" deep
+      [ -z "$LO_WHY" ] || { left "$LO_WHY"; continue; }
+      if ! err=$(git -C "$top" -c status.showUntrackedFiles=normal worktree remove -- "$path" 2>&1); then
+        err=${err%%$LO_NL*}
+        # git can fail half-way: the worktree is no longer registered, its folder is still there.
+        [ ! -d "$path" ] || git -C "$top" worktree list --porcelain | grep -qxF "worktree $path" || err="$err; its folder stays behind"
+        left "$err"; continue
       fi
-      git -C "$top" -c status.showUntrackedFiles=normal worktree remove -- "$path" >/dev/null 2>&1 ||
-        { echo "left: worktree $path: git refused to remove it"; failed=1; continue; }
       echo "removed worktree $path"
+      kind=branch; label
     fi
-    delete_branch "$name" "$sha" "$how" || failed=1
+    [ "$(git -C "$top" rev-parse -q --verify "refs/heads/$name")" = "$sha" ] || { left "it changed meanwhile"; continue; }
+    landed || continue
+    err=$(git -C "$top" branch -q -D -- "$name" 2>&1) || { left "${err%%$LO_NL*}"; continue; }
+    echo "deleted branch $name (was $sha)"
   done <<<"$LO_OUT"
 fi
 [ -z "$yours" ] || printf 'Yours to decide:\n%s' "$yours"

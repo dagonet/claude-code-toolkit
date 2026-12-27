@@ -9,10 +9,15 @@ Design, approved by the user on 2026-12-27: `docs/plans/2026-12-26-order-design.
 
 ## Task 1: leftovers
 - `hooks/lib/leftovers.sh`: one function finds finished branches and worktrees, used by the line and the command. Local git only.
-- **A branch without a worktree is finished** when its last commit is in the trunk. Nothing is lost then.
+- **A branch without a worktree is finished** when its last commit is in the trunk, or its pull request was merged with exactly this commit. In the trunk, without such a pull request, but its name still on origin (a long-lived `develop`): yours to decide.
+- **One trunk reference**: `origin/<trunk>`; the local trunk only when there is none. An unpushed local main proves nothing.
 - **A branch with a worktree is finished** only when it was pushed and its remote branch is gone, or its pull request was merged with exactly this last commit; and the worktree is clean (nothing changed, nothing untracked), not locked, and not the main checkout or the current one. A new branch without own commits in a worktree is work about to start, never a leftover.
-- `bin/cct-clean`, on PATH like `cct-gate`: fetches with prune, asks `gh` for merged pull requests (squash merges), lists what is left over and why, in groups: safe to remove, and yours to decide (unmerged commits, changed or untracked files, stashes, locked worktrees). `--do` removes the safe group, prints one line for each, and never uses force. No network or no `gh`: it says what it could not check and treats those as yours to decide.
-- `hooks/order-brief.sh`, SessionStart, project class, open polarity: one line only when something is left over, for example `order: 2 merged branches, 1 finished worktree, 4 untracked files older than 7 days (cct-clean shows them)`. No network, under 200 ms in a repository with 50 branches.
+- **A worktree stays** also when it holds hidden edits (`skip-worktree`, `assume-unchanged`), ignored files other than known caches and build output, another `.git`, or the current directory of a running program. All of it is read again directly before the removal.
+- `bin/cct-clean`, on PATH like `cct-gate`: fetches, asks `gh` for merged pull requests (squash merges), lists what is left over and why: safe to remove, and yours to decide. No network or no `gh`: it says what it could not check and treats that as yours.
+- **The list changes only origin's tracking references.** No tag is fetched or pruned. A mirror clone is refused with exit 2.
+- **`--do`** removes the safe group and prints one line for each, with the full commit id. A worktree is never removed with force; a branch goes with `git branch -D` directly after a fresh check. When git refuses, its own first line is shown.
+- **Long lists**: ten old untracked files and a count.
+- `hooks/order-brief.sh`, SessionStart, project class, open polarity: one line only when something is left over, for example `order: 2 branches already in main, 1 finished worktree, 4 untracked files not changed for more than 7 days (cct-clean shows them)`. No network, no deep checks, under 200 ms in a repository with 50 branches.
 
 ## Task 2: the docs answer, and unused code
 - `hooks/backlog-item-check.sh`, creation of a pull request: when its diff changes no document (`README*`, `docs/`, any `*.md` except `PROJECT_STATE.md`), its text needs a line `Docs: none, <reason>` with a reason of at least two words. Grooming that touches only `PROJECT_STATE.md` is exempt. The refusal names the line to add.

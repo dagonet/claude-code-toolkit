@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # order-brief.sh -- SessionStart (every source): one line, only when something is left over (B-45, v7.6.0):
-#   order: 2 merged branches, 1 finished worktree, 4 untracked files older than 7 days (cct-clean shows them)
+#   order: 2 branches already in main, 1 finished worktree, 4 untracked files not changed for more than 7 days (cct-clean shows them)
 # ADVISORY, class project, polarity open: every path exits 0, silent when it cannot answer. Local git only, no
-# network: squash and rebase merges need GitHub, so cct-clean can show more than this line counts.
+# network, no deep checks (ignored files, running programs): it only counts, cct-clean decides.
 
 [ -t 0 ] || cat >/dev/null 2>&1
 
@@ -28,8 +28,8 @@ add() { # <count> <one> <many>
   [ "$1" != 1 ] || word=$2
   line="$line${line:+, }$1 $word"
 }
-add "$branches" "merged branch" "merged branches"
+add "$branches" "branch already in $LO_TRUNK" "branches already in $LO_TRUNK"
 add "$trees" "finished worktree" "finished worktrees"
-add "$files" "untracked file older than 7 days" "untracked files older than 7 days"
+add "$files" "untracked file not changed for more than 7 days" "untracked files not changed for more than 7 days"
 [ -z "$line" ] || printf 'order: %s (cct-clean shows them)\n' "$line"
 exit 0
