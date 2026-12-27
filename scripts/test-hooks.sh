@@ -16023,8 +16023,12 @@ arc_safe() {
   elif arc_eq "$1" "$ARW/$1" && arc_row "$1" "$ARW/INDEX.md"; then echo safe
   else echo LOST; fi
 }
+ar_box=$(uname -n | tr -c 'A-Za-z0-9._\n-' '-') # this machine as the archive writes it
+arc_part() { da_there "$ARW/.part-$ar_box+${1:-set}"; } # the unfinished copy
+arc_wait() { local i; for i in $(seq 100); do [ ! -s "$1" ] || return 0; sleep 0.1; done; return 1; } # <file that will hold something>
+arc_bg() { (cd "$DA_P" && exec env HOME="$DA_H" PATH="$AR/brk:$AR/df:$PATH" bash "$ROOT/bin/cct-data" "$@" > "$AR/log" 2>&1) & ar_pid=$!; }
 arc_fired() { if [ -e "$AR/fired" ]; then echo fired; else echo "not fired"; fi; }
-arc_left() { find "$DA_D/.archiving" "$ARW/.index-lock" 2>/dev/null | grep -c ''; } # locks that stayed
+arc_left() { find "$DA_D/.archiving" "$ARW/.archiving" 2>/dev/null | grep -c ''; } # locks that stayed
 arc_refused() { # <name of the row> <text of the message> [entry]: exit 1, the message, the original as it was
   local e=${3:-set}
   ar --archive "$e"
@@ -16149,14 +16153,57 @@ printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| g |
 DA_PATH="$AR/df:$PATH" da_in "$AR/noname/p"
 expect "data: report: no name: listed as archived, not as missing" "yes no" "$(da_has 'in the archive (1)') $(da_has missing)"
 
-# the lock of a run
-arc_reset; mkdir "$DA_D/.archiving"; sleep 60 & ar_pid=$!; echo "$ar_pid" > "$DA_D/.archiving/pid"; ar --archive set
-expect "data: lock: another run is alive: refused, its lock stays" "1 yes yes yes" \
-  "$DA_RC $(da_has 'another run') $(da_there "$DA_D/.archiving/pid") $(da_there "$DA_D/set/a")"
-kill "$ar_pid"; wait "$ar_pid" 2>/dev/null; ar --archive set
-expect "data: lock: its process is gone: taken over" "0 safe 0" "$DA_RC $(arc_safe set) $(arc_left)"
-arc_reset; mkdir "$DA_D/.archiving"; ar --archive set
-expect "data: lock: without a process id: refused" "1 yes yes" "$DA_RC $(da_has 'without a process id') $(da_there "$DA_D/set/a")"
+# the locks of a run: one in the data folder, one in the project's folder of the archive, both held for the whole run
+ar_hold='case " $* " in *nas*) "$real" "$@"; rc=$?; echo $$ > "$fired"; while [ ! -e "$fired.go" ]; do sleep 0.1; done; exit $rc ;; esac; exec "$real" "$@"'
+for v in "$DA_D" "$ARW"; do
+  for ar_l in "pc process 7 1:pc process 7" "$ar_box process 999999 1:$ar_box process 999999" "$ar_box process x:without a process id" ":without a process id"; do
+    arc_reset; mkdir -p "$v/.archiving"; [ -z "${ar_l%%:*}" ] || printf '%s\n' "${ar_l%%:*}" > "$v/.archiving/holder"; ar --archive set
+    expect "data: lock in ${v##*/dat/}: '${ar_l%%:*}' (another machine, one of the same name, unreadable): refused, named, not taken over" "1 yes yes safe yes" \
+      "$DA_RC $(da_has "${ar_l#*:}") $(da_has "remove $(cd "$v" && pwd -P)/.archiving") $(arc_safe set) $(da_there "$v/.archiving")"
+  done
+done
+arc_reset; arc_break cp "$ar_hold"; arc_bg --archive set; arc_wait "$AR/fired"; ar_cp=$(cat "$AR/fired")
+DA_PATH="$AR/df:$PATH" da --archive one
+expect "data: lock: another run is alive: refused, both of its locks stay" "1 yes yes yes safe" \
+  "$DA_RC $(da_has "another run") $(da_there "$DA_D/.archiving/holder") $(da_there "$ARW/.archiving/holder") $(arc_safe one)"
+kill -9 "$ar_pid"; wait "$ar_pid" 2>/dev/null; DA_PATH="$AR/df:$PATH" da --archive set
+expect "data: lock: the run was killed, but its cp still writes: refused" "1 yes safe" "$DA_RC $(da_has "process $ar_cp") $(arc_safe set)"
+: > "$AR/fired.go"; for i in $(seq 100); do kill -0 "$ar_cp" 2>/dev/null || break; sleep 0.1; done
+rm "$AR/fired.go"; arc_mend; ar --archive set
+expect "data: lock: all of its processes are gone: both locks are taken over" "0 safe yes 0" "$DA_RC $(arc_safe set) $(arc_eq set "$ARW/set" && echo yes) $(arc_left)"
+
+# two projects of one name with different data folders: they share the project's folder in the archive
+arc_other() { # the other project, with its own `set`
+  rm -rf "${DA:?}/proj2" "${DA:?}/data2"; mkdir -p "$DA/proj2" "$DA/data2/set"
+  git -C "$DA/proj2" init -q; git -C "$DA/proj2" remote add origin "git@github.com:Other/Widget.git"
+  printf -- '- **Data folder**: %s\n' "$DA/data2" > "$DA/proj2/PROJECT_CONTEXT.md"
+  printf 'other\n' > "$DA/data2/set/a"; printf '| what | why it is kept | keep until |\n|---|---|---|\n| set | x | always |\n' > "$DA/data2/INDEX.md"
+}
+arc_reset; arc_other; arc_break cp "$ar_hold"; arc_bg --archive set; arc_wait "$AR/fired"
+DA_PATH="$AR/df:$PATH" da_in "$DA/proj2" --archive set
+expect "data: two projects of one name at the same time: the second is refused, its original stays" "1 yes other" "$DA_RC $(da_has "$ar_box process $ar_pid") $(cat "$DA/data2/set/a")"
+: > "$AR/fired.go"; wait "$ar_pid"; ar_rc=$?; rm "$AR/fired.go"
+expect "data: two projects of one name: the archive holds the files of the first, complete" "0 yes no" "$ar_rc $(arc_eq set "$ARW/set" && echo yes) $(da_there "$DA_D/set")"
+DA_PATH="$AR/df:$PATH" da_in "$DA/proj2" --archive set
+expect "data: two projects of one name, one after the other: refused, nothing overwritten" "1 yes other yes" \
+  "$DA_RC $(da_has 'is there already') $(cat "$DA/data2/set/a") $(arc_eq set "$ARW/set" && echo yes)"
+arc_reset; mkdir -p "$ARW/.part-$ar_box-x-set"; echo theirs > "$ARW/.part-$ar_box-x-set/a"; ar --archive set
+expect "data: a part of the machine '$ar_box-x' is not taken for one of this machine" "0 theirs" "$DA_RC $(cat "$ARW/.part-$ar_box-x-set/a")"
+
+# the copy between the comparison and the removal
+ar_nasreal=$(cd "$NAS" && pwd -P)/Widget
+for v in set one; do
+  arc_reset; arc_break mv "case \" \$* \" in *'/.part-'*' $ar_nasreal/$v ') : > \"\$fired\"; if [ $v = set ]; then mkdir '$ARW/set'; echo theirs > '$ARW/set/f'; else echo theirs > '$ARW/one'; fi ;; esac; exec \"\$real\" \"\$@\""
+  ar --archive $v
+  expect "data: break: '$v' appears in the archive just before the rename: nothing in it changes, the original stays, the part is beside it" "1 fired safe yes theirs 1 yes" \
+    "$DA_RC $(arc_fired) $(arc_safe $v) $(da_there "$DA_D/$v") $(cat "$ARW/set/f" "$ARW/one" 2>/dev/null) $(find "$ARW/$v" -type f | grep -c '') $(arc_part $v)"
+done
+for v in 'more bytes:echo x >> ' 'other bytes, same size:printf cccccccccc > '; do
+  arc_reset; arc_break mv "case \" \$* \" in *' $(cd "$DA_D" && pwd -P)/INDEX.md ') : > \"\$fired\"; ${v#*:}'$ARW/set/a' ;; esac; exec \"\$real\" \"\$@\""
+  ar --archive set
+  expect "data: break: the copy changes after the comparison (${v%%:*}): the original stays" "1 fired yes safe" \
+    "$DA_RC $(arc_fired) $(arc_eq set "$DA_D/set" && echo yes) $(arc_safe set)"
+done
 
 # steps 6 and 7: copy and compare
 ar_half='if [ ! -e "$fired" ]; then : > "$fired"; "$real" "$@"; for a; do d=$a; done; printf x > "${d%/}/a"; exit 0; fi; exec "$real" "$@"'
@@ -16173,7 +16220,7 @@ expect "data: break: a file arrives broken: copied once more, then complete" "0 
 arc_reset; arc_break cp 'case " $* " in *nas*) : > "$fired"; for a; do d=$a; done; "$real" "$@"; if [ -d "$d" ]; then printf x > "${d%/}/a"; else printf x > "$d"; fi; exit 0 ;; esac; exec "$real" "$@"'
 arc_refused "the copy stays different: it gives up and names the file" './a'
 expect "data: break: a broken copy: fired, never renamed" "fired no" "$(arc_fired) $(da_there "$ARW/set")"
-arc_reset; mkdir -p "$ARW/.part-$(uname -n | tr -c 'A-Za-z0-9._\n-' '-')-set"; printf 'x' > "$ARW/.part-$(uname -n | tr -c 'A-Za-z0-9._\n-' '-')-set/stray"
+arc_reset; mkdir -p "$ARW/.part-$ar_box+set"; printf 'x' > "$ARW/.part-$ar_box+set/stray"
 arc_refused "an old part holds a file the original has not: named" 'stray'
 arc_reset; arc_break sha256sum ': > "$fired"; exit 1'
 arc_refused "the checksum tool fails" 'cannot all be read or summed'
@@ -16211,16 +16258,6 @@ arc_break mv "case \" \$* \" in *' $(cd "$NAS" && pwd -P)/Widget/INDEX.md ') : >
 arc_refused "the archive's index cannot be written: the copy is a part again" "archive's index cannot be written"
 expect "data: break: the archive's index: fired, no final name" "fired no yes" \
   "$(arc_fired) $(da_there "$ARW/set") $(find "$ARW" -maxdepth 1 -name '.part-*' | grep -q . && echo yes)"
-arc_reset; mkdir -p "$ARW/.index-lock"; echo 'pc process 7' > "$ARW/.index-lock/holder"
-ar_t=$SECONDS; ar --archive set
-expect "data: index lock: held by another machine: named after 10 seconds, not taken over" "1 yes yes yes safe" \
-  "$DA_RC $(da_has 'pc process 7') $([ $((SECONDS - ar_t)) -ge 9 ] && echo yes) $(da_there "$ARW/.index-lock/holder") $(arc_safe set)"
-arc_reset; mkdir -p "$ARW/.index-lock"
-( for i in $(seq 100); do [ -n "$(find "$ARW" -maxdepth 1 -name '.part-*')" ] && break; sleep 0.1; done; sleep 2; echo late >> "$DA_D/set/a"; rmdir "$ARW/.index-lock" ) & ar_pid=$!
-ar --archive set; wait "$ar_pid"
-expect "data: break: a file changes while the index lock is waited for: the original stays" "1 late yes" \
-  "$DA_RC $(tail -n 1 "$DA_D/set/a") $(arc_eq set "$ARW/set" && echo yes)"
-
 # step 10: the local index
 for v in 'fails:exit 1' 'says done and does nothing:exit 0'; do
   arc_reset; arc_break mv "case \" \$* \" in *' $(cd "$DA_D" && pwd -P)/INDEX.md ') : > \"\$fired\"; ${v##*:} ;; esac; exec \"\$real\" \"\$@\""
@@ -16293,11 +16330,16 @@ ar --fetch set
 expect "data: break: fetch: the removal in the archive fails: the entry is complete here, named by its row" "1 fired yes safe 0" \
   "$DA_RC $(arc_fired) $(arc_eq set "$DA_D/set" && echo yes) $(arc_safe set) $(arc_left)"
 
-arc_there; mkdir "$ARW/.index-lock"; echo 'pc process 7' > "$ARW/.index-lock/holder"; ar --fetch set
-expect "data: fetch: the archive's index is locked: nothing changes here, the copy stays as a part" "1 yes safe no yes same 0" \
-  "$DA_RC $(da_has 'pc process 7') $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$DA_D/.part-set") $(cmp -s "$AR/index1" "$DA_D/INDEX.md" && echo same) $(da_there "$DA_D/.archiving" | grep -c yes)"
-rm -rf "${ARW:?}/.index-lock"; ar --fetch set
+arc_there; mkdir "$ARW/.archiving"; echo 'pc process 7 1' > "$ARW/.archiving/holder"; ar --fetch set
+expect "data: fetch: another machine works in the archive: refused before anything is copied" "1 yes safe no no same yes" \
+  "$DA_RC $(da_has 'pc process 7') $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$DA_D/.part-set") $(cmp -s "$AR/index1" "$DA_D/INDEX.md" && echo same) $(da_there "$ARW/.archiving/holder")"
+rm -rf "${ARW:?}/.archiving"; ar --fetch set
 expect "data: fetch: the lock is gone: the next run finishes" "0 yes no" "$DA_RC $(arc_eq set "$DA_D/set" && echo yes) $(da_there "$ARW/set")"
+arc_there; arc_break mv "case \" \$* \" in *' $ar_nasreal/INDEX.md ') : > \"\$fired\"; echo x >> '$DA_D/set/a' ;; esac; exec \"\$real\" \"\$@\""; ar --fetch set
+expect "data: break: fetch: what came back changes after the comparison: the archive's copy stays" "1 fired yes" "$DA_RC $(arc_fired) $(arc_eq set "$ARW/set" && echo yes)"
+arc_there; arc_break mv "case \" \$* \" in *.part-set*) : > \"\$fired\"; mkdir '$DA_D/set'; echo mine > '$DA_D/set/f' ;; esac; exec \"\$real\" \"\$@\""; ar --fetch set
+expect "data: break: fetch: the name appears here just before the rename: nothing in it changes, the archive's copy stays" "1 fired yes mine 1 yes" \
+  "$DA_RC $(arc_fired) $(arc_eq set "$ARW/set" && echo yes) $(cat "$DA_D/set/f") $(find "$DA_D/set" -type f | grep -c '') $(da_there "$DA_D/.part-set")"
 
 # two real drives, no stand-in: /dev/shm and a disk
 ar_dev() { LC_ALL=C df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $1 }'; }

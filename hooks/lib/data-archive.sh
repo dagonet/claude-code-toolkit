@@ -98,7 +98,7 @@ EOF
 _dda_name() {
   case $1 in
     ''|.|..|*/*|*[[:cntrl:]]*) return 1 ;;
-    [Ii][Nn][Dd][Ee][Xx].[Mm][Dd]|[Tt][Mm][Pp]|.[Pp][Aa][Rr][Tt]-*|.archiving|.index-lock|"$DDA_MARK") return 1 ;;
+    [Ii][Nn][Dd][Ee][Xx].[Mm][Dd]|[Tt][Mm][Pp]|.[Pp][Aa][Rr][Tt]-*|.[Aa][Rr][Cc][Hh][Ii][Vv][Ii][Nn][Gg]|"$DDA_MARK") return 1 ;;
   esac
 }
 
@@ -249,23 +249,29 @@ _dda_edit() {
 
 _dda_begin() {
   local t
-  DDA_WORK= DDA_PID= DDA_LOCK= DDA_ILOCK= DDA_KEPT=
+  DDA_WORK= DDA_PID= DDA_LOCK= DDA_ALOCK=
   DDA_WORK=$(mktemp -d "${TMPDIR:-/tmp}/cct-data.XXXXXX") || { _dda_no "no scratch folder"; return 1; }
   DDA_SAY='nothing was changed'
   trap '_dda_stop' HUP INT PIPE TERM
   if command -v sha256sum >/dev/null 2>&1; then DDA_SUM=(sha256sum)
   elif command -v shasum >/dev/null 2>&1; then DDA_SUM=(shasum -a 256)
   else _dda_no "no sha256sum and no shasum: files cannot be compared"; return 1; fi
+  if stat -c %Y / >/dev/null 2>&1; then DDA_STAT=-c DDA_SIZE='%s %y' DDA_STATUS='%f %z' DDA_PATH=%n
+  else DDA_STAT=-f DDA_SIZE='%z %Fm' DDA_STATUS='%p %Fc' DDA_PATH=%N; fi
   printf x >"$DDA_WORK/u"
   DDA_CPU=
   ! cp -pu -- "$DDA_WORK/u" "$DDA_WORK/u2" 2>/dev/null || DDA_CPU=u # a second run goes on where the first broke off
 }
 
 _dda_end() {
-  [ -z "$DDA_ILOCK" ] || { rm -f -- "$DDA_ILOCK/holder" "$DDA_ILOCK/index.new"; rmdir -- "$DDA_ILOCK" 2>/dev/null; }
-  [ -z "$DDA_LOCK" ] || { rm -f -- "$DDA_LOCK/pid" "$DDA_LOCK/index.new"; rmdir -- "$DDA_LOCK" 2>/dev/null; }
+  local d
+  for d in "$DDA_ALOCK" "$DDA_LOCK"; do
+    [ -n "$d" ] && _dda_mine "$d" || continue
+    rm -f -- "$d/child" "$d/index.new" "$d/holder"
+    rmdir -- "$d" 2>/dev/null
+  done
   [ -z "$DDA_WORK" ] || rm -rf -- "$DDA_WORK"
-  DDA_ILOCK= DDA_LOCK= DDA_WORK=
+  DDA_ALOCK= DDA_LOCK= DDA_WORK=
   trap - HUP INT PIPE TERM
 }
 
@@ -288,48 +294,45 @@ _dda_run() {
   return $rc
 }
 
-# _dda_lock: one run at a time in a data folder. A lock whose process is gone is taken over.
+# _dda_cp <arguments of cp>: as _dda_run. cp first writes its process id into both locks: should this run be killed, the
+# next one waits until cp is gone too.
+_dda_cp() {
+  _dda_run sh -c 'echo $$ >"$1/child" && echo $$ >"$2/child" && shift 2 && exec cp "$@"' sh "$DDA_LOCK" "$DDA_ALOCK" "$@"
+}
+
+# _dda_lock <lock folder>: one run at a time in the folder around it, for the whole run: in the data folder and in the
+# project's folder of the archive, which other machines and other data folders use too. Its file `holder` names machine
+# and process. Taken over only when both are of this system and the process is gone. DDA_WHO tells apart what may share
+# a machine's name but not its processes: another system on the same machine, a container, a second machine.
 _dda_lock() {
-  local d=$DD_REAL/.archiving p=
+  local d=$1 m= x= p= who= c= q
   if mkdir -- "$d" 2>/dev/null; then
-    DDA_LOCK=$d
-    printf '%s\n' $$ >"$d/pid" || { _dda_no "the data folder cannot be written"; return 1; }
-    return 0
+    printf '%s\n' "$DDA_ME" >"$d/holder" && return 0
+    rm -f -- "$d/holder"
+    rmdir -- "$d"
   fi
-  [ -d "$d" ] && [ ! -L "$d" ] || { _dda_no "the data folder cannot be written"; return 1; }
-  IFS= read -r p 2>/dev/null <"$d/pid"
-  case $p in ''|*[!0-9]*) _dda_no "$(dd_safe "$d") is there without a process id; if no run is active, remove it"; return 1 ;; esac
-  ! kill -0 "$p" 2>/dev/null && ! ps -p "$p" >/dev/null 2>&1 || { _dda_no "another run is at work here (process $p)"; return 1; }
+  [ -d "$d" ] && [ ! -L "$d" ] || { _dda_no "$(dd_safe "${d%/*}") cannot be written"; return 1; }
+  IFS=' ' read -r m x p who 2>/dev/null <"$d/holder"
+  IFS= read -r c 2>/dev/null <"$d/child"
+  case ${p:-x}$c in *[!0-9]*) _dda_no "a lock is there without a process id; if no run is active, remove $(dd_safe "$d")"; return 1 ;; esac
+  for q in $p $c; do
+    [ "$m $who" = "$DDA_M $DDA_WHO" ] && _dda_gone "$q" || {
+      _dda_no "another run is at work: $(dd_safe "$m") process $q. If that is another program, or no run is active there, remove $(dd_safe "$d")"
+      return 1
+    }
+  done
   # only one may take it over, and only while it is still that dead one
-  mkdir -- "$d/takeover" 2>/dev/null || { _dda_no "another run takes over $(dd_safe "$d"); if not, remove it"; return 1; }
-  [ "$(cat "$d/pid" 2>/dev/null)" = "$p" ] && printf '%s\n' $$ >"$d/pid" || { rmdir -- "$d/takeover"; _dda_no "another run is at work here"; return 1; }
-  DDA_LOCK=$d
+  mkdir -- "$d/takeover" 2>/dev/null || { _dda_no "another run takes over a lock; if not, remove $(dd_safe "$d")"; return 1; }
+  [ "$(cat "$d/holder" 2>/dev/null)" = "$m $x $p $who" ] && rm -f -- "$d/child" && printf '%s\n' "$DDA_ME" >"$d/holder" ||
+    { rmdir -- "$d/takeover"; _dda_no "another run is at work here"; return 1; }
   rmdir -- "$d/takeover"
 }
 
-# _dda_index_lock <folder in the archive>: held only for one write of its INDEX.md; other machines write it too, so it is
-# never taken over.
-_dda_index_lock() {
-  local d=$1/.index-lock i=0 who=
-  until mkdir -- "$d" 2>/dev/null; do
-    [ -d "$d" ] || { _dda_no "the archive cannot be written"; return 1; }
-    [ $i -lt 10 ] || {
-      IFS= read -r who 2>/dev/null <"$d/holder"
-      _dda_no "the archive's index is locked by $(dd_safe "${who:-an unknown machine}"); if no run is active there, remove $(dd_safe "$d")"
-      return 1
-    }
-    i=$((i + 1))
-    sleep 1
-  done
-  DDA_ILOCK=$d
-  printf '%s process %s\n' "$DDA_M" $$ >"$d/holder" || { _dda_no "the archive cannot be written"; return 1; }
+_dda_gone() { # <process id>: no such process; one that may not be asked is there
+  case $(LC_ALL=C kill -0 "$1" 2>&1) in *'o such process'*) ;; *) return 1 ;; esac
 }
 
-_dda_index_unlock() {
-  rm -f -- "$DDA_ILOCK/holder" "$DDA_ILOCK/index.new"
-  rmdir -- "$DDA_ILOCK" 2>/dev/null
-  DDA_ILOCK=
-}
+_dda_mine() { [ "$(cat "$1/holder" 2>/dev/null)" = "$DDA_ME" ]; } # <lock folder>
 
 # ---- checking, copying, comparing
 
@@ -347,15 +350,37 @@ _dda_fit() {
   [ -z "$DD_KEEP" ] || { _dda_no "$DD_KEEP"; return 1; }
 }
 
-# _dda_note <entry> <out>: every path in it with size, mode, inode, mtime and ctime.
+# _dda_note <entry> <out>: every path in it with size, mtime, mode and ctime.
 _dda_note() {
-  if stat -c %Y / >/dev/null 2>&1; then find "$1" -exec stat -c '%s %f %i %y %z %n' {} + >"$2.raw"
-  else find "$1" -exec stat -f '%z %p %i %Fm %Fc %N' {} + >"$2.raw"; fi &&
+  find "$1" -exec stat "$DDA_STAT" "$DDA_SIZE $DDA_STATUS $DDA_PATH" {} + >"$2.raw" &&
     [ -s "$2.raw" ] && LC_ALL=C sort "$2.raw" >"$2"
 }
 
 _dda_unchanged() { # <entry>: as noted in $DDA_WORK/note
   _dda_note "$1" "$DDA_WORK/note.now" && cmp -s "$DDA_WORK/note" "$DDA_WORK/note.now"
+}
+
+# _dda_shape <copy> <out>: size, mtime and relative path of its files, and the paths of its folders. It must read the same
+# after a rename and on a network drive: so nothing else of a file, and no times of folders.
+_dda_shape() {
+  if [ -d "$1" ]; then
+    (_dda_in "$1" -type f -exec stat "$DDA_STAT" "$DDA_SIZE $DDA_PATH" {} +) >"$2.raw" && (_dda_in "$1" ! -type f -print) >>"$2.raw"
+  else stat "$DDA_STAT" "$DDA_SIZE" "$1" >"$2.raw"; fi &&
+    [ -s "$2.raw" ] && LC_ALL=C sort "$2.raw" >"$2"
+}
+
+_dda_compared() { # <copy>: still as it was when it was compared
+  [ ! -L "$1" ] && _dda_shape "$1" "$DDA_WORK/shape.now" 2>/dev/null && cmp -s "$DDA_WORK/shape" "$DDA_WORK/shape.now"
+}
+
+# _dda_rename <from> <to>: never over a file (-n). Into a folder that appeared meanwhile mv would move it: taken out again.
+_dda_rename() {
+  local in=$2/${1##*/}
+  ! _dda_taken "${2%/*}" "${2##*/}" || return 1
+  mv -n -- "$1" "$2"
+  ! _dd_there "$1" && _dda_compared "$2" && return 0
+  _dd_there "$1" || ! _dda_compared "$in" || mv -n -- "$in" "$1"
+  return 1
 }
 
 _dda_in() { # <folder> <find arguments...>: in a process of its own
@@ -386,19 +411,21 @@ _dda_list() {
   LC_ALL=C sort "$2.raw" >"$2.sums"
 }
 
-_dda_same() { # <from> <to>
+# _dda_same <from> <copy>: compares them. The copy is noted before, and must still be as noted after it was read.
+_dda_same() {
+  _dda_shape "$2" "$DDA_WORK/shape" || { _dda_no "the copy cannot be read"; return 2; }
   _dda_list "$1" "$DDA_WORK/a" || { _dda_no "the files cannot all be read or summed"; return 2; }
   _dda_list "$2" "$DDA_WORK/b" || { _dda_no "the copy cannot all be read or summed"; return 2; }
-  cmp -s "$DDA_WORK/a.sums" "$DDA_WORK/b.sums" && cmp -s "$DDA_WORK/a.dirs" "$DDA_WORK/b.dirs"
+  cmp -s "$DDA_WORK/a.sums" "$DDA_WORK/b.sums" && cmp -s "$DDA_WORK/a.dirs" "$DDA_WORK/b.dirs" && _dda_compared "$2"
 }
 
 # _dda_again <from> <to>: copies once more what is missing or differs. Folders without -p: see the reach check before.
 _dda_again() {
   local f
-  if [ ! -d "$1" ]; then _dda_run cp -pf -- "$1" "$2"; return; fi
+  if [ ! -d "$1" ]; then _dda_cp -pf -- "$1" "$2"; return; fi
   while IFS= read -r -d '' f; do
     if [ -d "$1/$f" ]; then [ -d "$2/$f" ] || mkdir -- "$2/$f" || return 1
-    else cmp -s -- "$1/$f" "$2/$f" || _dda_run cp -pf -- "$1/$f" "$2/$f" || return 1; fi
+    else cmp -s -- "$1/$f" "$2/$f" || _dda_cp -pf -- "$1/$f" "$2/$f" || return 1; fi
   done < <(CDPATH='' cd -P -- "$1" && find . -print0)
 }
 
@@ -412,9 +439,9 @@ _dda_copy() {
   fi
   if [ $kind = d ]; then
     [ -d "$part" ] || mkdir -- "$part" || { _dda_no "the copy cannot be started"; return 1; }
-    _dda_run cp -Rp$DDA_CPU -- "$from/." "$part/"
+    _dda_cp -Rp$DDA_CPU -- "$from/." "$part/"
   else
-    _dda_run cp -p$DDA_CPU -- "$from" "$part"
+    _dda_cp -p$DDA_CPU -- "$from" "$part"
   fi || { _dda_no "the copy failed; the original is untouched"; return 1; }
   sync
   echo comparing
@@ -463,6 +490,12 @@ _dda_start() {
   [ -d "$DD_REAL" ] || { _dda_no "the data folder $(dd_safe "$DD_DIR") is not there"; return 1; }
   [ -f "$DDA_INDEX" ] && [ ! -L "$DDA_INDEX" ] && [ -w "$DDA_INDEX" ] ||
     { _dda_no "INDEX.md is missing, a link, or cannot be written"; return 1; }
+  DDA_M=$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '-')
+  [ -n "$DDA_M" ] || { _dda_no "this machine has no name"; return 1; }
+  DDA_WHO=$({ uname -s; readlink /proc/self/ns/pid; cat /etc/machine-id; } 2>/dev/null | cksum)
+  DDA_WHO=${DDA_WHO%% *} DDA_ME="$DDA_M process $$ ${DDA_WHO%% *}"
+  DDA_LOCK=$DD_REAL/.archiving
+  _dda_lock "$DDA_LOCK" || return 1
   export DDA_N=$1
   _dda_row "$DDA_INDEX"
   case $? in
@@ -478,8 +511,6 @@ _dda_connect() {
   case $DD_NAME in ''|*/*|*[[:cntrl:]]*) _dda_no "the project has no name"; return 1 ;; esac
   DDA_T=$DDA_PLACE/$DD_NAME
   [ ! -L "$DDA_T" ] || { _dda_no "$(dd_safe "$DDA_T") is a link"; return 1; }
-  DDA_M=$(uname -n | LC_ALL=C tr -c 'A-Za-z0-9._\n-' '-')
-  [ -n "$DDA_M" ] || { _dda_no "this machine has no name"; return 1; }
 }
 
 # ---- there: the steps of the build plan, in their order
@@ -493,15 +524,16 @@ _dda_archive() {
     { _dda_no "$(dd_safe "$name") is not a file or folder in the data folder"; return 1; }
   _dda_connect || return 1 # 2
   _dda_fits "$(CDPATH='' cd -P -- "$DDA_PLACE" && pwd -P)" || return 1
-  _dda_lock || return 1
   _dda_fit "$src" || return 1 # 3
   # the edit of step 10 is tried first: a copy that cannot be written down would be left over
   cp -p -- "$DDA_INDEX" "$DDA_WORK/try.md" && DDA_V=archive _dda_edit set "$DDA_WORK/try.md" "$DDA_WORK" ||
     { _dda_no "the row in INDEX.md cannot be marked"; return 1; }
-  part=$DDA_T/.part-$DDA_M-$name final=$DDA_T/$name
+  part=$DDA_T/.part-$DDA_M+$name final=$DDA_T/$name
   # the checks above can take long: never make a folder where the archive is no longer connected, and never -p
   _dda_reach || { _dda_no "the archive is not connected any more; the original is untouched"; return 1; }
   [ -d "$DDA_T" ] || mkdir -- "$DDA_T" || { _dda_no "the archive cannot be written"; return 1; }
+  DDA_ALOCK=$DDA_T/.archiving
+  _dda_lock "$DDA_ALOCK" || return 1
   _dda_free_name "$name" "$final" || return 1 # 4
   _dda_room "$src" "$part" "$DDA_T" || return 1
   _dda_note "$src" "$DDA_WORK/note" || { _dda_no "it cannot be read"; return 1; } # 5
@@ -510,22 +542,19 @@ _dda_archive() {
   _dda_copy "$src" "$part" || return 1 # 6, 7
   _dda_unchanged "$src" || { _dda_no "it changed while it was copied; the original is untouched"; return 1; } # 8
   _dda_reach || { _dda_no "the archive is not connected any more; the original is untouched"; return 1; }
-  _dda_index_lock "$DDA_T" || return 1 # 9
-  _dda_reach && _dda_free_name "$name" "$final" || return 1
   if ! _dd_there "$DDA_T/INDEX.md"; then
-    printf '# Archive\n\n| what | why it is kept | keep until | machine |\n|---|---|---|---|\n' >"$DDA_ILOCK/index.new" &&
-      mv -- "$DDA_ILOCK/index.new" "$DDA_T/INDEX.md" || { _dda_no "the archive's index cannot be written"; return 1; }
+    printf '# Archive\n\n| what | why it is kept | keep until | machine |\n|---|---|---|---|\n' >"$DDA_ALOCK/index.new" &&
+      mv -- "$DDA_ALOCK/index.new" "$DDA_T/INDEX.md" || { _dda_no "the archive's index cannot be written"; return 1; }
   fi
   DDA_SAY="the original is untouched; the copy is at $(dd_safe "$part") or $(dd_safe "$final")"
-  mv -- "$part" "$final" && _dd_there "$final" && ! _dd_there "$part" ||
+  _dda_rename "$part" "$final" ||
     { _dda_no "the copy could not be renamed; the original is untouched"; return 1; }
-  if ! DDA_WHY=$DDA_R_WHY DDA_UNTIL=$DDA_R_UNTIL DDA_M=$DDA_M _dda_edit add "$DDA_T/INDEX.md" "$DDA_ILOCK"; then
+  if ! DDA_WHY=$DDA_R_WHY DDA_UNTIL=$DDA_R_UNTIL DDA_M=$DDA_M _dda_edit add "$DDA_T/INDEX.md" "$DDA_ALOCK"; then
     mv -- "$final" "$part"
     ! _dd_there "$part" || final=$part
     _dda_no "the archive's index cannot be written; the original is untouched. The copy is at $(dd_safe "$final"); if the archive's INDEX.md has a row for it, remove the row"
     return 1
   fi
-  _dda_index_unlock
   DDA_SAY="the original is untouched; a complete copy is at $(dd_safe "$final")"
   DDA_V=archive _dda_edit set "$DDA_INDEX" "$DDA_LOCK" && _dda_row "$DDA_INDEX" && _dda_archived "$DDA_R_WHERE" || { # 10
     _dda_no "INDEX.md cannot be written; the original is untouched. A complete copy is at $(dd_safe "$final"), with its row in the archive's INDEX.md: remove both before the next try"
@@ -534,7 +563,7 @@ _dda_archive() {
   # once more, directly before the original goes: the steps above can take long
   _dd_held "$src" "$src" && [ -z "$DD_KEEP" ] && _dda_reach && _dda_listed "$DDA_T" "$name" &&
     _dda_row "$DDA_T/INDEX.md" && [ "$DDA_R_M" = "$DDA_M" ] && _dda_row "$DDA_INDEX" && _dda_archived "$DDA_R_WHERE" &&
-    _dda_unchanged "$src" || {
+    _dda_mine "$DDA_LOCK" && _dda_mine "$DDA_ALOCK" && _dda_compared "$final" && _dda_unchanged "$src" || {
     _dda_no "something changed at the end, so the original stays. The copy of before is at $(dd_safe "$final"): compare the two, then remove one"
     return 1
   }
@@ -573,13 +602,13 @@ _dda_fetch() {
   _dda_archived "$DDA_R_WHERE" || { _dda_no "INDEX.md does not say that it is in the archive"; return 1; }
   _dda_connect || return 1
   src=$DDA_T/$name
+  if [ -d "$DDA_T" ]; then DDA_ALOCK=$DDA_T/.archiving; _dda_lock "$DDA_ALOCK" || return 1; fi
   _dda_listed "$DDA_T" "$name" && [ ! -L "$src" ] && { [ -f "$src" ] || [ -d "$src" ]; } ||
     { _dda_no "$(dd_safe "$src") is not there"; return 1; }
   [ -f "$DDA_T/INDEX.md" ] && [ ! -L "$DDA_T/INDEX.md" ] && _dda_row "$DDA_T/INDEX.md" ||
     { _dda_no "the archive's INDEX.md has no single row for it; it can be read at $(dd_safe "$src")"; return 1; }
   [ "$DDA_R_M" = "$DDA_M" ] ||
     { _dda_no "it was archived by $(dd_safe "${DDA_R_M:-an unknown machine}"), only that machine brings it back; it can be read at $(dd_safe "$src")"; return 1; }
-  _dda_lock || return 1
   ! _dda_taken "$DD_REAL" "$name" || { _dda_no "something named $(dd_safe "$name") is here already; nothing is overwritten"; return 1; }
   _dda_fit "$src" || return 1
   _dda_room "$src" "$part" "$DD_REAL" || return 1
@@ -589,9 +618,7 @@ _dda_fetch() {
   _dda_copy "$src" "$part" || return 1
   _dda_reach || { _dda_no "the archive is not connected any more; its copy is untouched"; return 1; }
   _dda_unchanged "$src" || { _dda_no "it changed while it was copied; the archive's copy is untouched"; return 1; }
-  _dda_index_lock "$DDA_T" || return 1
-  _dda_reach && _dda_unchanged "$src" || { _dda_no "the archive changed or is gone; its copy is untouched"; return 1; }
-  ! _dda_taken "$DD_REAL" "$name" && mv -- "$part" "$final" && _dd_there "$final" && ! _dd_there "$part" ||
+  _dda_rename "$part" "$final" ||
     { _dda_no "the copy could not be renamed; the archive's copy is untouched"; return 1; }
   DDA_SAY="the archive's copy is untouched; a complete copy is at $(dd_safe "$final")"
   DDA_V= _dda_edit set "$DDA_INDEX" "$DDA_LOCK" && _dda_row "$DDA_INDEX" && [ -z "$DDA_R_WHERE" ] || {
@@ -599,11 +626,11 @@ _dda_fetch() {
     return 1
   }
   # once more, directly before the archive's copy goes
-  _dda_reach && _dda_unchanged "$src" && _dda_listed "$DD_REAL" "$name" && _dda_edit del "$DDA_T/INDEX.md" "$DDA_ILOCK" || {
+  _dda_edit del "$DDA_T/INDEX.md" "$DDA_ALOCK" && _dda_reach && _dda_mine "$DDA_LOCK" && _dda_mine "$DDA_ALOCK" &&
+    _dda_compared "$final" && _dda_unchanged "$src" || {
     _dda_no "the entry is here, but the archive's row or copy could not be removed; see $(dd_safe "$src")"
     return 1
   }
-  _dda_index_unlock
   DDA_SAY="the entry is here; the archive's copy may be partly removed"
   _dda_remove "$DDA_T" "$name" || {
     _dda_no "the entry is here; not all of the archive's copy could be removed. Left there:"
