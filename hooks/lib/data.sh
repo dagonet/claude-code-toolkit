@@ -174,9 +174,9 @@ _dd_held() {
   case ${OSTYPE:-} in
     linux*) # elsewhere see _dd_unchecked. ls fails for the programs of other users and goes on; this one is always there
       r=$(QUOTING_STYLE=literal ls -l /proc/[0-9]*/cwd /proc/[0-9]*/exe /proc/[0-9]*/fd/ 2>/dev/null)$DD_NL
-      # a file that is mapped into memory may be closed; there a newline in a name reads \012
+      # a file that is mapped into memory may be closed; there a newline in a name reads \012. LC_ALL=C: names need not be UTF-8
       f=${p//$DD_NL/\\012}
-      f=$(grep -hF -- " $f" /proc/[0-9]*/maps 2>/dev/null | sed 's/\\012/\
+      f=$(LC_ALL=C grep -hF -- " $f" /proc/[0-9]*/maps 2>/dev/null | sed 's/\\012/\
 /g')$DD_NL
       DD_KEEP='a running program uses it'
       case $r$f in *" $p$DD_NL"*|*" $p/"*|*" $p (deleted)"*) return 0 ;; esac

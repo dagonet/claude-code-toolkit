@@ -15773,6 +15773,13 @@ case ${OSTYPE:-} in
       dao --clean; kill "$da_pid"; wait "$da_pid" 2>/dev/null
       expect "data: clean: a program has mapped a file and closed it: kept, a neighbour with a shorter name goes" "yes yes no" \
         "$(da_there "$T/libone/x.so") $(da_has 'kept: tmp/libone (a running program uses it)') $(da_there "$T/lib")"
+      # names in an old encoding, not UTF-8: of the entry, and of a file in it
+      da_m=$(printf 'M\374ller'); da_reset; mkdir "$T/$da_m" "$T/plain"; cp "$da_so" "$T/$da_m/x.so"; cp "$da_so" "$T/plain/$da_m.so"; da_age_tmp
+      LD_PRELOAD="$T/$da_m/x.so" sleep 60 & da_pid=$!
+      LD_PRELOAD="$T/plain/$da_m.so" sleep 60 & da_pid2=$!
+      for i in 1 2 3 4 5 6 7 8 9 0; do ! LC_ALL=C grep -q 'plain/M' "/proc/$da_pid2/maps" || break; sleep 0.2; done
+      LC_ALL=C.UTF-8 dao --clean; kill "$da_pid" "$da_pid2"; wait "$da_pid" "$da_pid2" 2>/dev/null
+      expect "data: clean: a mapped file, a name that is not UTF-8: kept" "yes yes" "$(da_there "$T/$da_m/x.so") $(da_there "$T/plain/$da_m.so")"
     else skip_host "data: clean: a program has mapped a file and closed it" "this bash has no library to borrow"; fi ;;
   *) skip_host "data: clean: a running program works in it" "no Linux /proc" 4 ;;
 esac
@@ -16144,7 +16151,13 @@ case ${OSTYPE:-} in
     for i in 1 2 3 4 5 6 7 8 9 0; do case $(readlink "/proc/$ar_pid/cwd") in */set) break ;; esac; sleep 0.2; done
     arc_refused "a running program uses it" 'a running program uses it'
     expect "data: archive refused: a running program uses it: before anything is copied" no "$(da_has 'copying ')"
-    kill "$ar_pid"; wait "$ar_pid" 2>/dev/null ;;
+    kill "$ar_pid"; wait "$ar_pid" 2>/dev/null
+    if [ -n "$da_so" ]; then
+      arc_reset; cp "$da_so" "$DA_D/set/$da_m.so"; cp -p "$DA_D/set/$da_m.so" "$AR/ref/set/"; LD_PRELOAD="$DA_D/set/$da_m.so" sleep 60 & ar_pid=$!
+      for i in 1 2 3 4 5 6 7 8 9 0; do ! LC_ALL=C grep -q 'set/M' "/proc/$ar_pid/maps" || break; sleep 0.2; done
+      LC_ALL=C.UTF-8 arc_refused "a mapped file, its name is not UTF-8" 'a running program uses it'
+      kill "$ar_pid"; wait "$ar_pid" 2>/dev/null
+    fi ;;
   *) skip_host "data: archive refused: a running program uses it" "no /proc" ;;
 esac
 arc_reset; printf '| what | why it is kept | keep until | where |\n|---|---|---|---|\n| set | x | always | server |\n' > "$DA_D/INDEX.md"
