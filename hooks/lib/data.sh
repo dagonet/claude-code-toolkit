@@ -10,8 +10,8 @@
 #                    column). Returns 1 when it cannot be read or holds no table with the columns `what` and `keep until`
 #   dd_report | dd_init | dd_clean | dd_inventory
 #
-# Only dd_clean removes anything of the data, and only entries directly in DD_REAL/tmp that _dd_look lets go. In doubt
-# they stay.
+# Here only dd_clean removes anything of the data, and only entries directly in DD_REAL/tmp that _dd_look lets go. In
+# doubt they stay. Moving to the archive and back, which removes originals, is in data-archive.sh.
 # File names and index cells are other people's text: they are printed through dd_safe.
 
 _dd_lib=${BASH_SOURCE%/*}
@@ -98,7 +98,7 @@ dd_locate() {
   ! _dd_up "$a" _dd_repo >/dev/null || { _dd_no "it is inside a repository"; return 1; }
 }
 
-dd_rows() {
+dd_rows() { # [file, default DD_REAL/INDEX.md]
   LC_ALL=C awk '
     function trim(s) { gsub(/^[ \t`]+|[ \t`]+$/, "", s); return s }
     function cell(s) { s = trim(s); gsub(/\t/, " ", s); return s } # a tab would move the fields behind it
@@ -122,7 +122,7 @@ dd_rows() {
       name = trim(c[what]); sub(/\/+$/, "", name); sub(/^(\.\/+)+/, "", name); gsub(/\001/, "|", name)
       if (name != "") printf "%s\t%s\t%s\n", name, cell(c[until]), where ? cell(c[where]) : ""
     }
-    END { exit !(what && until) }' "$DD_REAL/INDEX.md" 2>/dev/null
+    END { exit !(what && until) }' "${1:-$DD_REAL/INDEX.md}" 2>/dev/null
 }
 
 # _dd_date <text>: YYYY-MM-DD and a day that exists.
@@ -151,6 +151,15 @@ _dd_look() {
   [ -z "$r" ] || return 1
   DD_KEEP='INDEX.md lists it'
   case $DD_NL$DD_ROWS in *"${DD_NL}tmp/${1##*/}"[$'\t/']*) return 0 ;; esac
+  _dd_held "$1" "$p" || return 1
+  [ -z "$DD_KEEP" ] || return 0
+  r=$(_dd_recent "$1") && [ -z "$r" ] # last: something may have come during the checks
+}
+
+# _dd_held <path> <the same, resolved and absolute>: what holds an entry where it is. Used by --clean, --archive and
+# --fetch. Sets DD_KEEP, empty when nothing does; returns 1 when the entry is gone meanwhile.
+_dd_held() {
+  local r f p=$2
   DD_KEEP='it cannot be read'
   r=$(find "$1" \( -name .git -o -name HEAD \) -print 2>/dev/null) || { _dd_there "$1"; return; } # HEAD: a bare one
   DD_KEEP='it holds a git repository'
@@ -171,7 +180,6 @@ _dd_look() {
       case $r in *' -> /'*) ;; *) return 0 ;; esac ;;
   esac
   DD_KEEP=
-  r=$(_dd_recent "$1") && [ -z "$r" ] # last: something may have come during the checks
 }
 
 # _dd_fold <text>: mount prints ? for a control character in a name; letter case does not matter on every system.
@@ -193,12 +201,16 @@ _dd_human() {
   awk -v k="$1" 'BEGIN { if (k < 1024) printf "%d K", k; else if (k < 1048576) printf "%.1f M", k / 1024; else printf "%.1f G", k / 1048576 }'
 }
 
-# _dd_free: DD_FREE and DD_SIZE, in KiB, of the drive of DD_REAL; 1 when df's answer cannot be read. The device and the
-# mount point may hold blanks, so the numbers are found by the `%` field behind them.
+# _dd_free [folder, default DD_REAL]: DD_FREE and DD_SIZE, in KiB, and DD_DEV (df's first column) of its drive; 1 when
+# df's answer cannot be read. The device and the mount point may hold blanks, so the numbers are found by the `%` field
+# behind them.
 _dd_free() {
   local out re=' ([0-9]+) +-?[0-9]+ +(-?[0-9]+) +[0-9]+% +/'
-  DD_FREE= DD_SIZE=
-  out=$(LC_ALL=C df -Pk "$DD_REAL" 2>/dev/null) && [[ $out =~ $re ]] || return 1
+  DD_FREE= DD_SIZE= DD_DEV=
+  out=$(LC_ALL=C df -Pk "${1:-$DD_REAL}" 2>/dev/null) && [[ $out =~ $re ]] || return 1
+  DD_DEV=${out%%"${BASH_REMATCH[0]}"*}
+  DD_DEV=${DD_DEV##*$'\n'}
+  DD_DEV=${DD_DEV%"${DD_DEV##*[! ]}"}
   DD_SIZE=${BASH_REMATCH[1]} DD_FREE=${BASH_REMATCH[2]}
   case $DD_FREE in -*) DD_FREE=0 ;; esac # BSD: less than nothing is left for others than root
   [ "$DD_SIZE" -gt 0 ]
@@ -266,7 +278,7 @@ dd_report() {
   _dd_section 'in INDEX.md, but missing' "$DD_NOENTRY"
   _dd_section 'past its date' "$DD_PAST"
   _dd_section 'date not readable, use YYYY-MM-DD or always' "$DD_UNREAD"
-  _dd_section 'in the archive' "$DD_ARCHIVED"
+  _dd_report_archived
   _dd_section 'marked as archived, but also here' "$DD_BOTH"
   _dd_section 'unfinished copies' "$DD_UNFINISHED"
   _dd_section "older than $DD_DAYS days in tmp/, cct-data --clean removes them" "$old"
@@ -274,6 +286,9 @@ dd_report() {
   [ -z "$old" ] || _dd_unchecked
   [ -n "$DD_NOROW$DD_NOENTRY$DD_PAST$DD_UNREAD$DD_ARCHIVED$DD_BOTH$DD_UNFINISHED$old$kept" ] || echo "nothing to note"
 }
+
+# bin/cct-data replaces this with the one of data-archive.sh, which looks into the archive; the session start must not.
+_dd_report_archived() { _dd_section 'in the archive' "$DD_ARCHIVED"; }
 
 # _dd_index <rows>: compares them with the folder. Sets DD_NOROW, DD_NOENTRY, DD_PAST, DD_UNREAD, DD_ARCHIVED (rows
 # marked archive: not looked for here), DD_BOTH (those that are here too) and DD_UNFINISHED (.part-*), one safe line per
@@ -307,7 +322,7 @@ EOF
   for e in "$DD_REAL"/*; do
     name=${e##*/}
     case $name in
-      INDEX.md|tmp) continue ;;
+      INDEX.md|tmp|.archiving) continue ;;
       .part-*) unfinished=$unfinished${name//[$'\n\r\t']/ }$nl; continue ;;
     esac
     case $nl$1 in *"$nl$name"$'\t'*) ;; *) norow=$norow${name//[$'\n\r\t']/ }$nl ;; esac
