@@ -15772,7 +15772,7 @@ lov_expect "a worktree whose directory is missing" yours "/wt-missing (w-missing
 lov_expect "a worktree with another worktree inside it" yours "/wt-outer ("
 lov_expect "a detached worktree" yours "/wt-detached ("
 lov_expect "the harness's new worktree is not listed" none "/agent-new ("
-lov_expect "the harness branch of a worktree that switched away" yours "  branch worktree-agent-busy:"
+lov_expect "the harness branch of a worktree that switched away: in the trunk, so nothing is lost" safe "  branch worktree-agent-busy:"
 lov_expect "a harness branch whose worktree is gone" safe "  branch worktree-agent-left:"
 lov_expect "an old untracked file" yours "old.txt"
 lov_expect "an old untracked file with a dash and a space" yours "-old file.txt"
@@ -15783,13 +15783,13 @@ expect "cct-clean: gh is asked for merged pull requests" yes "$(grep -q -- '^pr 
 expect "cct-clean: the list removes nothing" "yes yes" \
   "$(git -C "$LOV_R" show-ref -q --verify refs/heads/b-merge && echo yes || echo no) $([ -d "$LOV/wt/wt-done" ] && echo yes || echo no)"
 lov_run "$LOV/wt/wt-here/sub"
-lov_expect "the worktree that holds the current directory is not offered" none "/wt-here ("
+lov_expect "the finished worktree you are in: said, not offered" yours "/wt-here (w-here): finished, but you are in it: switch to main, or run cct-clean from another checkout"
 lov_expect "from there, another finished worktree still is" safe "/wt-done ("
 
 # The session line: local git only, so squash merges are not counted.
 lov_line "$LOV_R"
 expect "order-brief: the line counts branches in the trunk, finished worktrees and old untracked files" \
-  "rc=0 out=order: 7 branches already in main, 5 finished worktrees, 3 untracked files not changed for more than 7 days (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
+  "rc=0 out=order: 8 branches already in main, 5 finished worktrees, 3 untracked files not changed for more than 7 days (cct-clean shows them)" "rc=$LOV_RC out=$LOV_OUT"
 
 # gh failing and gh missing: what it could not check is yours, what git itself knows stays safe.
 : > "$LOV/gh.fail"; lov_run "$LOV_R"; rm "$LOV/gh.fail"
@@ -15806,7 +15806,7 @@ lov_expect "gh missing: a squash merge is yours" yours "  branch b-squash:"
 lov_run "$LOV_R" --do
 expect "cct-clean: --do exits 0 when everything it offered went" 0 "$LOV_RC"
 expect "cct-clean: --do leaves exactly the branches that are not safe" \
-  "agent-work b-more b-stacked b-unmerged cur main release w-changed w-gone w-ignored w-inner w-kept w-locked w-missing w-more w-new w-outer w-track w-untracked worktree-agent-busy worktree-agent-new " \
+  "agent-work b-more b-stacked b-unmerged cur main release w-changed w-gone w-ignored w-inner w-kept w-locked w-missing w-more w-new w-outer w-track w-untracked worktree-agent-new " \
   "$(lov_branches r)"
 LOV_LEFT=""; for t in "$LOV"/wt/*; do LOV_LEFT="$LOV_LEFT${t##*/} "; done
 expect "cct-clean: --do removes exactly the finished worktrees" \
@@ -15815,6 +15815,7 @@ expect "cct-clean: --do keeps the untracked and changed files and the stash" "ye
   "$([ -f "$LOV/wt/wt-untracked/note.txt" ] && echo yes) $(grep -q '^x$' "$LOV/wt/wt-changed/seed.txt" && echo yes) $([ -f "$LOV_R/old.txt" ] && echo yes) $(git -C "$LOV_R" stash list | wc -l | tr -d ' ')"
 expect "cct-clean: a shell-character name ran nothing" no "$([ -e "$LOV_R/PWNED" ] || [ -e "$LOV_R/9PWNED" ] && echo yes || echo no)"
 expect "cct-clean: --do names what it removed, with the full commit id" yes "$(printf '%s' "$LOV_OUT" | grep -qE '^deleted branch b-squash \(was [0-9a-f]{40}\)$' && echo yes || echo no)"
+lov_run "$LOV/wt/wt-new"; lov_expect "a new worktree you are in is no leftover" none "/wt-new ("
 lov_run "$LOV_R" --do
 expect "cct-clean: a second run right after --do finds nothing safe" "rc=0 removed=0" "rc=$LOV_RC removed=$(printf '%s\n' "$LOV_OUT" | grep -cE '^(removed|deleted|left:)')"
 

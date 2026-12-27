@@ -169,7 +169,7 @@ These refuse nothing.
 | session start and end | `cct-session` | Writes and removes the marker that the plugin-off guard looks for | nothing |
 | session start | `verify-hooks` | Reports registered hooks that are missing or broken | nothing |
 | session start | `backlog-brief` | Shows [one line](verification.md#the-session-line) about goal and backlog | nothing |
-| session start | `order-brief` | Shows [one line](verification.md#cct-clean-v760) when finished branches or worktrees are left over | nothing |
+| session start | `order-brief` | Shows [one line](verification.md#cct-clean-v760) when finished branches or worktrees, or old untracked files, are left over | nothing |
 | session start after a compaction | `now-brief` | Shows `## Now` from `PROJECT_STATE.md` again | nothing |
 | session start, Codex only | `codex-context` | Prints the project's instruction files, which Codex does not read | nothing |
 | session start | `retro-brief` (`cct-learning`) | Shows the last ten agent failures | nothing |
@@ -282,7 +282,7 @@ General variant, in bytes. The newest column is bold.
 | **harness-injected at session start** | 18,204 | 18,177 | 18,177 | **18,177** | always |
 | `PROJECT_CONTEXT.md` | 5,276 | 5,372 | 5,331 | **5,331** | Claude reads it at the start |
 | **at the end of bootstrap** | 23,480 | 23,549 | 23,508 | **23,508** | |
-| `AGENT_TEAM.md` | 20,436 | 20,218 | 20,477 | **20,466** | on demand |
+| `AGENT_TEAM.md` | 20,436 | 20,218 | 20,477 | **20,434** | on demand |
 | `VERIFICATION_PLAYBOOK.md` | 2,519 | 2,519 | 2,519 | **2,519** | on demand |
 | skills in `cct` (with all optional plugins) | 3 (9) | 4 (10) | 4 (10) | **4 (10)** | on demand |
 | agents in `cct` (with the language plugins) | 6 (10) | 6 (10) | 6 (10) | **6 (10)** | when started, in their own context |
@@ -296,7 +296,7 @@ The other variants at v7.6.0:
 
 What moved:
 
-- **v7.6.0:** only `AGENT_TEAM.md`: the docs answer and `cct-clean` came in, three explanations went out.
+- **v7.6.0:** only `AGENT_TEAM.md`: the docs answer and `cct-clean` came in, four explanations went out.
 - **v7.5.0:** `PROJECT_CONTEXT.md` is 41 bytes smaller; `AGENT_TEAM.md` grew with the backlog rules.
 - **v7.4.0:** `CLAUDE.md` names the Merge Protocol (-27); `PROJECT_CONTEXT.md` has a line for paths that always need the user (+96); one new skill, `merges`.
 - **v7.3.0:** nothing.

@@ -137,7 +137,7 @@ goal: Ship the pit stop planner | 12 open, 2 in progress, 1 waiting | next: B-12
 order: 2 branches already in main, 1 finished worktree (cct-clean shows them)
 ```
 
-**`cct-clean`** cleans up. Agents run it after a merge; you can ask for it any time.
+**`cct-clean`** cleans up. The main session runs it after a merge; you can ask for it any time.
 
 | Command | What happens |
 |---|---|

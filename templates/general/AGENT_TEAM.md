@@ -133,7 +133,7 @@ Use:
 - An item exists before its work starts; its state changes in the same turn as the work.
 - Done needs evidence: a merge, a test result or a live result.
 - Close only your session's items (exceptions: see Goal); for another session's item, send it the evidence.
-- The user reports a merge made on the website: check it, then finish the item yourself.
+- The user reports a merge made on the website: check it, finish the item, run `cct-clean --do`.
 - The place cannot be reached: work continues, merges by agents wait.
 
 **Pull requests:**
@@ -216,7 +216,7 @@ Context: the GitHub issue. Workflow: implement -> commit -> gate -> push -> crea
 
 ### Setup
 
-Prefer `isolation: worktree` in the agent's frontmatter (or on the Agent call) and let Claude Code create/attach the worktree — the PO does not run `git worktree add` by hand; a worktree the PO made is one the harness doesn't know it owns.
+Prefer `isolation: worktree` in the agent's frontmatter (or on the Agent call) and let Claude Code create/attach the worktree — the PO does not run `git worktree add` by hand.
 
 Fallback only (a developer agent creating its own):
 
@@ -260,8 +260,8 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
    change (T1 too).
 5. Squash-merge with `merge_pull_request` (GitHub MCP; `expectedHeadSha` = the gated commit)
    from the PR's checkout, all pushed; verify. Never `gh` or auto-merge.
-6. Remove the worktree, delete the local and remote branch, run `cct-clean --do`,
-   notify the PO.
+6. Delete the remote branch, notify the PO. When the coder has ended, the PO runs
+   `cct-clean --do` in the main checkout.
 ```
 
 ### Merge Ordering

@@ -114,7 +114,7 @@ _lo_how() {
 }
 
 lo_scan() {
-  local top=$1 fast=${3:-} trees refs path ref sha name how deep n=0 used="$LO_NL" paths="$LO_NL"
+  local top=$1 fast=${3:-} trees refs path ref sha name how deep here n=0 used="$LO_NL"
   LO_OUT=""; LO_NOPROC=""
   _lo_prs="$LO_NL$2$LO_NL"
   lo_trunk "$top"
@@ -135,8 +135,10 @@ lo_scan() {
 
   # Worktrees. The first one listed is the main checkout.
   while IFS=$LO_S read -r path ref sha; do
-    paths="$paths$path$LO_NL"; used="$used$ref$LO_NL"; n=$((n + 1))
-    [ "$n" -gt 1 ] && [ -n "$path" ] && ! [ "$path" -ef "$top" ] || continue
+    used="$used$ref$LO_NL"; n=$((n + 1)); here=""
+    [ -n "$path" ] || continue
+    ! [ "$path" -ef "$top" ] || here=1
+    [ "$n" -gt 1 ] || [ -n "$here" ] || continue
     name="(no branch)"; _lo_in=""; how=""
     if [ -n "$ref" ]; then
       name=${ref#refs/heads/}
@@ -149,6 +151,11 @@ lo_scan() {
       how=${_lo_pr:-$how}
     fi
     [ -z "$fast" ] || [ -n "$how" ] || continue
+    if [ -n "$here" ]; then   # a command cannot remove the folder it runs in
+      [ -z "$how" ] || [ -n "$fast" ] ||
+        _lo_add yours worktree "$name" "$path" "$sha" "" "finished, but you are in it: switch to $LO_TRUNK, or run cct-clean from another checkout"
+      continue
+    fi
     deep=$how; [ -z "$fast" ] || deep=""
     lo_tree_why "$path" "$ref" "$sha" "$deep"
     if [ -n "$LO_WHY" ]; then _lo_add yours worktree "$name" "$path" "$sha" "" "$LO_WHY"
@@ -165,13 +172,6 @@ lo_scan() {
     case $used in *"$LO_NL$ref$LO_NL"*) continue ;; esac
     case $LO_KEEP in *" $name "*) continue ;; esac
     _lo_how "$name" "$sha"
-    # The harness's own branch of a worktree that switched to another branch: its agent may still be at work.
-    case $name in
-      worktree-agent-*)
-        case $paths in *"/${name#worktree-}$LO_NL"*)
-          _lo_add yours branch "$name" "" "$sha" "" "its agent worktree still exists"; continue ;;
-        esac ;;
-    esac
     if [ -n "$_lo_pr" ]; then _lo_add safe branch "$name" "" "$sha" pr ""
     elif [ -z "$_lo_in" ]; then _lo_add yours branch "$name" "" "$sha" "" "commits not in the trunk"
     elif [ -n "$_lo_on" ]; then _lo_add yours branch "$name" "" "$sha" "" "already in $LO_TRUNK, still on origin"
