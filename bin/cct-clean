@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# cct plugin: list what is left over in the repository of the current directory (B-45, v7.6.0). On PATH via bin/.
+#   cct-clean        fetches with prune, asks gh for merged pull requests, lists. Changes only origin's tracking refs.
+#   cct-clean --do   removes the safe part (hooks/lib/leftovers.sh says what is safe). Everything is read again directly
+#                    before; a worktree is never removed with --force. The full commit id is printed, so
+#                    `git branch <name> <id>` brings a branch back.
+self="$0"; command -v readlink >/dev/null 2>&1 && self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+r=$(cd "$(dirname "$self")/.." && pwd)
+. "$r/hooks/lib/leftovers.sh" || exit 2
+
+do_it=""
+case "$#:${1:-}" in
+  0:) ;;
+  1:--do) do_it=1 ;;
+  *) echo "usage: cct-clean [--do]" >&2; exit 2 ;;
+esac
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "cct-clean: not inside a git work tree" >&2; exit 2; }
+if git -C "$top" config --get-all remote.origin.fetch | grep ':.' | grep -qv ':refs/remotes/'; then
+  echo "cct-clean: remote.origin.fetch writes outside refs/remotes/ (a mirror clone): not supported, nothing was changed" >&2
+  exit 2
+fi
+
+timed() { # <seconds> <command...>: without a `timeout` program the command just runs
+  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
+}
+
+prs="" notes=""
+note() { notes="${notes}note: $1$LO_NL"; }
+if git -C "$top" config remote.origin.url >/dev/null; then   # not `remote get-url`: it also reads an old .git/remotes file
+  GIT_TERMINAL_PROMPT=0 timed 60 git -C "$top" fetch -q --prune --no-tags --no-prune-tags --no-recurse-submodules --no-auto-gc \
+    origin >/dev/null 2>&1 </dev/null ||
+    note "could not fetch from origin: a deleted remote branch may still look present"
+  if ! command -v gh >/dev/null 2>&1; then
+    note "could not ask GitHub (no gh): squash and rebase merges show as unmerged, merged worktrees still on origin are not listed"
+  elif ! prs=$(cd "$top" && GH_PROMPT_DISABLED=1 timed 60 gh pr list --state merged --limit 1000 \
+        --json headRefName,headRefOid,baseRefName --jq '.[] | [.headRefName, .headRefOid, .baseRefName] | @tsv' 2>/dev/null </dev/null); then
+    prs=""
+    note "could not ask GitHub (gh failed): squash and rebase merges show as unmerged, merged worktrees still on origin are not listed"
+  fi
+else
+  note "no origin: nothing fetched, no pull requests asked"
+fi
+
+lo_scan "$top" "$prs"
+[ -n "$LO_TRUNK" ] || note "cannot tell which branch is the trunk: no branch counts as merged into it"
+[ -z "$LO_NOPROC" ] || note "could not check whether a program is running in a worktree"
+
+failed=0 safe="" yours=""
+left() { echo "left: $what: $1"; failed=1; }
+landed() { # the last commit is still in the trunk, or its pull request is merged
+  [ "$how" = pr ] || git -C "$top" merge-base --is-ancestor "$sha" "$LO_REF" 2>/dev/null ||
+    { left "its commit is no longer in $LO_TRUNK"; false; }
+}
+label() { if [ "$kind" = branch ]; then what="branch $name"; else what="worktree $path ($name)"; fi; }
+
+while IFS=$LO_S read -r group kind name path sha how why; do
+  [ -n "$group" ] || continue
+  label
+  if [ "$group" = safe ]; then
+    if [ "$how" = pr ]; then why="its pull request is merged"; else why="already in $LO_TRUNK"; fi
+    safe="$safe  $what: $why$LO_NL"
+    continue
+  fi
+  if [ "$why" = "commits not in the trunk" ] && [ -n "$LO_REF" ]; then
+    count=$(git -C "$top" rev-list --count "$sha" --not "$LO_REF" 2>/dev/null) && why="$count commit(s) not in $LO_TRUNK"
+  fi
+  yours="$yours  $what: $why$LO_NL"
+done <<<"$LO_OUT"
+stashes=$(git -C "$top" stash list --format='  stash %gd: %gs' 2>/dev/null)
+yours="$yours$stashes${stashes:+$LO_NL}"
+old=$(lo_old_untracked "$top")
+if [ -n "$old" ]; then
+  count=$(($(printf '%s\n' "$old" | wc -l)))
+  yours="$yours  $count untracked files not changed for more than 7 days:$LO_NL$(head -10 <<<"$old" | sed 's/^/    /')$LO_NL"
+  [ "$count" -le 10 ] || yours="$yours    and $((count - 10)) more$LO_NL"
+fi
+
+printf '%s' "$notes"
+if [ -z "$do_it" ]; then
+  [ -z "$safe" ] || printf 'Safe to remove (cct-clean --do):\n%s' "$safe"
+else
+  while IFS=$LO_S read -r group kind name path sha how _; do
+    [ "$group" = safe ] || continue
+    label
+    if [ "$kind" = worktree ]; then
+      landed || continue
+      lo_tree_why "$path" "refs/heads/$name" "$sha" deep
+      [ -z "$LO_WHY" ] || { left "$LO_WHY"; continue; }
+      if ! err=$(git -C "$top" -c status.showUntrackedFiles=normal worktree remove -- "$path" 2>&1); then
+        err=${err%%$LO_NL*}
+        # git can fail half-way: the worktree is no longer registered, its folder is still there.
+        [ ! -d "$path" ] || git -C "$top" worktree list --porcelain | grep -qxF "worktree $path" || err="$err; its folder stays behind"
+        left "$err"; continue
+      fi
+      echo "removed worktree $path"
+      kind=branch; label
+    fi
+    [ "$(git -C "$top" rev-parse -q --verify "refs/heads/$name")" = "$sha" ] || { left "it changed meanwhile"; continue; }
+    landed || continue
+    err=$(git -C "$top" branch -q -D -- "$name" 2>&1) || { left "${err%%$LO_NL*}"; continue; }
+    echo "deleted branch $name (was $sha)"
+  done <<<"$LO_OUT"
+fi
+[ -z "$yours" ] || printf 'Yours to decide:\n%s' "$yours"
+[ -n "$safe$yours" ] || echo "Nothing left over."
+exit "$failed"
