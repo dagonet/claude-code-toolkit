@@ -1,6 +1,6 @@
 # An archive for data: design (B-55, v7.8.0)
 
-Status: waits for the user's approval. Extends the [data design](2026-12-27-data-design.md) of v7.7.0.
+Status: approved by the user on 2026-12-27. Extends the [data design](2026-12-27-data-design.md) of v7.7.0.
 
 **Why.** A project that analyses a lot fills the drive. It happened in one project, and the data had to go to another place by hand. With v7.7.0 only the whole data folder can lie elsewhere. Moved parts show as "missing", nothing warns when the drive gets full, and a drive that is not connected reads as "no data folder".
 
@@ -65,5 +65,5 @@ flowchart LR
 - One real entry has gone to the NAS and back, on the PC and on the server if both reach it, with equal checksums.
 - With the NAS disconnected, nothing is moved and nothing is called missing.
 
-## Open question
-- Can both machines reach the NAS, and under which path? The design works either way; the answer decides where it is tested.
+## Answered by the user
+- The NAS has mirrored disks. The PC and the server should both reach it; the paths are set when it is tried.
