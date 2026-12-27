@@ -5950,7 +5950,6 @@ C91_CAPS='
 4 docs/getting-started.md
 6 docs/plugin-migration-windows.md
 1 docs/setup.md
-60 docs/template-sync.md
 11 docs/templates.md
 20 docs/verification.md
 6 mcp-servers/HOWTO.md

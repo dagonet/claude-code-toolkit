@@ -173,7 +173,7 @@ The setup script generates `.claude/template-manifest.json` in each target proje
 - **`placeholders`**: the concrete values used during setup (for reverse-mapping by `/cct-helpers:contribute-upstream`, if `cct-helpers` is installed)
 - **`files`**: one entry per tracked path — `{"ownership": "template", "hash": "sha256:<hex>"}` for files the template owns (the hash is of the rendered content the server wrote, so a later diff is measurable), `{"ownership": "once"}` for files seeded once and then yours; files the ownership table does not name are yours and have no entry
 
-The full field reference, key order and the historical v2 shape are in [`template-sync.md`](template-sync.md#manifest-v3--v4-claudetemplate-manifestjson).
+All fields are in [`template-sync.md`](template-sync.md#the-manifest).
 
 The manifest is consumed by the **template-sync-tools** MCP server, which powers the `/cct:sync-template` and (if `cct-helpers` is installed) `/cct-helpers:contribute-upstream` skills. See [`template-sync.md`](template-sync.md) for the full workflow.
 
