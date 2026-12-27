@@ -246,7 +246,7 @@ _dda_edit() {
   local mode=$1 f=$2 new=$3/index.new eol=0 before=$DDA_WORK/index.before want=$DDA_WORK/index.want
   [ -f "$f" ] && [ ! -L "$f" ] && [ -w "$f" ] || return 1
   [ -n "$(tail -c 1 "$f")" ] || eol=1
-  cp -- "$f" "$before" && cp -p -- "$f" "$new" || return 1
+  cp -- "$f" "$before" && { cp -p -- "$f" "$new" 2>/dev/null || cp -- "$f" "$new"; } || return 1 # -p: its rights
   DDA_EOL=$eol _dda_awk "$mode" "$before" >"$new" && [ -s "$new" ] || return 1
   # what the rows must be afterwards
   { dd_rows "$before" >"$DDA_WORK/rows.old" && dd_rows "$new" >"$DDA_WORK/rows.new"; } || return 1
@@ -276,7 +276,7 @@ _dda_begin() {
   if stat -c %Y / >/dev/null 2>&1; then DDA_STAT=-c DDA_SIZE='%s %y' DDA_STATUS='%f %z' DDA_PATH=%n
   else DDA_STAT=-f DDA_SIZE='%z %Fm' DDA_STATUS='%p %Fc' DDA_PATH=%N; fi
   printf x >"$DDA_WORK/u"
-  DDA_CPU=
+  DDA_P=p DDA_CPU=
   ! cp -pu -- "$DDA_WORK/u" "$DDA_WORK/u2" 2>/dev/null || DDA_CPU=u # a second run goes on where the first broke off
 }
 
@@ -284,7 +284,7 @@ _dda_end() {
   local d
   for d in "$DDA_ALOCK" "$DDA_LOCK"; do
     [ -n "$d" ] && _dda_mine "$d" || continue
-    rm -f -- "$d/child" "$d/index.new" "$d/holder"
+    rm -f -- "$d/child" "$d/index.new" "$d/probe" "$d/holder"
     rmdir -- "$d" 2>/dev/null
   done
   [ -z "$DDA_WORK" ] || rm -rf -- "$DDA_WORK"
@@ -436,13 +436,23 @@ _dda_same() {
   cmp -s "$DDA_WORK/a.sums" "$DDA_WORK/b.sums" && cmp -s "$DDA_WORK/a.dirs" "$DDA_WORK/b.dirs" && _dda_compared "$2"
 }
 
+# _dda_probe <lock folder of the target>: a network drive may refuse times or rights, and then cp -p fails for every file.
+_dda_probe() {
+  local u=$DDA_WORK/u
+  touch -t 200001010000 "$u" && chmod 640 "$u" || return 1
+  DDA_P=p
+  ! cp -p -- "$u" "$1/probe" 2>/dev/null || return 0
+  DDA_P=
+  echo "times and rights are not kept there: the target refuses them"
+}
+
 # _dda_again <from> <to>: copies once more what is missing or differs. Folders without -p: see the reach check before.
 _dda_again() {
   local f
-  if [ ! -d "$1" ]; then _dda_cp -pf -- "$1" "$2"; return; fi
+  if [ ! -d "$1" ]; then _dda_cp -f$DDA_P -- "$1" "$2"; return; fi
   while IFS= read -r -d '' f; do
     if [ -d "$1/$f" ]; then [ -d "$2/$f" ] || mkdir -- "$2/$f" || return 1
-    else cmp -s -- "$1/$f" "$2/$f" || _dda_cp -pf -- "$1/$f" "$2/$f" || return 1; fi
+    else cmp -s -- "$1/$f" "$2/$f" || _dda_cp -f$DDA_P -- "$1/$f" "$2/$f" || return 1; fi
   done < <(CDPATH='' cd -P -- "$1" && find . -print0)
 }
 
@@ -456,9 +466,9 @@ _dda_copy() {
   fi
   if [ $kind = d ]; then
     [ -d "$part" ] || mkdir -- "$part" || { _dda_no "the copy cannot be started"; return 1; }
-    _dda_cp -Rp$DDA_CPU -- "$from/." "$part/"
+    _dda_cp -Rf$DDA_P$DDA_CPU -- "$from/." "$part/"
   else
-    _dda_cp -p$DDA_CPU -- "$from" "$part"
+    _dda_cp -f$DDA_P$DDA_CPU -- "$from" "$part"
   fi || { _dda_no "the copy failed; the original is untouched"; return 1; }
   _dda_flush || { _dda_no "sync failed; the original is untouched"; return 1; }
   echo comparing
@@ -546,6 +556,7 @@ _dda_move() {
     { _dda_no "the archive's INDEX.md cannot be written, or has no table with the column machine: $(dd_safe "$DDA_T")"; return 1; }
   _dda_room "$DDA_SRC" "$DDA_PART" "${DDA_FINAL%/*}" || return 1
   _dda_note "$DDA_SRC" "$DDA_WORK/note" || { _dda_no "it cannot be read"; return 1; }
+  if [ $DDA_OP = add ]; then _dda_probe "$DDA_ALOCK"; else _dda_probe "$DDA_LOCK"; fi || { _dda_no "no scratch file"; return 1; }
   DDA_SAY="the original is untouched; what was copied stays in $(dd_safe "$DDA_PART")"
   printf 'copying %s\n' "$(_dd_human "$DDA_KB")"
   _dda_copy "$DDA_SRC" "$DDA_PART" || return 1

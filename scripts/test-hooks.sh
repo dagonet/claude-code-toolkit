@@ -16429,6 +16429,22 @@ arc_there; arc_break mv "case \" \$* \" in *.part-set*) : > \"\$fired\"; mkdir '
 expect "data: break: fetch: the name appears here just before the rename: nothing in it changes, the archive's copy stays" "1 fired yes mine 1 yes" \
   "$DA_RC $(arc_fired) $(arc_eq set "$ARW/set" && echo yes) $(cat "$DA_D/set/f") $(find "$DA_D/set" -type f | grep -c '') $(da_there "$DA_D/.part-set")"
 
+# A target that refuses times or rights: cp -p writes the data, then says no. cp -u alone would trust a newer half file.
+arc_norights() { # <text of the target's path>
+  arc_break cp "case \"\$1\" in -*p*) for a; do d=\$a; done; case \$d in *'$1'*) : > \"\$fired\"; o=\$(printf %s \"\$1\" | tr -d p); shift; [ \"\$o\" != - ] || o=-f; \"\$real\" \"\$o\" \"\$@\"; echo 'cp: preserving times: Operation not permitted' >&2; exit 1 ;; esac ;; esac; exec \"\$real\" \"\$@\""
+}
+arc_reset; ar --archive one; touch -t 200101010000 "$DA_D/set/a"; arc_norights "$NAS"; ar --archive set
+expect "data: rights refused: archived all the same, said before the copying, also with an index there" "0 fired safe no yes no" \
+  "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(case $DA_OUT in *'not kept there'*copying*) echo yes ;; esac) $(da_has 'not permitted')"
+arc_break cp 'case " $* " in *.part-set*) : > "$fired"; for a; do d=$a; done; mkdir -p "$d"; printf aa > "${d%/}/a"; exit 1 ;; esac; exec "$real" "$@"'
+ar --fetch set; arc_norights "$DA_D"; ar --fetch set
+expect "data: rights refused: fetch: the data folder may lie on such a drive too; a half file of an earlier run is found" "0 fired safe yes no yes" \
+  "$DA_RC $(arc_fired) $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set") $(da_has 'not kept there')"
+arc_mend; ar --archive set
+expect "data: rights kept: nothing is said" "0 no" "$DA_RC $(da_has 'not kept there')"
+arc_reset; touch -t 200101010000 "$DA_D/one"; ar --archive one
+expect "data: rights kept: a copy has the time of its original" yes "$([ "$ARW/one" -ot "$AR/ref/one" ] && echo yes)"
+
 # two real drives, no stand-in: /dev/shm and a disk
 ar_dev() { LC_ALL=C df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $1 }'; }
 ar_two=
