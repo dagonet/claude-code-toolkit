@@ -5951,7 +5951,6 @@ C91_CAPS='
 6 docs/plugin-migration-windows.md
 1 docs/setup.md
 11 docs/templates.md
-20 docs/verification.md
 6 mcp-servers/HOWTO.md
 4 plugins/cct-jev/skills/jev/SKILL.md
 2 plugins/dotnet-tools/agents/dotnet-coder.md

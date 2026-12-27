@@ -146,7 +146,7 @@ One row per hook. The comment at the top of each script has the details; the scr
 
 Further notes:
 
-- **What counts as a merge or a push** is in the [table of commands](verification.md#verifying-the-toolkit-repo-itself) and at the top of `gate-before-merge.sh`.
+- **What counts as a merge or a push** is in the [table of commands](verification.md#merge-and-pull-on-a-protected-branch) and at the top of `gate-before-merge.sh`.
 - **What each refusal of a pull request means** is under [Refusals of the item check](verification.md#refusals-of-the-item-check) and [Merge consent](verification.md#merge-consent-v740).
 - **What the main session may edit:** `docs/plans/`, `PROJECT_STATE.md`, `PROJECT_CONTEXT.md`, `AGENT_TEAM.md`, `.claude/`, `CLAUDE.local.md`, anything outside the repository, and the paths in `**PO write surface**`.
 - `deny-claude-md-writes` covers the editing tools only. A shell command can still write the file; the next sync undoes it.
