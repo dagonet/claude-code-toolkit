@@ -129,7 +129,7 @@ One row per hook. The comment at the top of each script has the details; the scr
 | shell; MCP tools that write files on GitHub | `no-push-main` | Protects `main`, `master` or the branches in `**Protected branches**` | a push or write to them, also when the branch cannot be told |
 | `Read`, Bash | `deny-secret-reads` | Protects secret files | reading `.env` and `.env.*`; examples such as `.env.example` pass |
 | shell; MCP merge tools | `gate-before-merge` | Asks for a passed `**Gate**` on this commit or the same content. A pass holds 60 minutes, or a day when content and tools are unchanged | a merge without it, and every merge started on a protected branch. Without a `**Gate**` line it does nothing |
-| shell; `mcp__MCP_DOCKER__create_pull_request`; any server's `merge_pull_request` and the auto-merge tools | `backlog-item-check` | Ties a pull request to a backlog item; for a merge also asks for the user's consent, a review and the newest trunk | a pull request without an item; a merge that lacks one of them; every merge through `gh` |
+| shell; `mcp__MCP_DOCKER__create_pull_request`; any server's `merge_pull_request` and the auto-merge tools | `backlog-item-check` | Asks for a backlog item, and for a changed document or a reason; for a merge also for the user's consent, a review and the newest trunk | a pull request without an item or a docs answer; a merge that lacks one of them; every merge through `gh` |
 | shell | `pre-commit-test` | Runs `**Test**` before a commit | a commit with red tests, or over the time limit (540 s, `**Test timeout**`) |
 | Bash | `deny-hang-shapes` | Prevents commands that stall a session | a heredoc into a file, a polling loop, a leading `cd` before two or more commands |
 | editing tools, Bash | `enforce-delegation` | Keeps the main session planning; agents pass | code edits, builds and test runs by the main session |
@@ -169,6 +169,7 @@ These refuse nothing.
 | session start and end | `cct-session` | Writes and removes the marker that the plugin-off guard looks for | nothing |
 | session start | `verify-hooks` | Reports registered hooks that are missing or broken | nothing |
 | session start | `backlog-brief` | Shows [one line](verification.md#the-session-line) about goal and backlog | nothing |
+| session start | `order-brief` | Shows [one line](verification.md#cct-clean-v760) when finished branches or worktrees are left over | nothing |
 | session start after a compaction | `now-brief` | Shows `## Now` from `PROJECT_STATE.md` again | nothing |
 | session start, Codex only | `codex-context` | Prints the project's instruction files, which Codex does not read | nothing |
 | session start | `retro-brief` (`cct-learning`) | Shows the last ten agent failures | nothing |
@@ -271,22 +272,22 @@ Every byte that loads into each session costs room for the work. So the always-l
 
 General variant, in bytes. The newest column is bold.
 
-| | v7.2.1 | v7.3.0 | v7.4.0 | **v7.5.0** | Loaded |
+| | v7.3.0 | v7.4.0 | v7.5.0 | **v7.6.0** | Loaded |
 |---|---:|---:|---:|---:|---|
-| `CLAUDE.md` | 6,085 | 6,085 | 6,058 | **6,058** | every session |
+| `CLAUDE.md` | 6,085 | 6,058 | 6,058 | **6,058** | every session |
 | user-level `CLAUDE.md` | 7,852 | 7,852 | 7,852 | **7,852** | every session |
 | report style `pm-report` | 2,681 | 2,681 | 2,681 | **2,681** | every session, when selected |
 | `.claude/rules/project.md` | 742 | 742 | 742 | **742** | every session |
 | `.claude/project-instructions.md`, as shipped | 844 | 844 | 844 | **844** | every session |
-| **harness-injected at session start** | 18,204 | 18,204 | 18,177 | **18,177** | always |
-| `PROJECT_CONTEXT.md` | 5,276 | 5,276 | 5,372 | **5,331** | Claude reads it at the start |
-| **at the end of bootstrap** | 23,480 | 23,480 | 23,549 | **23,508** | |
-| `AGENT_TEAM.md` | 20,436 | 20,436 | 20,218 | **20,477** | on demand |
+| **harness-injected at session start** | 18,204 | 18,177 | 18,177 | **18,177** | always |
+| `PROJECT_CONTEXT.md` | 5,276 | 5,372 | 5,331 | **5,331** | Claude reads it at the start |
+| **at the end of bootstrap** | 23,480 | 23,549 | 23,508 | **23,508** | |
+| `AGENT_TEAM.md` | 20,436 | 20,218 | 20,477 | **20,466** | on demand |
 | `VERIFICATION_PLAYBOOK.md` | 2,519 | 2,519 | 2,519 | **2,519** | on demand |
-| skills in `cct` (with all optional plugins) | 3 (9) | 3 (9) | 4 (10) | **4 (10)** | on demand |
+| skills in `cct` (with all optional plugins) | 3 (9) | 4 (10) | 4 (10) | **4 (10)** | on demand |
 | agents in `cct` (with the language plugins) | 6 (10) | 6 (10) | 6 (10) | **6 (10)** | when started, in their own context |
 
-The other variants at v7.5.0:
+The other variants at v7.6.0:
 
 | | dotnet | dotnet-maui | java | python | rust-tauri |
 |---|---:|---:|---:|---:|---:|
@@ -295,9 +296,10 @@ The other variants at v7.5.0:
 
 What moved:
 
+- **v7.6.0:** only `AGENT_TEAM.md`: the docs answer and `cct-clean` came in, three explanations went out.
 - **v7.5.0:** `PROJECT_CONTEXT.md` is 41 bytes smaller; `AGENT_TEAM.md` grew with the backlog rules.
 - **v7.4.0:** `CLAUDE.md` names the Merge Protocol (-27); `PROJECT_CONTEXT.md` has a line for paths that always need the user (+96); one new skill, `merges`.
-- **v7.3.0, v7.2.1:** nothing.
+- **v7.3.0:** nothing.
 
 ### How it is measured
 
@@ -322,7 +324,7 @@ Codex does not read `CLAUDE.md` and has no report style, so it loads other files
 
 | Path | What is there |
 |---|---|
-| `agents/`, `skills/`, `hooks/`, `output-styles/`, `bin/` | the plugin `cct`; `bin/cct-gate` runs a project's gate |
+| `agents/`, `skills/`, `hooks/`, `output-styles/`, `bin/` | the plugin `cct`; `bin/cct-gate` runs a project's gate, `bin/cct-clean` removes finished branches and worktrees |
 | `.claude-plugin/` | the plugin's name and version, and the list of all plugins |
 | `plugins/` | the optional plugins |
 | `templates/<variant>/` | the six variants; `templates/ownership.json` says who owns which file |

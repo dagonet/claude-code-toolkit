@@ -131,6 +131,26 @@ A title without a priority is never shown: anybody can open an issue. On GitHub 
 | `open-brain project "x": no unfinished items` | nothing open, or the wrong name | check `**Backlog project**`, letter case too |
 | nothing | not a synced project, no `Task source`, or the place cannot be read (on GitHub also an ssh host alias as `origin`) | `gh auth status`, or `brain task list` |
 
+### `cct-clean` (v7.6.0)
+
+Without an option it lists and removes nothing. With `--do` it checks each finished item once more and removes it. A deleted branch is printed with its full id: `git branch <name> <id>` brings it back.
+
+| Under "Yours to decide" | Means | Do this |
+|---|---|---|
+| `3 commit(s) not in main` | work that is not merged | merge it, or delete the branch yourself |
+| `already in main, still on origin` | merged, or a long-lived branch such as `develop` | delete it on GitHub if it is finished |
+| `changed or untracked files` | work that is not committed | commit it, or remove it yourself |
+| `ignored files: .env` | files Git does not know. Caches and build output do not count | save what you need, then remove the worktree yourself |
+| `another repository or worktree is inside it` | also a submodule | look into it |
+| `files marked skip-worktree or assume-unchanged` | Git hides changes in them | look at them |
+| `a program is running in it` | a terminal or a session is open there | close it |
+| `locked` | an agent is at work, or somebody locked it | wait, or `git worktree unlock` |
+| `its folder is missing` | deleted by hand, or a disk is not mounted | mount it, or `git worktree prune` |
+
+- **Squash and rebase merges** are found through `gh`. Without it they show as not merged.
+- **A mirror clone** is refused: a fetch there would overwrite local branches.
+- **The line at session start** only counts and asks no network, so `cct-clean` may list something it counted as finished.
+
 ### Refusals of the item check
 
 The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merge check](#merge-consent-v740) first.
@@ -142,6 +162,7 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 | closes no open issue of this repository (merge) | GitHub | put `Closes #12` with an open issue in the body, or `Item: none` |
 | would close issue #12, the goal (merge) | GitHub | take its closing keyword or link out, name the issue the work belongs to |
 | cannot read issue #12, which this merge closes (merge) | GitHub | `gh auth status`, retry, or merge yourself |
+| changes no document | any | update the document it affects, or add a line `Docs: none, <reason>` of two words or more to the text |
 | moves no backlog item | file | move the item into `### Done` in this pull request, or commit `Item: none` |
 | has no `## Backlog` with the subsections | file | add the three headings, commit `Item: none` |
 | no commit names its open-brain item | open-brain | add the trailer `Item: <id>`, or `Item: none` |
@@ -151,7 +172,7 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 | is the goal | open-brain | name the item the work belongs to |
 | cannot read the backlog, so a merge waits | open-brain | check `brain task list`, retry, or merge yourself |
 | no base branch, or does not exist locally | file, open-brain | `git remote set-head origin -a`, or `git fetch` |
-| checkout is on another branch, or push first | file, open-brain | run from the pushed branch of the pull request |
+| checkout is on another branch, or push first | any; on GitHub only without a `Docs: none` line | run from the pushed branch of the pull request |
 | cannot read the diff, commits or trailers | file, open-brain | run from the pull request's own checkout |
 | `gh pr` must be one plain command, or `--body-file` | any | run `gh pr create --body-file F` alone |
 | the title holds a flag-shaped word | any | reword: no word starting with `-` |
