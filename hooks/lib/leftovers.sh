@@ -45,7 +45,7 @@ lo_tree_why() {
   [ -d "$1" ] || { LO_WHY="its folder is missing; a disk may not be mounted"; return; }
   state=$(git -C "$1" rev-parse --absolute-git-dir HEAD --symbolic-full-name HEAD 2>/dev/null) || return
   if [ -e "${state%%$LO_NL*}/locked" ]; then
-    LO_WHY="locked: $(cat "${state%%$LO_NL*}/locked")"; LO_WHY=${LO_WHY%: }; return
+    LO_WHY="locked: $(head -n 1 "${state%%$LO_NL*}/locked")"; LO_WHY=${LO_WHY%: }; return
   fi
   [ "${state#*$LO_NL}" = "$3$LO_NL${2:-HEAD}" ] || { LO_WHY="its branch or last commit changed meanwhile"; return; }
   if [ -n "${4:-}" ]; then
@@ -60,7 +60,7 @@ lo_tree_why() {
     fi
     # Not readlink: the uutils one stops at the first process of another user.
     out=$(ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -n 's|^.*/cwd -> ||p')
-    [ -n "$out" ] || LO_NOPROC=1
+    [[ -n $out && $OSTYPE == linux* ]] || LO_NOPROC=1   # Git Bash shows only its own programs there
     case "$LO_NL$out$LO_NL" in
       *"$LO_NL$real$LO_NL"* | *"$LO_NL$real/"*) LO_WHY="a program is running in it"; return ;;
     esac
@@ -77,8 +77,10 @@ lo_tree_why() {
     esac
     case /$line in
       */node_modules/ | */__pycache__/ | */.pytest_cache/ | */.ruff_cache/ | */.mypy_cache/ | */.venv/ | */venv/) continue ;;
-      */obj/ | */target/ | */dist/ | */build/ | */.next/ | */.gradle/ | */.coverage | *.pyc | *.tsbuildinfo) continue ;;
-      */bin/) [ ! -d "$1/${line%bin/}obj" ] || continue ;;
+      */.next/ | */.gradle/ | */.coverage | *.pyc | *.tsbuildinfo) continue ;;
+      # Build output only when the folder itself is ignored: git also reports one that merely holds nothing but ignored files.
+      */obj/ | */target/ | */dist/ | */build/) ! git -C "$1" check-ignore -q -- "$line" || continue ;;
+      */bin/) [ ! -d "$1/${line%bin/}obj" ] || ! git -C "$1" check-ignore -q -- "$line" || continue ;;
     esac
     n=$((n + 1))
     [ "$n" -gt 3 ] || names="$names${names:+, }$line"

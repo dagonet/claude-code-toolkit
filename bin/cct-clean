@@ -26,16 +26,16 @@ timed() { # <seconds> <command...>: without a `timeout` program the command just
 
 prs="" notes=""
 note() { notes="${notes}note: $1$LO_NL"; }
-if git -C "$top" remote get-url origin >/dev/null 2>&1; then
+if git -C "$top" config remote.origin.url >/dev/null; then   # not `remote get-url`: it also reads an old .git/remotes file
   GIT_TERMINAL_PROMPT=0 timed 60 git -C "$top" fetch -q --prune --no-tags --no-prune-tags --no-recurse-submodules --no-auto-gc \
     origin >/dev/null 2>&1 </dev/null ||
     note "could not fetch from origin: a deleted remote branch may still look present"
   if ! command -v gh >/dev/null 2>&1; then
-    note "could not ask GitHub (no gh): squash and rebase merges show as unmerged"
+    note "could not ask GitHub (no gh): squash and rebase merges show as unmerged, merged worktrees still on origin are not listed"
   elif ! prs=$(cd "$top" && GH_PROMPT_DISABLED=1 timed 60 gh pr list --state merged --limit 1000 \
         --json headRefName,headRefOid,baseRefName --jq '.[] | [.headRefName, .headRefOid, .baseRefName] | @tsv' 2>/dev/null </dev/null); then
     prs=""
-    note "could not ask GitHub (gh failed): squash and rebase merges show as unmerged"
+    note "could not ask GitHub (gh failed): squash and rebase merges show as unmerged, merged worktrees still on origin are not listed"
   fi
 else
   note "no origin: nothing fetched, no pull requests asked"

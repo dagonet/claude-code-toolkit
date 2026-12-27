@@ -15803,6 +15803,7 @@ lov_race ign "an ignored file" yours "ignored files: a.log" 'echo x > a.log'
 lov_race many "five ignored files, three named" yours "ignored files: a.log, b.log, c.log and 2 more" 'touch a.log b.log c.log d.log e.log'
 lov_race inbuild "an ignored file in a tracked build folder" yours "ignored files: src/build/a.log" 'echo x > src/build/a.log'
 lov_race bin "bin without obj beside it" yours "ignored files: bin/" 'mkdir bin && echo x > bin/tool'
+lov_race dist "an untracked folder that is only named like build output" yours "ignored files: dist/" 'mkdir dist && echo x > dist/a.log'
 lov_race skipwt "an edit hidden by skip-worktree" yours "files marked skip-worktree or assume-unchanged" 'git update-index --skip-worktree seed.txt && echo mine >> seed.txt'
 lov_race assume "an edit hidden by assume-unchanged" yours "files marked skip-worktree or assume-unchanged" 'git update-index --assume-unchanged seed.txt && echo mine >> seed.txt'
 lov_race clone "a repository in an ignored cache folder" yours "another repository or worktree is inside it: build/dep" 'git init -q build/dep'
@@ -15810,6 +15811,9 @@ lov_race inner "a worktree in an ignored cache folder" yours "another repository
 lov_race commit "a new commit" yours "1 commit(s) not in main" 'git commit -q --allow-empty -m late'
 lov_race switch "another branch" none "" 'git checkout -q -b other'
 lov_race lock "a lock" yours "locked: mine" 'git worktree lock --reason mine .'
+lov_race lock2 "a lock with a reason of two lines" yours "locked: first" "git worktree lock --reason 'first
+second' ."
+expect "cct-clean: a reason of two lines makes one entry" 0 "$(printf '%s\n' "$LOV_OUT" | grep -c 'worktree  ()')"
 lov_race back "the trunk loses the commit" safe "" 'git update-ref refs/remotes/origin/main main'   # the next fetch brings it back
 if [ -n "$(readlink /proc/self/cwd 2>/dev/null)" ]; then
   lov_race prog "a program runs in it" yours "a program is running in it" "mkdir node_modules && cd node_modules && { sleep 300 >/dev/null 2>&1 & echo \$! > '$LOV/pid'; }"
@@ -15822,6 +15826,8 @@ lov_repo np; lov_done np np
 LOV_OUT=$(cd "$LOV/np" && PATH="$LOV/noproc:$LOV/bin:$PATH" bash "$ROOT/bin/cct-clean" 2>&1)
 expect "cct-clean: running programs cannot be read: said once" 1 "$(printf '%s\n' "$LOV_OUT" | grep -c '^note: could not check whether a program is running')"
 lov_expect "running programs cannot be read: still offered" safe "/wt-np ("
+LOV_OUT=$(cd "$LOV/np" && OSTYPE=msys PATH="$LOV/bin:$PATH" bash "$ROOT/bin/cct-clean" 2>&1)
+expect "cct-clean: elsewhere than on Linux the programs seen are not all: said" 1 "$(printf '%s\n' "$LOV_OUT" | grep -c '^note: could not check whether a program is running')"
 
 lov_repo tip; c=$(lov_branch tip b); lov_merge tip "$c"
 lov_do_race tip "$LOV/tip" 'git update-ref refs/remotes/origin/main main'
@@ -15847,6 +15853,11 @@ git -C "$LOV/mir" worktree add -q -b mine "$LOV/wt/wt-mir" main >/dev/null 2>&1;
 lov_run "$LOV/wt/wt-mir"
 expect "cct-clean: a mirror clone: rc 2, one sentence, the branches stay" "rc=2 lines=1 main mine open " \
   "rc=$LOV_RC lines=$(printf '%s\n' "$LOV_OUT" | grep -c 'outside refs/remotes/') $(lov_branches mir)"
+lov_repo oldr; lov_branch oldr open >/dev/null; mkdir -p "$LOV/oldr/.git/remotes"
+printf 'URL: %s\nPull: +refs/heads/*:refs/heads/*\n' "$LOV/oldr.git" > "$LOV/oldr/.git/remotes/origin"
+git -C "$LOV/oldr" config --remove-section remote.origin; git -C "$LOV/oldr" checkout -q --detach
+lov_run "$LOV/oldr"
+expect "cct-clean: origin only in an old .git/remotes file: nothing fetched, the branch stays" "rc=0 main open " "rc=$LOV_RC $(lov_branches oldr)"
 lov_repo tags; git -C "$LOV/tags" tag local; git -C "$LOV/tags.git" tag theirs main
 git -C "$LOV/tags" config fetch.pruneTags true; git -C "$LOV/tags" config remote.origin.pruneTags true; git -C "$LOV/tags" config remote.origin.tagOpt --tags
 lov_run "$LOV/tags"
