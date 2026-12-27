@@ -133,7 +133,7 @@ A title without a priority is never shown: anybody can open an issue. On GitHub 
 
 ### `cct-clean` (v7.6.0)
 
-Without an option it lists and removes nothing. With `--do` it checks each finished item once more and removes it. A deleted branch is printed with its full id: `git branch <name> <id>` brings it back.
+Without an option it lists, and updates only origin's tracking references (`git fetch --prune`). With `--do` it checks each finished item once more and removes it. A deleted branch is printed with its full id: `git branch <name> <id>` brings it back.
 
 | Under "Yours to decide" | Means | Do this |
 |---|---|---|
@@ -146,6 +146,10 @@ Without an option it lists and removes nothing. With `--do` it checks each finis
 | `a program is running in it` | a terminal or a session is open there | close it |
 | `locked` | an agent is at work, or somebody locked it | wait, or `git worktree unlock` |
 | `its folder is missing` | deleted by hand, or a disk is not mounted | mount it, or `git worktree prune` |
+| `finished, but you are in it` | no command can remove the folder it runs in | switch to the trunk, or run `cct-clean` in another checkout |
+| `no branch is checked out`, `its state cannot be read` | nobody can tell whether it is finished | look into it |
+| `4 untracked files not changed for more than 7 days` | files that Git does not have | commit, ignore or delete them. Until then the line at session start stays |
+| `stash@{0}` | changes put aside | `git stash pop`, or `git stash drop` |
 
 - **Squash and rebase merges** are found through `gh`. Without it they show as not merged.
 - **A mirror clone** is refused: a fetch there would overwrite local branches.
@@ -171,14 +175,14 @@ The message starts `BLOCKED: backlog-item-check:`. A merge also passes the [merg
 | is finished | open-brain | name an unfinished item, or open a new one |
 | is the goal | open-brain | name the item the work belongs to |
 | cannot read the backlog, so a merge waits | open-brain | check `brain task list`, retry, or merge yourself |
-| no base branch, or does not exist locally | file, open-brain | `git remote set-head origin -a`, or `git fetch` |
+| no base branch, or does not exist locally | any; on GitHub only without a `Docs: none` line | `git remote set-head origin -a`, or `git fetch` |
 | checkout is on another branch, or push first | any; on GitHub only without a `Docs: none` line | run from the pushed branch of the pull request |
-| cannot read the diff, commits or trailers | file, open-brain | run from the pull request's own checkout |
+| cannot read the diff, commits or trailers | any; on GitHub only without a `Docs: none` line | run from the pull request's own checkout |
 | `gh pr` must be one plain command, or `--body-file` | any | run `gh pr create --body-file F` alone |
 | the title holds a flag-shaped word | any | reword: no word starting with `-` |
 | a flag has no value, or is given twice | any | give each flag once, with a value |
 | cannot read the body file, or its path holds `$`, a glob or `~` | any | pass a plain path to an existing file |
-| not a branch name, or detached HEAD | file, open-brain | pass `--base <branch>`, check out the branch |
+| not a branch name, or detached HEAD | any; on GitHub only without a `Docs: none` line | pass `--base <branch>`, check out the branch |
 | not inside a git checkout, or names no repository | any | run from the checkout; give `owner` and `repo` |
 | payload, command or tool input cannot be read, no JSON parser, unknown tool | any | re-run it; install node, python3 or jq |
 | a hook library is missing or corrupt | any | run `/cct:sync-template` step 6b |

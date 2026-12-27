@@ -4,7 +4,7 @@ Designs, build plans and measurements of this repository. Each file is a dated r
 
 - **File names:** `<date>-<topic>-design.md` says what and why, `<date>-<topic>-plan.md` says how it is built. `measurements/` holds numbers that a design relies on.
 - **What stays here:** plans of the current work, and older ones that code or a document still refers to, by name or by version.
-- **What left:** in v7.6.0, 42 older plans that nothing refers to, except perhaps the CHANGELOG. Git keeps them.
+- **What left:** in v7.6.0, 42 older plans that nothing outside this folder refers to, except perhaps the CHANGELOG. Git keeps them.
 
 ## Read a removed plan
 

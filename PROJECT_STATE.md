@@ -4,9 +4,9 @@
 
 - **Goal:** projects that stay in order and follow the user's goal (B-48).
 - **Done:** v7.4.0 (B-43) and v7.5.0 (B-44, B-47), released and installed on the Linux server. Open there: the first live merge by an agent and the first live `/goal`.
-- **Current step:** v7.7.0, data and short texts (B-46). Plan: `docs/plans/2026-12-27-data-plan.md`.
+- **Current step:** v7.7.0, data and short texts (B-46), on its own branch. Design: `docs/plans/2026-12-27-data-design.md`.
 - **Next step:** the user tries the goal and the merge consent live, then the Windows tests.
-- **Waits for the user:** the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
+- **Waits for the user:** ten untracked notes from October in the server's checkout; the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
 
 ## Backlog
 

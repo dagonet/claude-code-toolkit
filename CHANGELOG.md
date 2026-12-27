@@ -13,19 +13,20 @@ Minor. The project stays in order by itself: finished branches and worktrees are
 
 ### Changed
 - **The reviewer** judges the docs answer, and lists code that a change adds or leaves without a caller.
-- **`AGENT_TEAM.md`:** agents run `cct-clean --do` after a merge and name the docs line.
+- **`AGENT_TEAM.md`:** the main session runs `cct-clean --do` after a merge, and pull requests name the docs line.
 - **`docs/architecture.md`** is written anew: 21 KB instead of 104, with diagrams. About a dozen statements that were no longer true are corrected.
 - **The Context Budget table** keeps the newest four releases; older columns are in `docs/history.md`.
 
 ### Removed
-- **42 old plans** that nothing refers to, except perhaps this file. [How to read one](docs/plans/README.md).
+- **42 old plans** that nothing outside `docs/plans/` refers to, except perhaps this file. [How to read one](docs/plans/README.md).
 
 ### Fixed
 - **`docs/verification.md`** said that `git merge --ff-only` is allowed on a protected branch. It has been refused since v3.0.2; `git pull --ff-only` is the way to catch up.
 
 ### Known gaps
 - `cct-clean` sees a running program only where the system shows its folder (`/proc`). Elsewhere it says that it could not check.
-- It does not delete branches on GitHub: it lists them.
+- It does not delete branches on GitHub, and does not mention a merged one that is still there. GitHub can do it: repository settings, "Automatically delete head branches".
+- The templates do not pre-approve `cct-clean`, so Claude may ask before it runs.
 - The docs check cannot tell whether the changed document is the right one. The reviewer judges that.
 
 ### Downstream migration
