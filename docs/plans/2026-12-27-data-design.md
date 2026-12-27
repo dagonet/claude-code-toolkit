@@ -1,6 +1,6 @@
 # Data and short texts: design (B-46, v7.7.0)
 
-Status: written in the night of 2026-12-27 on the user's word "continue the work until v7.7.0". The user has not read it yet. So it deletes nothing that exists today, and every part can be taken back.
+Status: approved by the user on 2026-12-27. It deletes nothing that exists today. An archive on another drive or a NAS follows in v7.8.0 (B-55).
 
 Part 4 of `docs/plans/2026-12-26-order-and-goal-plan.md`.
 

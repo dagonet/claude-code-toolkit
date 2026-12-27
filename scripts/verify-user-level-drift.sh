@@ -17,7 +17,7 @@
 #       and one installed but not enabled is no drift. A plugin installed at another version is the (b2) sub-plugin drift,
 #       and stays drift even when settings.json has it disabled (an installed stale copy is still a stale copy). Limit:
 #       any install record counts as installed, so a plugin installed at project scope only reads as installed here;
-# and permissions.autoMode.environment in settings.json matches the reference (below);
+# and autoMode.environment in settings.json matches the reference (below);
 # and, on a machine with the `codex` CLI, the Codex side (codex-setup.py --check, the four Codex plugins at VERSION,
 # the machine-level Codex hooks.json (/etc/codex, or %ProgramData%\OpenAI\Codex on Windows) as codex-setup.py would install it; see the Codex section at the end).
 # A REF older than v5.0 (no leftovers list) is compared the pre-v5.0 way: CLAUDE.md plus every
@@ -440,7 +440,7 @@ fi
 #
 # This is NOT the byte comparison the scope note above forbids, and settings.json
 # is still NOT in the `for sub in` loop. A user's own permissions, env and MCP
-# entries are theirs; `permissions.autoMode.environment` is not — it is the trust
+# entries are theirs; `autoMode.environment` is not — it is the trust
 # boundary the toolkit's own reference defines, it is USER scope (it applies to
 # every repo on the machine), and drift in it is silent and expensive.
 #
@@ -459,7 +459,7 @@ fi
 # DRIFT_LIVE_SETTINGS overrides the live path. It exists so the control can be
 # run against a DOCTORED COPY — never doctor the live file to test this.
 # ---------------------------------------------------------------------------
-automode_entries() { # <settings.json> -> permissions.autoMode.environment, one entry per line
+automode_entries() { # <settings.json> -> autoMode.environment, one entry per line
   [ -f "$1" ] || return 0
   awk '/"environment"[[:space:]]*:[[:space:]]*\[/ { inarr = 1; next }
        inarr && /^[[:space:]]*\]/ { exit }
@@ -492,7 +492,7 @@ else
   else
     drift=$((drift + 1))
     drift_list="$drift_list
-  DRIFT: permissions.autoMode.environment in $LIVE_SETTINGS differs from user-level-reference/settings.json@${REF:-worktree}
+  DRIFT: autoMode.environment in $LIVE_SETTINGS differs from user-level-reference/settings.json@${REF:-worktree}
     reference has $(printf '%s\n' "$am_ref" | grep -c .) entry(ies), live has $(printf '%s\n' "$am_live" | grep -c .)"
   fi
   if printf '%s\n' "$am_live" | grep -q '\*\*Trusted repo\*\*:'; then

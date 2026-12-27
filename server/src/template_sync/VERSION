@@ -1,2 +1,2 @@
-7.6.0
-v7.6.0: the project stays in order: a line at session start and cct-clean for finished branches and worktrees, a docs answer in every pull request, readable documents
+7.7.0
+v7.7.0: data has one place per project with an index, cct-data looks after it, and texts are short: answers, pull requests and documents have a length limit

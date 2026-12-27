@@ -1,5 +1,56 @@
 # Changelog
 
+## v7.7.0 — 2026-12-27
+
+Minor. Data gets one place per project, and texts get a length limit. Backlog items: B-46, B-52, B-53. [Design](docs/plans/2026-12-27-data-design.md) and [plan](docs/plans/2026-12-27-data-plan.md).
+
+**Floor reviewed: unchanged at >=v5.0.0.** `requires_skill` in `templates/ownership.json` stays `>=v5.0.0`. Of the template files only `AGENT_TEAM.md` changed; no manifest, ownership or server rule did. The sync server needs no reinstall.
+
+### Added
+- **`cct-data`:** one [data folder per project](README.md#one-place-for-data), outside the repository, with an index. `--clean` removes only entries in its `tmp/` that did not change for 14 days and that nothing uses.
+- **`cct-data --inventory`:** sizes and ages of what grows on this machine. It removes nothing.
+- **Consistency check 91:** no paragraph, bullet or table row over 400 bytes in the documents. Older exceptions are counted, and their number may only go down.
+- **Consistency check 92:** every project hook of the plugin is registered in this repository or left out with a reason.
+
+### Changed
+- **Answers** in the report style `pm-report` have at most about 150 words and one table, unless you ask for more.
+- **Pull requests:** at most 200 words. The check gives a note over 300, never a refusal.
+- **`AGENT_TEAM.md`:** data that is needed again but is not for the repository goes into the data folder, with a row in its index.
+- **At session start** a second line, `data:`, names data without a row and data past its date.
+- **Thirteen documents** are written anew, 108 KB instead of 256. About two dozen statements that were no longer true are corrected.
+
+### Fixed
+- **Setup** refuses when its target is the toolkit itself. The Bash script also refuses at the start without `node`; before, it stopped half-way.
+- **The place of `autoMode`:** setup and the drift check named `permissions.autoMode.environment`; the key is `autoMode.environment`.
+- **`/cct-helpers:commit` and `/cct-helpers:contribute-upstream`** know the status names of manifest v3 and v4. Before, they found nothing. The second one no longer makes a call that the server refuses.
+- **`enforce-agent-contract`** removes its own markers in the temporary folder after two days.
+- **`enforce-agent-contract` accepts concerns below the word `Concerns:`** (B-53). The agent files ask for one line each, and a third of the coder reports has them there. Where the check runs, such a report was sent back once. A bold `**Concerns:**` with nothing behind or below it no longer passes.
+- **This repository runs `enforce-agent-contract` and `goal-note`** (B-52). Without a template manifest the plugin's project hooks are silent here. So no approving review was recorded, an agent merge would have been refused, and a typed `/goal` was not carried into the backlog. Other projects were not affected.
+
+### Known gaps
+- `cct-data` sees running programs only on Linux, and only your own. It does not see that a Python environment is in use.
+- `skills/sync-template/SKILL.md` still has its long paragraphs (B-49).
+- No check judges whether a text is good, only whether it is long.
+- Data that is moved to another drive shows as missing in the index, there is no warning when a drive gets full, and a data folder on a drive that is not connected reads as "no data folder" (B-55).
+- A data folder on a disk that does not answer delays the start of a session, by at most 10 seconds.
+- The PowerShell script's new refusal is not tested yet: there is no PowerShell on the server.
+
+### Downstream migration
+**Nothing existing is moved or deleted.**
+1. Note your `@dagonet` plugins. Run `claude plugin marketplace remove dagonet`, then `claude plugin marketplace add dagonet/claude-code-toolkit#v7.7.0`.
+   Install `cct@dagonet` and each noted plugin again, then restart every session. On Linux, `bash scripts/install-user-level-linux.sh --with <your plugins>` does it in one run.
+2. Run `/cct:sync-template` in each project.
+3. When a project has data: `cct-data --init`, move it there, and add its rows.
+
+### Measured
+On 4c92a10, on the Linux server; the commit after it changes only documents.
+- **`scripts/test-hooks-parser-matrix.sh`, 778 s:** node 8857, 0, 6; python3 8273, 0, 530; jq 7988, 0, 813 (passed, failed, skipped).
+- **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
+- **Reviews:** the command, the documents (two reviewers), the whole, then B-52 and B-53. Each was sent back at least once; the last verdicts on the whole and on the two fixes are `Approved`.
+- **For real:** `cct-data` and `cct-data --inventory` on the server. The changed contract check with four agents on Claude Code 2.1.358: 0 of 4 reports sent back, 4 of 4 with v7.5.0. `--clean` and `--init` ran only with a throwaway home folder.
+- **Not run:** Windows, macOS.
+- **Self-review:** one [report](docs/self-review/2026-12-27.md) for v7.4.0 to v7.7.0. Its items 1 and 2 are fixed here, the others wait for a decision.
+
 ## v7.6.0 — 2026-12-27
 
 Minor. The project stays in order by itself: finished branches and worktrees are cleaned up, and every pull request answers for its documents. Backlog item: B-45. [Design](docs/plans/2026-12-26-order-design.md) and [plan](docs/plans/2026-12-27-order-plan.md).

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # order-brief.sh -- SessionStart (every source): one line, only when something is left over (B-45, v7.6.0):
 #   order: 2 branches already in main, 1 finished worktree, 4 untracked files not changed for more than 7 days (cct-clean shows them)
+# and since v7.7.0 (B-46) a second one, only when the project's data folder needs a look:
+#   data: 2 entries not in INDEX.md, 1 entry past its date (cct-data shows them)
 # ADVISORY, class project, polarity open: every path exits 0, silent when it cannot answer. Local git only, no
 # network, no deep checks (ignored files, running programs): it only counts, cct-clean decides.
 
@@ -32,4 +34,14 @@ add "$branches" "branch already in $LO_TRUNK" "branches already in $LO_TRUNK"
 add "$trees" "finished worktree" "finished worktrees"
 add "$files" "untracked file not changed for more than 7 days" "untracked files not changed for more than 7 days"
 [ -z "$line" ] || printf 'order: %s (cct-clean shows them)\n' "$line"
+
+[ -f "$ob_dir/lib/data.sh" ] || exit 0
+. "$ob_dir/lib/data.sh"
+if dd_locate "$top" && [ -d "$DD_REAL" ] && DD_ROWS=$(dd_rows); then
+  _dd_index "$DD_ROWS"
+  line=""
+  add "$(printf '%s' "$DD_NOROW" | grep -c '')" "entry not in INDEX.md" "entries not in INDEX.md"
+  add "$(printf '%s' "$DD_PAST" | grep -c '')" "entry past its date" "entries past their date"
+  [ -z "$line" ] || printf 'data: %s (cct-data shows them)\n' "$line"
+fi 2>/dev/null
 exit 0

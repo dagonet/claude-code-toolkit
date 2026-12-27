@@ -1,186 +1,105 @@
-[Back to README](../README.md)
-
 # MCP Server Installation Guide
 
-MCP servers in this toolkit are split into two tiers:
+[Back to README](../README.md)
 
-- **User-level servers** load in every project. The mcp-dev-servers (git, github, ollama, dotnet, rust, python) are plugins now; other user-level servers like open-brain are still registered once with `claude mcp add --scope user` in `~/.claude.json`.
-- **Project-level servers** live in a repo's `.mcp.json` (repo root) and only load in that project (sqlite, windows-mcp, godot). dotnet and rust are no longer per-clone `.mcp.json` servers; they are plugins you can enable per project.
+How to install each MCP server, what it needs and what it offers. None is required. Which place a server belongs into, and why: [MCP layering](../docs/architecture.md#mcp-layering).
 
-This guide is split accordingly. For the **why**, see `docs/architecture.md` → *MCP Layering*.
-
----
-
-## Prerequisites
-
-| Scope | Requirement | Used by |
+| Server | How to install | Needs |
 |---|---|---|
-| User | **Python** 3.11+ (in PATH) | All `mcp-dev-servers` python servers, and this repo's own `template-sync-tools` server (`server/`) |
-| User | **GitHub CLI** (`gh`) installed + authenticated | `github-tools` |
-| User | **GitHub Personal Access Token** (`GITHUB_PERSONAL_ACCESS_TOKEN` env var) | Official GitHub plugin |
-| User | **Node.js** 18+ | SearXNG MCP, Open Brain |
-| Project (dotnet) | **.NET SDK** 8.0+ | `dotnet-tools` |
-| Project (rust-tauri) | **Rust toolchain** (rustup, cargo, rustc) | `rust-tools` |
-| Project (optional) | **Docker Desktop** running | `sqlite` |
-| Project (dotnet-maui / rust-tauri) | **uv/uvx** in PATH | `windows-mcp` |
+| [git, github, dotnet, ollama, rust, python tools](#mcp-server-plugins-mcp-dev-servers) | plugin | `uv` and the program it drives |
+| [Official GitHub plugin](#official-github-plugin) | plugin | a token |
+| [Template Sync Tools](#template-sync-tools) | script in this repository | Python 3.11, Git |
+| [SearXNG](#searxng), [Open Brain](#open-brain) | `claude mcp add` | Node 18, your own instance |
+| [Context7](#context7) | plugin | |
+| [Windows-MCP](#windows-mcp), [SQLite](#sqlite) | setup writes them into the project | `uvx` |
+| [Godot Tools](#godot-tools) | by hand | Node, Godot 4 |
+
+The templates already hold the permissions, except for `python-tools` and the official GitHub plugin: approve their tools when Claude asks.
 
 ## MCP server plugins (mcp-dev-servers)
 
-The custom Python MCP servers live in a separate repository, https://github.com/dagonet/mcp-dev-servers (see its README for the full tool reference). Since toolkit v6.1 they install as six plugins from this repo's `dagonet` marketplace, pinned to mcp-dev-servers v0.4.0. There is no clone, no venv and no `claude mcp add`.
-`template-sync-tools` is not one of them: it lives in this repo's own `server/` (see the Template Sync Tools section below).
+Six servers from [mcp-dev-servers](https://github.com/dagonet/mcp-dev-servers). Each one is a plugin of this marketplace and works alone.
 
-**Once per machine:**
-
-1. Install [uv](https://docs.astral.sh/uv/) so `uvx` is on PATH.
-2. Add the marketplace if you have not (`/plugin marketplace add dagonet/claude-code-toolkit#<tag>`, see the README).
-3. Install the plugins you want: `claude plugin install <name>@dagonet` for `git-tools`, `github-tools`, `dotnet-tools`, `ollama-tools`, `rust-tools`, `python-tools`. Each works alone; none is enabled for you.
-4. Warm the `uvx` cache once so the first session does not wait on the download (a Windows cold start took about 10 s, near the MCP connect timeout):
-   `uvx --from "mcp-dev-servers @ git+https://github.com/dagonet/mcp-dev-servers@0a20b97dd42733c629e369e16f4e79af81f93d47" mcp-git-tools </dev/null`
-
-**Where a server is on.** The install enables the plugin in every project (user scope). To have it in some projects only, run `claude plugin disable <name>@dagonet`, then in each clone `claude plugin enable <name>@dagonet --scope local` (writes the gitignored `.claude/settings.local.json`). Each enabled server costs about 15-27 MB of memory per session. macOS: expected to work, untested.
-
-**Tool names.** A plugin server's tools are named `mcp__plugin_<name>_<name>__<tool>` (for example `mcp__plugin_github-tools_github-tools__github_pr_auto_merge`), not `mcp__<name>__<tool>`. The toolkit's allow lists, deny lists, merge-gate matcher and agent `tools:` lists name both forms.
-
-> **Upgrading from a manual install:** after installing the plugin, remove your `claude mcp add` registration (`claude mcp remove --scope user <name>`) and any per-project `.mcp.json` entry for it, or the server runs twice. The old venv under `mcp-dev-servers/.venv` is no longer used and can be deleted.
-
----
-
-# User-Level Servers
-
-The mcp-dev-servers below are plugins now (see above); other user-level servers (open-brain, searxng, template-sync-tools) are registered once with `claude mcp add --scope user`. They load in every project.
-
-## Ollama Tools (6 tools)
-
-Local LLM preprocessing: health check, model management, text compression, JSON extraction, project mapping.
-
-**Tools:** `ollama_health`, `ollama_list_models`, `warm_models`, `local_first_pass`, `extract_json`, `map_project_structure`
-
-**Install:** `claude plugin install ollama-tools@dagonet` (needs `uv`; see *MCP server plugins* above).
-
-**Options** (each has a default, so an unset option just uses it; set or change them with `claude plugin configure ollama-tools@dagonet`, interactive or `--values-stdin` with a JSON object, or at install with `claude plugin install ollama-tools@dagonet --config KEY=VALUE`; `claude plugin marketplace remove dagonet` deletes saved options — the Linux installer saves and restores them, on Windows re-enter them after the remove/add/install recipe):
-
-| Option | Default | Meaning |
-|---|---|---|
-| Ollama URL | `http://127.0.0.1:11434` | Base URL of the running Ollama server |
-| First-pass model | `mistral:7b-instruct-q4_K_M` | Model for `local_first_pass` |
-| JSON extraction model | `qwen2.5:7b-instruct-q4_K_M` | Model for `extract_json` |
-
-## Git Tools (34 tools) — optional since v2.0
-
-> **Optional.** Since v2.0 the toolkit drives git through the native `git` CLI and gates it with hooks; no template, agent or hook requires this server. Register it only if you prefer structured JSON over CLI output — the gates fire on `Bash`/`PowerShell` commands, so work done through these MCP tools is **not** gated.
-
-Git operations via MCP: status, diff, log, add, commit, tag, branch, checkout, push, pull, fetch, reset, rebase, stash, restore, worktree, config, archive, describe, revert, reflog, clean-dry-run.
-
-**Key tools:** `git_status`, `git_add`, `git_rm`, `git_commit`, `git_diff`, `git_diff_summary`, `git_log`, `git_branch_list`, `git_branch_create`, `git_branch_delete`, `git_checkout`, `git_pull`, `git_push` (with `--tags` support), `git_fetch`, `git_reset`, `git_rebase` (non-interactive only), `git_stash`, `git_remote_list`, `git_tag_list`, `git_tag_create`, `git_tag_delete`, `git_describe`, `git_revert`, `git_archive`, `git_config_get`, `git_config_set`, `git_restore`, `git_clean_dry_run`, `git_reflog`, `git_show`, `git_worktree_list`, `git_worktree_add`, `git_worktree_remove`, `git_env_info`
-
-**Install:** `claude plugin install git-tools@dagonet` (needs `uv`; see *MCP server plugins* above).
-
-## GitHub Tools (17 tools)
-
-Custom GitHub utilities not covered by the official plugin — release management, workflow dispatch/monitoring, PR hygiene, and more.
-
-**Tools:** `gh_repo_from_origin`, `gh_workflow_list`, `github_release_create` (draft by default), `github_release_edit` (use `draft=false` to publish), `github_release_delete` (name-match guard), `github_release_upload_asset`, `github_release_delete_asset`, `github_workflow_dispatch`, `github_workflow_run_wait`, `github_workflow_run_rerun`, `github_workflow_run_cancel`, `github_check_runs_for_sha`, `github_branch_protection_get`, `github_pr_label_add`, `github_pr_label_remove`, `github_pr_request_review`, `github_pr_auto_merge`
-
-**Requires:** GitHub CLI (`gh`) installed and authenticated
-
-**Install:** `claude plugin install github-tools@dagonet` (needs `uv`; see *MCP server plugins* above).
-
-## Python Tools (7 tools)
-
-Python development workflows: wheel and sdist inspection, smoke install (throwaway venv), pytest with typed output, ruff (lint + format), uv build, coverage.
-
-**Tools:** `wheel_inspect`, `sdist_inspect`, `python_smoke_install`, `uv_build`, `pytest_run`, `ruff` (mode: check/format), `coverage` (merged collect + report)
-
-**Requires:** `uv`, `pytest`, `ruff`, `coverage` in the project environment; Python 3.11+
-
-**Install:** `claude plugin install python-tools@dagonet` (needs `uv`; see *MCP server plugins* above).
-
-## Official GitHub Plugin (40+ tools)
-
-For issue / PR / release / code-search operations, the **official GitHub plugin** (`github@claude-plugins-official`) wraps GitHub's hosted MCP server at `https://api.githubcopilot.com/mcp/` and exposes the full toolset.
-
-**Install:**
-
-```bash
-claude plugins install github@claude-plugins-official
-```
-
-**Required environment variable:**
-
-Create a fine-grained Personal Access Token at https://github.com/settings/personal-access-tokens and set `GITHUB_PERSONAL_ACCESS_TOKEN` in your user environment.
-
-- **Windows (user env var):**
-  ```powershell
-  [System.Environment]::SetEnvironmentVariable('GITHUB_PERSONAL_ACCESS_TOKEN', 'ghp_yourtoken', 'User')
-  ```
-- **Linux / macOS:** add `export GITHUB_PERSONAL_ACCESS_TOKEN="ghp_yourtoken"` to your shell profile.
-
-**Restart Claude Code** after setting the variable — the plugin's MCP server only loads when the token is present.
-
-**Tool prefix:** `mcp__MCP_DOCKER__*` (e.g. `mcp__MCP_DOCKER__issue_read`, `mcp__MCP_DOCKER__create_pull_request`).
-
-**Troubleshooting:** if no github tools show up in `ToolSearch`, the token is likely unset or invalid. The plugin's MCP server fails silently when auth fails — you will see no error, just no tools.
-
-## Template Sync Tools (10 tools)
-
-Deterministic template syncing: manifest management and migration, file status computation, three-way merge, placeholder replacement/reversal, cross-variant propagation, and the consumer-side consistency check. Used by the `/cct:sync-template` and (if `cct-helpers` is installed) `/cct-helpers:contribute-upstream` skills and by `scripts/verify-consumers.sh`.
-
-**Tools:** `template_load_manifest`, `template_migrate_manifest`, `template_compute_status`, `template_get_diff`, `template_apply_file`, `template_finalize_sync`, `template_verify`, `template_reverse_placeholders`, `template_check_cross_variant`, `template_propagate_to_variants` (the registered set is `grep -c '@mcp.tool' server/src/template_sync/mcp.py`)
-
-**Since v4.0.0 this server ships from `server/` in this repo (`claude-code-toolkit`), not from `mcp-dev-servers`.** What a caller of its migration tool may rely on is in [`docs/template-sync-migration-contract.md`](../docs/template-sync-migration-contract.md). The other servers come from `mcp-dev-servers` as marketplace plugins since v6.1.
-
-**Install (from a `claude-code-toolkit` checkout):**
-
-**Windows (PowerShell):**
-
-```powershell
-server\install.ps1
-```
-
-**Linux / macOS:**
-
-```bash
-bash server/install.sh
-```
-
-Either script creates `server/.venv` and prints the console-script exe path as its ONLY line of stdout.
-
-**Migrate (three steps — never reinstall to fix skew, restart instead):**
-
-1. **Install:** run the install script above; capture the printed exe path.
-2. **Re-register:** point `template-sync-tools` in `~/.claude.json` at the printed exe path — replacing any prior `mcp-dev-servers` entry. `setup-project.{sh,ps1}` now does this registration for new projects automatically.
-
-   **Windows (PowerShell):**
-   ```powershell
-   claude mcp add --scope user --transport stdio template-sync-tools `
-     -- "<your-path>\claude-code-toolkit\server\.venv\Scripts\mcp-template-sync-tools.exe"
-   ```
-
-   **Linux / macOS:**
+1. Install [uv](https://docs.astral.sh/uv/), so that `uvx` is on PATH.
+2. Add the marketplace, if you have not: see the [README](../README.md#install).
+3. Install what you want: `claude plugin install <name>@dagonet`.
+4. Fill the download cache once. Otherwise the first session may give up waiting:
    ```bash
-   claude mcp add --scope user --transport stdio template-sync-tools \
-     -- ~/repos/claude-code-toolkit/server/.venv/bin/mcp-template-sync-tools
+   uvx --from "mcp-dev-servers @ git+https://github.com/dagonet/mcp-dev-servers@0a20b97dd42733c629e369e16f4e79af81f93d47" mcp-git-tools </dev/null
    ```
-3. **Restart the MCP server (a session restart also does it)** — the server re-imports at spawn, so a restart alone picks up the move. Reinstalling into a running venv is not the fix for skew; it is the one measured way to break it (locked launcher executables, no shim mid-flight).
 
-`mcp-template-sync-tools` from mcp-dev-servers 0.3.x keeps working until you re-register; 0.4.0 of that package removes it. **The rollback target is mcp-dev-servers 0.3.9**, not 0.3.8, if the in-repo server regresses: 0.3.9 carries the `mcp<2` pin and installs cleanly, while 0.3.8 resolves `mcp` 2.x from a clean environment and fails to import (mcp 2.x ships `mcp/server/fastmcp.py` as a tombstone).
+| Plugin | Tools | Offers | Needs |
+|---|---:|---|---|
+| `git-tools` | 34 | git with structured answers. **It bypasses the git guards,** and the toolkit does not need it | `git` |
+| `github-tools` | 17 | releases, workflow runs, checks, labels, auto-merge | `gh`, signed in |
+| `dotnet-tools` | 19 | build errors, test results, NuGet, EF migrations, code measures | .NET SDK 8 |
+| `ollama-tools` | 6 | shortens and extracts with a local model | Ollama, running |
+| `rust-tools` | 4 | cargo build, test and clippy | rustup |
+| `python-tools` | 7 | wheel and sdist, pytest, ruff, build, coverage | `uv`, `pytest`, `ruff`, `coverage` |
 
-## SearXNG (Web Search)
+All tools with their parameters are in the README of that repository, or in `/mcp` of a running session.
 
-SearXNG is a self-hosted, privacy-respecting metasearch engine that aggregates results from multiple search providers without tracking users.
+### Only in some projects
 
-- **Project:** https://docs.searxng.org/
-- **Requires:** A running SearXNG instance (Docker or native installation)
+An installed plugin is on in every project. To turn it on only where you need it:
 
-**Windows (PowerShell):**
-
-```powershell
-claude mcp add --scope user --transport stdio searxng `
-  -e SEARXNG_URL=http://localhost:8888 `
-  -- npx -y searxng-mcp-server
+```bash
+claude plugin disable <name>@dagonet                    # off everywhere
+claude plugin enable <name>@dagonet --scope local       # on in this clone
 ```
 
-**Linux / macOS:**
+`setup-project` does the second step for `dotnet-tools` and `rust-tools` in projects of their kind. An active server takes 15 to 27 MB per session.
+
+### Options of ollama-tools
+
+| Option | Default |
+|---|---|
+| Ollama URL | `http://127.0.0.1:11434` |
+| First-pass model | `mistral:7b-instruct-q4_K_M` |
+| JSON extraction model | `qwen2.5:7b-instruct-q4_K_M` |
+
+- **Change one:** `claude plugin configure ollama-tools@dagonet`, or `--config KEY=VALUE` when you install it.
+- **`claude plugin marketplace remove dagonet` deletes them.** The Linux installer restores them; on Windows enter them again.
+
+### Names of the tools
+
+A plugin's tool is called `mcp__plugin_<name>_<name>__<tool>`, one of a server you registered yourself `mcp__<name>__<tool>`. The toolkit's permissions and guards know both.
+
+**You registered one of these servers by hand before?** Remove it, or it runs twice: `claude mcp remove --scope user <name>`, and its entry in a project's `.mcp.json`.
+
+## Official GitHub Plugin
+
+GitHub's own server, for issues, pull requests, releases and code search.
+
+1. `claude plugins install github@claude-plugins-official`
+2. Create a fine-grained token at <https://github.com/settings/personal-access-tokens>.
+3. Set it as `GITHUB_PERSONAL_ACCESS_TOKEN`:
+   - Windows: `[System.Environment]::SetEnvironmentVariable('GITHUB_PERSONAL_ACCESS_TOKEN', '<token>', 'User')`
+   - Linux, macOS: `export GITHUB_PERSONAL_ACCESS_TOKEN="<token>"` in the profile of your shell
+4. Restart Claude Code.
+
+- **No tools and no error?** The token is missing or wrong.
+- **Agents and guards of the toolkit** use the name `mcp__MCP_DOCKER__*`. That is the entry `MCP_DOCKER` in `user-level-reference/.mcp.json.template`, which starts Docker's MCP gateway. The tools of the official plugin have other names, so agents do not use them. Without `MCP_DOCKER`, agents lack their GitHub tools and cannot merge.
+
+## Template Sync Tools
+
+The server behind `/cct:sync-template`. It is part of this repository, in `server/`, and has 10 tools. What they answer is in [`docs/template-sync.md`](../docs/template-sync.md) and, for migrations, in [the migration contract](../docs/template-sync-migration-contract.md).
+
+1. **Install,** in the toolkit checkout: `bash server/install.sh`, on Windows `server\install.ps1`. It prints the path of the program.
+2. **Register** that path once per machine:
+   ```bash
+   claude mcp add --scope user --transport stdio template-sync-tools -- <the printed path>
+   ```
+   Setup only prints an entry for `~/.claude.json`; it does not write it.
+3. **Restart** the session.
+
+- **After a toolkit update** a restart is enough, unless `server/pyproject.toml` changed: [after a release](../docs/template-sync.md#after-a-toolkit-release).
+- **Do not reinstall while the server runs.** On Windows its program is locked, and the installation breaks.
+- **An old entry that points into `mcp-dev-servers`** must be replaced: that package no longer has this server.
+
+## SearXNG
+
+Web search through [your own SearXNG instance](https://docs.searxng.org/admin/installation.html).
 
 ```bash
 claude mcp add --scope user --transport stdio searxng \
@@ -188,18 +107,11 @@ claude mcp add --scope user --transport stdio searxng \
   -- npx -y searxng-mcp-server
 ```
 
-**Note:** Replace `http://localhost:8888` with your SearXNG instance URL. You must have a running SearXNG instance — see the [SearXNG docs](https://docs.searxng.org/admin/installation.html) for setup via Docker or native install.
+## Open Brain
 
-## Open Brain (Persistent Memory)
+Memory across sessions, in your own database. Installation, keys and tools: [open-brain `docs/mcp.md`](https://github.com/dagonet/open-brain/blob/main/docs/mcp.md). It is built from a clone and started with `node`, not with `npx`.
 
-Open Brain is a persistent memory MCP server that provides a "second brain" for Claude — storing decisions, insights, and context across sessions in your own Supabase project, with semantic search over them.
-
-- **Project:** https://github.com/dagonet/open-brain
-- **Install, keys and the tool list:** [open-brain `docs/mcp.md`](https://github.com/dagonet/open-brain/blob/main/docs/mcp.md). The tool list is deliberately not copied here: it grows with every Open Brain release, and a copy goes stale.
-
-The server is built from a clone of that repository (`npm ci` and `npm run build` in `mcp-server/`) and run with `node <clone>/mcp-server/dist/index.js`; it is not installed with `npx`. Register it at user level as that doc describes, with its keys in the server's `env` block.
-
-**Per-repo settings.** A project's `.mcp.json` (at the repo root) can carry its own `open-brain` entry. That entry replaces the user-level one of the same name in that project, so it needs the keys too. `.mcp.json` is usually committed, so reference the keys as `${VAR}` (Claude Code expands them from your environment) and never write them in literally:
+A project can have its own entry in `.mcp.json`. It replaces the one for all projects, so it needs the keys too. Name them as variables, never by value, because the file is usually committed:
 
 ```json
 {
@@ -218,185 +130,73 @@ The server is built from a clone of that repository (`npm ci` and `npm run build
 }
 ```
 
-- `OPEN_BRAIN_DEFAULT_PROJECT` is the project scope used when a call omits `project`, so sessions in this repo see only its own memories.
-- `OPEN_BRAIN_TOOLS_DISABLED` (comma-separated: `wiki`, `contradictions`, `tasks`, `entities`) hides those tool families in this project, for example in a sensitive client repo. The `thoughts_*` tools and `system_status` stay available.
+- **`OPEN_BRAIN_DEFAULT_PROJECT`** limits searches to this project, unless a call names another.
+- **`OPEN_BRAIN_TOOLS_DISABLED`** hides groups of tools: `wiki`, `contradictions`, `tasks`, `entities`, separated by commas.
 
-## Context Mode Plugin — not recommended
+## Context7
 
-Context Mode is a third-party Claude Code plugin that offloads tool output to a sandbox and indexes it for search. **As of v3.1.5 the toolkit does not recommend it**, on measurement rather than preference:
+Current documentation of libraries: `claude plugins install context7@claude-plugins-official`.
 
-- Its routing guidance is delivered **three times per turn** through its own hooks (`SessionStart`, `UserPromptSubmit`) plus a tip on every tool call (`PreToolUse`). The block it also appends to `CLAUDE.md` is a fourth copy of the same text.
-- `ctx_batch_execute`, which that guidance names the PRIMARY tool, **failed 28.6 % of calls** across six weeks of measured sessions. **164 dead `ctx_execute` calls** came from subagents that received the guidance but do not have the tools.
-- Its MCP launcher (`start.mjs`) **appends a 63-line block to `<project>/CLAUDE.md` on every server spawn** — every session start and every `/mcp` reconnect — unless the file already contains the substring `context-mode`. Under template ownership that is an unauthored out-of-region edit that every sync discards and every spawn re-creates.
-- It **blocks `WebFetch`, `curl` and `wget`** to create the need that `ctx_fetch_and_index` fills.
-- Its sandbox runs on `/tmp` paths that `git -C` cannot see, so the sync skill already forbids using it for this repo's main job.
-- Its post-compaction "session guide" was measured naming the wrong plan file and the wrong mode, the one time it fired in an 11-hour session.
+## Windows-MCP
 
-**If you run it anyway, the toolkit is defended.** Every template `CLAUDE.md` and this repo's root carry the literal `context-mode` — the plugin's own idempotency guard — and consistency check 37 asserts the sentinel in all seven files and re-measures the guard predicate in both of the plugin's writers wherever it is installed. `permissions.allow` keeps the tool prefix `mcp__plugin_context-mode_context-mode__*` as a harmless no-op.
+Clicks, types and takes screenshots on Windows, for tests of desktop apps. Setup writes it for `dotnet-maui` and `rust-tauri`, on every system; outside Windows it does not start and does no harm.
 
-**To remove it:** `claude plugins uninstall context-mode@context-mode`, then **restart the session** — a running session keeps the hooks it loaded at startup. `WebFetch` comes back; nothing the toolkit ships calls a `ctx_*` tool.
+```json
+{ "mcpServers": { "windows-mcp": { "command": "uvx", "args": ["windows-mcp"] } } }
+```
 
-## Context7 Plugin
+## SQLite
 
-The Context7 plugin provides up-to-date library documentation lookup.
+Looks into a database. Setup writes it with `--sqlite-db-path <path>`, for any variant:
 
-- **Install:** `claude plugins install context7@claude-plugins-official`
-- **Tools:**
-  - `mcp__plugin_context7_context7__resolve-library-id` — find library ID
-  - `mcp__plugin_context7_context7__query-docs` — query documentation
+```json
+{ "mcpServers": { "sqlite": { "command": "uvx", "args": ["mcp-server-sqlite", "--db-path", "<path>"] } } }
+```
 
----
-
-# Project-Level Servers
-
-These servers are **not** registered at user level. They go into per-project `.mcp.json` files (repo root) so they only load in repos that actually need them — the user-level context stays small.
-
-`setup-project.{sh,ps1}` writes `.mcp.json` with `windows-mcp` for dotnet-maui and rust-tauri, and `sqlite` with `--sqlite-db-path`; `dotnet-tools` and `rust-tools` are plugins (below), and `--mcp-dev-servers-path` is ignored since v6.1. Optional: `--sqlite-db-path <path>` adds a sqlite entry. See `docs/templates.md` for the per-variant matrix.
-
-If you register these manually instead, the commands below show what each entry looks like.
-
-## SQLite (optional, any variant)
-
-Read-only database inspection via Docker.
-
-**Tools:** `read_query`, `write_query`, `create_table`, `list_tables`, `describe_table`, `append_insight`
-
-**Requires:** Docker Desktop running
-
-**`.mcp.json` entry (Windows):**
+This server can also write. If it must only read, start it in Docker with the folder mounted read-only:
 
 ```json
 {
   "mcpServers": {
     "sqlite": {
       "command": "docker",
-      "args": [
-        "run", "-i", "--rm",
-        "-v", "C:\\path\\to\\db\\directory:/data:ro",
-        "mcp/sqlite-mcp-server",
-        "--db-path", "/data/your-database.db"
-      ]
+      "args": ["run", "-i", "--rm", "-v", "/home/user/data:/data:ro",
+               "mcp/sqlite-mcp-server", "--db-path", "/data/your-database.db"]
     }
   }
 }
 ```
 
-**`.mcp.json` entry (Linux / macOS):**
+## Godot Tools
+
+For the Godot editor. No variant uses it; add it to the project's `.mcp.json` yourself:
 
 ```json
-{
-  "mcpServers": {
-    "sqlite": {
-      "command": "docker",
-      "args": [
-        "run", "-i", "--rm",
-        "-v", "/home/user/data:/data:ro",
-        "mcp/sqlite-mcp-server",
-        "--db-path", "/data/your-database.db"
-      ]
-    }
-  }
-}
+{ "mcpServers": { "godot-tools": { "command": "node", "args": ["<your-path>/godot-mcp/build/index.js"] } } }
 ```
 
-**Note:** All templates include the `mcp__sqlite__*` permission in `settings.json`, so no per-project permission changes are needed.
+## Context Mode: not recommended
 
-## .NET Tools (19 tools) — dotnet / dotnet-maui variants
+A plugin of a third party that moves tool output into a sandbox. Measured over six weeks:
 
-.NET build, test, NuGet, EF Core, code metrics. Requires .NET SDK.
+- **Its guidance arrives three times per turn,** and once more in `CLAUDE.md`.
+- **Its main tool failed in 28.6 % of the calls.** Another 164 calls came from agents that do not have the tools at all.
+- **It adds 63 lines to the project's `CLAUDE.md`** at every start of its server, unless the word `context-mode` is already there. That is why all templates hold this word.
+- **It blocks `WebFetch`, `curl` and `wget`.**
+- **Its sandbox uses folders that `git -C` cannot see.**
 
-**Tools:** `build_and_extract_errors`, `run_tests_summary`, `analyze_namespace_conflicts`, `nuget_list_outdated`, `nuget_check_vulnerabilities`, `nuget_dependency_tree`, `parse_csproj`, `analyze_project_references`, `check_framework_compatibility`, `ef_migrations_status`, `ef_pending_migrations`, `ef_dbcontext_info`, `analyze_method_complexity`, `find_large_files`, `find_god_classes`, `parse_stack_trace`, `parse_coverage_report`, `run_coverage`, `map_dotnet_structure`
-
-**Install:** `claude plugin install dotnet-tools@dagonet` (needs `uv`; see *MCP server plugins* above).
-
-To have it in .NET projects only, enable it per clone (`claude plugin enable dotnet-tools@dagonet --scope local`); `setup-project` does this for the `dotnet` and `dotnet-maui` variants when the plugin is installed.
-
-## Rust Tools (4 tools) — rust-tauri variant
-
-Cargo build, test, and clippy with structured diagnostics. Requires Rust toolchain (rustup).
-
-**Tools:** `cargo_env_info`, `cargo_build`, `cargo_test`, `cargo_clippy`
-
-**Install:** `claude plugin install rust-tools@dagonet` (needs `uv`; see *MCP server plugins* above).
-
-To have it in Rust projects only, enable it per clone (`claude plugin enable rust-tools@dagonet --scope local`); `setup-project` does this for the `rust-tauri` variant when the plugin is installed.
-
-## Windows-MCP — dotnet-maui / rust-tauri variants
-
-Desktop automation for Windows: click, type, screenshot, window management. Used by `tester` agent for UI smoke tests in desktop variants.
-
-**Install via uvx:**
-
-```bash
-# uvx must be on PATH — install uv first: https://docs.astral.sh/uv/
-uvx --help
-```
-
-**`.mcp.json` entry:**
-
-```json
-{
-  "mcpServers": {
-    "windows-mcp": {
-      "command": "uvx",
-      "args": ["windows-mcp"]
-    }
-  }
-}
-```
-
-**Note:** Only useful on Windows. On Linux/macOS this entry is a no-op — the setup script skips it for non-Windows runs.
-
-## Godot Tools (14 tools) — custom setup
-
-Godot game engine editor, scenes, nodes. Not covered by any template variant (there is no godot variant). Listed here for completeness — register manually in a project-level `.mcp.json` (repo root) if you need it.
-
-**Tools:** `launch_editor`, `run_project`, `get_debug_output`, `stop_project`, `get_godot_version`, `list_projects`, `get_project_info`, `create_scene`, `add_node`, `load_sprite`, `export_mesh_library`, `save_scene`, `get_uid`, `update_project_uids`
-
-**Requires:** Node.js and Godot 4.x.
-
-**`.mcp.json` entry:**
-
-```json
-{
-  "mcpServers": {
-    "godot-tools": {
-      "command": "node",
-      "args": ["<your-path>/mcp-godot/godot-mcp/build/index.js"]
-    }
-  }
-}
-```
-
----
-
-## Management Commands
-
-These commands work the same on all platforms:
-
-```bash
-# List all registered MCP servers (user + project)
-claude mcp list
-
-# Remove a user-level server
-claude mcp remove ollama-tools
-claude mcp remove git-tools
-claude mcp remove github-tools
-claude mcp remove template-sync-tools
-claude mcp remove searxng
-claude mcp remove open-brain
-```
-
-Project-level servers are removed by editing or deleting the project's `.mcp.json`.
+To remove it: `claude plugins uninstall context-mode@context-mode`, then restart the session.
 
 ## Troubleshooting
 
-### Common Issues
+`claude mcp list` shows all servers and whether they start. `claude mcp remove <name>` removes one that you registered; for a project, edit its `.mcp.json`.
 
-1. **MCP server fails to start:** For an mcp-dev-servers plugin: check that `uv` is on PATH, run the warm-up command from *MCP server plugins* once to see the error, and look at `/mcp`. For a venv-based server (template-sync-tools): verify the venv path and that it has `mcp[cli]` and `httpx` installed.
-2. **Ollama tools timeout:** Ensure Ollama is running (`ollama --version`) and accessible at `http://127.0.0.1:11434`.
-3. **GitHub Tools fail:** Run `gh auth status` to verify GitHub CLI authentication.
-4. **Official GitHub plugin shows no tools:** `GITHUB_PERSONAL_ACCESS_TOKEN` is unset, expired, or lacks the required scopes. Set it and restart Claude Code.
-5. **dotnet-tools errors in a dotnet project:** Confirm `dotnet --version` returns a valid SDK version (8.0+) and that your `.mcp.json` points at the right `mcp-dev-servers` path.
-6. **windows-mcp not loading on a non-Windows machine:** The setup script skips `windows-mcp` on Linux/macOS; if you see an error, check that you regenerated `.mcp.json` after cloning to a new OS.
-7. **`uvx: command not found` when loading windows-mcp:** Install `uv` (which provides `uvx`) — see https://docs.astral.sh/uv/.
+| Problem | Do this |
+|---|---|
+| a plugin server does not start | is `uv` on PATH? Run the [download command](#mcp-server-plugins-mcp-dev-servers) once and read its error |
+| `template-sync-tools` does not start | is the registered path still there? Run the install script again |
+| Ollama tools run into a timeout | is Ollama running at the address in the options? |
+| `github-tools` fail | `gh auth status` |
+| the official GitHub plugin has no tools | set the token, restart |
+| `dotnet-tools` report errors | `dotnet --version` must show 8 or later |
+| `uvx: command not found` | install [uv](https://docs.astral.sh/uv/) |

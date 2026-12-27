@@ -257,6 +257,12 @@ if [ -s hooks/run-gate.sh ]; then
 else
   ko "hook-ref: hooks/run-gate.sh MISSING/empty at repo root (cct-gate has nothing to run)"
 fi
+# v7.7.0: the plugin's bin/cct-data runs hooks/lib/data.sh; on PATH it needs the exec bit in the index.
+if [ -s hooks/lib/data.sh ] && git ls-files -s bin/cct-data | grep -q '^100755'; then
+  ok "hook-ref: bin/cct-data is 100755 and hooks/lib/data.sh exists"
+else
+  ko "hook-ref: bin/cct-data is not tracked as 100755, or hooks/lib/data.sh is missing or empty"
+fi
 
 # ---------------------------------------------------------------------------
 # 14. v1.2 liveness sizing invariants.
@@ -5933,6 +5939,130 @@ elif [ "$c90_n" -lt 20 ]; then ko "check 90: expected at least 20 registered hoo
 elif [ -n "$c90_probs" ]; then ko "check 90: Codex coverage is incomplete: $c90_probs"
 else ok "check 90: all $c90_n registered hook scripts have one line in codex-guards.txt; every applies script has a codex: assertion row in test-hooks.sh; controls fire on broken labels, a deleted line and a stale line"
 fi
+
+# ---------------------------------------------------------------------------
+# Check 91 (v7.7.0): no walls of text. A paragraph, bullet or table row is one line, so a line over 400 bytes is one
+# that nobody reads. Every tracked *.md counts, except the records of the past: docs/plans/, docs/self-review/,
+# docs/history.md and CHANGELOG.md. The number per file may only go down; a file that is not listed has 0.
+# Too long? Split it into steps, a table or bullets. Never raise a number and never add a line here.
+# Controls: 400 passes, 401 is flagged; at the number passes, one more is flagged; the excluded paths are not read.
+# ---------------------------------------------------------------------------
+echo
+note "Check 91: documents hold no more lines over 400 characters than their fixed number (0 for a file not listed)"
+C91_CAPS='
+7 .claude/skills/self-review/SKILL.md
+7 PROJECT_STATE.md
+2 agents/coder.md
+4 plugins/cct-jev/skills/jev/SKILL.md
+2 plugins/dotnet-tools/agents/dotnet-coder.md
+2 plugins/java-tools/agents/java-coder.md
+2 plugins/python-tools/agents/python-coder.md
+2 plugins/rust-tools/agents/rust-coder.md
+1 scripts/fixtures/b3-placement/base.md
+2 scripts/fixtures/b3-placement/merged.md
+1 scripts/fixtures/b3-placement/project.md
+2 scripts/fixtures/b3-placement/spliced-negative-control.md
+2 scripts/fixtures/b3-placement/template.md
+1 skills/sprint/SKILL.md
+232 skills/sync-template/SKILL.md
+1 templates/dotnet-maui/.claude/project-instructions.md
+3 templates/dotnet-maui/PROJECT_CONTEXT.md
+1 templates/dotnet/.claude/project-instructions.md
+3 templates/dotnet/PROJECT_CONTEXT.md
+1 templates/general/.claude/project-instructions.md
+3 templates/general/PROJECT_CONTEXT.md
+1 templates/java/.claude/project-instructions.md
+3 templates/java/PROJECT_CONTEXT.md
+1 templates/python/.claude/project-instructions.md
+3 templates/python/PROJECT_CONTEXT.md
+1 templates/rust-tauri/.claude/project-instructions.md
+3 templates/rust-tauri/PROJECT_CONTEXT.md
+1 user-level-reference/CLAUDE.md
+'
+c91_eval() { # <root> <caps: "number path" pairs>; paths on stdin -> "OVER|UNDER <path> <count> <cap>" lines, then "FILES <read>"
+  ( cd "$1" && grep '\.md$' | grep -vE '^(docs/plans/|docs/self-review/|docs/history\.md$|CHANGELOG\.md$)' \
+      | while IFS= read -r f; do [ -s "$f" ] && printf '%s\0' "$f"; done \
+      | C91_IN=$(printf '%s' "$2" | tr '\n' ' ') LC_ALL=C xargs -0 awk '
+          BEGIN { n = split(ENVIRON["C91_IN"], a, " "); for (i = 1; i < n; i += 2) cap[a[i + 1]] = a[i] }
+          FNR == 1 { files++ }
+          length($0) > 400 { long[FILENAME]++ }
+          END { for (f in long) if (long[f] > cap[f] + 0) print "OVER", f, long[f], cap[f] + 0
+                for (f in cap) if (long[f] + 0 < cap[f]) print "UNDER", f, long[f] + 0, cap[f]
+                print "FILES", files + 0 }' )
+}
+c91_tmp=$(mktemp -d); c91_why=""
+c91_l400=$(printf '%400s' '' | tr ' ' x)
+mkdir -p "$c91_tmp/docs/plans" "$c91_tmp/docs/self-review"
+c91_ctl() { # <file> <caps> <want: OVER lines> <label> <text>
+  printf '%s\n' "$5" > "$c91_tmp/$1"
+  [ "$(printf '%s\n' "$1" | c91_eval "$c91_tmp" "$2" | grep -c '^OVER')" = "$3" ] || c91_why="$c91_why [$4]"
+}
+c91_l401=${c91_l400}x; c91_two="$c91_l401
+$c91_l401"
+c91_ctl a.md '' 0 "a line of 400 was flagged" "$c91_l400"
+c91_ctl a.md '' 1 "a line of 401 in a file without a number passed" "$c91_l401"
+c91_ctl a.md '2 a.md' 0 "a file at its number was flagged" "$c91_two"
+c91_ctl a.md '1 a.md' 1 "one line over the number passed" "$c91_two"
+for c91_f in docs/plans/p.md docs/self-review/r.md docs/history.md CHANGELOG.md; do
+  c91_ctl "$c91_f" '' 0 "$c91_f was read" "$c91_l401"
+done
+rm -rf "$c91_tmp"
+c91_out=$(git -c core.quotePath=false ls-files -- '*.md' | c91_eval . "$C91_CAPS")
+c91_n=$(printf '%s\n' "$c91_out" | sed -n 's/^FILES //p')
+c91_over=$(printf '%s\n' "$c91_out" | sed -n 's/^OVER \(.*\) \([0-9]*\) \([0-9]*\)$/\1 has \2, at most \3;/p' | tr '\n' ' ')
+c91_under=$(printf '%s\n' "$c91_out" | sed -n 's/^UNDER \(.*\) \([0-9]*\) \([0-9]*\)$/\1 to \2,/p' | tr '\n' ' ')
+[ -z "$c91_under" ] || note "check 91: these numbers can go down: $c91_under"
+if [ -n "$c91_why" ]; then ko "check 91: CONTROL failed:$c91_why"
+elif [ "${c91_n:-0}" -lt 50 ]; then ko "check 91: only ${c91_n:-0} documents read, expected at least 50"
+elif [ -n "$c91_over" ]; then ko "check 91: lines over 400 bytes, split them into steps, a table or bullets: $c91_over find them with: LC_ALL=C awk 'length > 400 { print FNR }' <file>"
+else ok "check 91: $c91_n documents hold no more lines over 400 bytes than their number; controls fire"; fi
+
+# ---------------------------------------------------------------------------
+# Check 92 (v7.7.0, B-52): the plugin's project hooks run only beside a template manifest. This repository has none and
+# registers them itself, so a new one is silent here until somebody notices: v7.4.0's review record and v7.5.0's goal
+# note were. Every project hook is registered in .claude/settings.json, or left out below with its reason.
+# Controls: a missing registration, a hook that is both, a name that is no project hook and a line without a reason.
+# ---------------------------------------------------------------------------
+echo
+note "Check 92: every project hook of the plugin is registered in this repository or left out with a reason"
+C92_OUT='
+agent-result-notes its event comes before a background agent reports, so it has never fired (self-review 2026-12-27, item 8)
+backlog-finish finishes open-brain items only; the backlog here is PROJECT_STATE.md
+deny-claude-md-writes guards a CLAUDE.md that the next sync overwrites; this repository has no sync
+enforce-delegation the main session edits the hooks here itself
+now-brief backlog-brief and order-brief run after a compaction; that the section Now is not shown again is accepted
+'
+c92_eval() { # <settings.json> <left out: "name reason" lines> -> one line per fault, then "HOOKS <number>"
+  c92_all=$(grep 'cls=project;' hooks/lib/hook-class.sh | sed 's/).*//' | tr '|' '\n' | tr -d ' ')
+  for c92_h in $c92_all; do
+    c92_reg=0; grep -qF "}/hooks/$c92_h.sh" "$1" && c92_reg=1
+    c92_left=0; printf '%s\n' "$2" | grep -q "^$c92_h [^ ]" && c92_left=1
+    case $c92_reg$c92_left in 00) echo "$c92_h is neither registered nor left out with a reason" ;; 11) echo "$c92_h is registered and left out" ;; esac
+  done
+  printf '%s\n' "$2" | while read -r c92_h c92_why; do
+    [ -z "$c92_h" ] || printf '%s\n' "$c92_all" | grep -qx "$c92_h" || echo "$c92_h is no project hook"
+  done
+  echo "HOOKS $(printf '%s\n' "$c92_all" | grep -c .)"
+}
+c92_tmp=$(mktemp -d); c92_bad=""
+grep -v 'hooks/goal-note\.sh' .claude/settings.json > "$c92_tmp/s.json"
+c92_ctl() { c92_eval "$1" "$2" | grep -qx "$3" || c92_bad="$c92_bad [$3]"; } # <settings.json> <left out> <the fault it must name>
+c92_ctl "$c92_tmp/s.json" "$C92_OUT" "goal-note is neither registered nor left out with a reason"
+c92_ctl .claude/settings.json "$C92_OUT
+goal-note control" "goal-note is registered and left out"
+c92_ctl .claude/settings.json "$C92_OUT
+no-such-hook control" "no-such-hook is no project hook"
+c92_ctl "$c92_tmp/s.json" "$C92_OUT
+goal-note" "goal-note is neither registered nor left out with a reason"
+rm -rf "$c92_tmp"
+c92_out=$(c92_eval .claude/settings.json "$C92_OUT")
+c92_n=$(printf '%s\n' "$c92_out" | sed -n 's/^HOOKS //p')
+c92_why=$(printf '%s\n' "$c92_out" | grep -v '^HOOKS ' | tr '\n' ';')
+# the fault first: the controls read the live settings, so a missing goal-note breaks one of them too
+if [ "${c92_n:-0}" -lt 8 ]; then ko "check 92: only ${c92_n:-0} project hooks read from hooks/lib/hook-class.sh, expected at least 8"
+elif [ -n "$c92_bad" ] && [ -z "$c92_why" ]; then ko "check 92: CONTROL failed:$c92_bad"
+elif [ -n "$c92_why" ]; then ko "check 92: $c92_why register it in .claude/settings.json and in $C71_FIXTURE, or add it to C92_OUT with the reason"
+else ok "check 92: $c92_n project hooks, each registered here or left out with a reason; controls fire"; fi
 
 
 # ---------------------------------------------------------------------------

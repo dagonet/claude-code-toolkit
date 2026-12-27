@@ -151,9 +151,10 @@ lo_scan() {
       how=${_lo_pr:-$how}
     fi
     [ -z "$fast" ] || [ -n "$how" ] || continue
-    if [ -n "$here" ]; then   # a command cannot remove the folder it runs in
-      [ -z "$how" ] || [ -n "$fast" ] ||
-        _lo_add yours worktree "$name" "$path" "$sha" "" "finished, but you are in it: switch to $LO_TRUNK, or run cct-clean from another checkout"
+    if [ -n "$here" ]; then   # never the folder somebody stands in
+      LO_WHY="finished, but you are in it: run cct-clean from another checkout"
+      [ "$n" -gt 1 ] || LO_WHY="finished: switch to $LO_TRUNK, then run cct-clean again"
+      [ -z "$how" ] || [ -n "$fast" ] || _lo_add yours worktree "$name" "$path" "$sha" "" "$LO_WHY"
       continue
     fi
     deep=$how; [ -z "$fast" ] || deep=""
@@ -171,6 +172,8 @@ lo_scan() {
     [ -n "$ref" ] || continue
     case $used in *"$LO_NL$ref$LO_NL"*) continue ;; esac
     case $LO_KEEP in *" $name "*) continue ;; esac
+    # The branch of a harness worktree that still exists: its agent may be at work, so no word at session start.
+    [ -z "$fast" ] || case "$name$LO_NL$trees" in worktree-agent-*"/${name#worktree-}$LO_S"*) continue ;; esac
     _lo_how "$name" "$sha"
     if [ -n "$_lo_pr" ]; then _lo_add safe branch "$name" "" "$sha" pr ""
     elif [ -z "$_lo_in" ]; then _lo_add yours branch "$name" "" "$sha" "" "commits not in the trunk"

@@ -18,7 +18,7 @@ Call `template_load_manifest(project_path=".", skill_version="not-a-skill")` (th
 
 Call `template_compute_status(project_path=".")`.
 
-Collect files where `locally_modified` is true. Skip `PROJECT_CONTEXT.md` (always project-specific).
+Collect the files with status `LOCAL_EDITED` (manifest v2: those where `locally_modified` is true). Skip `PROJECT_CONTEXT.md` (always project-specific).
 
 If no candidates: "No locally modified template files. Nothing to contribute."
 
@@ -68,13 +68,9 @@ For files only updating current variant:
 
 Call `template_propagate_to_variants(template_repo=..., file_path=F, content=<reversed_content>, target_variants=["<current_variant>"])`.
 
-### 6. Update Manifest
+### 6. Leave the Manifest Alone
 
-For each contributed file:
-
-Call `template_apply_file(project_path=".", file_path=F, source="skip")` to update the manifest entry (marks the file as back in sync with template).
-
-Write the JSON array of all `template_apply_file` results to a scratchpad file with the Write tool, then call `template_finalize_sync(project_path=".", applied_files_path=<json-path>)`, where `<json-path>` is that file.
+The project's manifest stays as it is, and the files stay `LOCAL_EDITED` for now: the change is not in a release yet. After the next toolkit release that holds it, `/cct:sync-template` finds both sides equal and they count as in sync again.
 
 ### 7. Report
 

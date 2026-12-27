@@ -80,6 +80,8 @@ An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> m
 
 In every mode: review findings go in a PR review, test findings in a PR comment, and `PROJECT_STATE.md` `## Current Sprint` lists the sprint's items and PRs.
 
+**Data you need again that is not for the repository** (exports, databases, recordings) goes into the data folder (`cct-data`), its row in `INDEX.md` in the same turn; short-lived data into its `tmp/`.
+
 ---
 
 ## Backlog
@@ -163,7 +165,7 @@ The PO selects the tier by complexity:
 - **Lowest defensible tier wins**; justify escalation, not restraint. The tier table is a **cap**, not a menu.
 - **Single file/symbol => T1.** Question-shaped turns spawn at most one `cct:Explore`/`cct:ops`, never a team. Never spawn `cct:Explore` on an already-named file — hand the dev the path.
 - **Same-file rule**: 2+ fixes touching one file go to a **single dev agent**, regardless of tier.
-- **Style/config-only**: T1 unless it affects data binding or behavior. Known-root-cause bug fix: T2 single-file, T3 multi-file/needs tests. New features/refactors: T3 minimum, T4 if architectural.
+- **Style/config-only**: T1 unless it affects data binding or behavior. Known-root-cause bug fix: T2 single-file, T3 multi-file/needs tests. New features/refactors: T3 minimum.
 - **Tester**: T3 runs existing tests + log checks, no new cases; T4 full verification incl. new cases; T1-T2 skip it — the coder's gate run covers it.
 - **Visual verification, capture by agent, judgment by PO**: coder/tester captures screenshots; PO reviews and never launches the app itself.
 
@@ -181,8 +183,7 @@ Every tier: existing tests pass, build clean and formatted, no `TODO`/`FIXME`/`H
 
 ### Lean Dev Prompt Templates
 
-Both templates carry the five *Task Brief Upfront* headings — an issue link or a plan path
-is a reference, never a substitute for the brief.
+Both carry the five *Task Brief Upfront* headings; a link or a plan path never replaces them.
 
 **github-issues mode (T2-T3):**
 
@@ -225,12 +226,12 @@ git worktree add {worktree_base}/{project}-issue-{number} -b feature/issue-{numb
 git worktree add {worktree_base}/{project}-{branch-name} -b {branch-name} main             # other modes
 ```
 
-See `PROJECT_CONTEXT.md` for the worktree base path.
+Base path: `PROJECT_CONTEXT.md`.
 
 ### Rules
 
 - Each developer works **only** in its assigned worktree.
-- Max parallel workstreams as specified in `PROJECT_CONTEXT.md`. Architect **must** flag scope conflicts before parallel work begins.
+- Max parallel workstreams: `PROJECT_CONTEXT.md`. Architect **must** flag scope conflicts before parallel work begins.
 - `isolation: worktree` cuts from **`origin/main`**, not local `main` or the session branch — a worktree coder lags until an unlanded session PR lands. PO check: `git rev-list --count <base>..<session-branch>` = 0, and `git cat-file -e <base>:<path>` succeeds for every file the brief names. Untracked files are never in the worktree — hand the coder an absolute path.
 - A coder with `isolation: worktree` works where the harness puts it (`<repo>/.claude/worktrees/agent-<id>`), not in a folder the brief names. That worktree holds the coder's branch until it is removed: remove the worktree before checking that branch out elsewhere. The harness removes an unchanged one itself.
 
@@ -238,7 +239,7 @@ See `PROJECT_CONTEXT.md` for the worktree base path.
 - never points `git -C` or `cd` at the shared checkout;
 - creates another worktree from its own worktree, `git worktree add <abs path> -b <branch>`, not via `-C`; to gate a worktree, pass its path to `cct-gate`.
 
-**Background jobs outlive the agent that spawned them.** Clean up in the agent's OWN final turn, or hand it to a NAMED successor. A successor that finds a resource already released says so. If the kill is denied, report the pid and command line; never assume the job stopped.
+**Background jobs outlive the agent that spawned them.** Clean up in the agent's OWN final turn, or hand it to a NAMED successor. If the kill is denied, report the pid and command line; never assume the job stopped.
 
 ---
 
@@ -253,7 +254,7 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
 2. Conflicts: resolve (prefer both changes), reformat, rebuild+retest (0 errors,
    0 new failures), commit the resolution, force-push. >10 files or >100 lines:
    message the PO to (a) guide, (b) defer, or (c) re-spawn architect.
-3. Open the PR: change a document, or add `Docs: none, <reason>` to its text.
+3. Open the PR (at most 200 words): change a document, or add `Docs: none, <reason>` to its text.
    Check CI with gh_workflow_list; fix failures.
 4. Gate the rebased head: `cct-gate` (or `cct-gate <absolute worktree path>`); its
    artifact (< 60 min) is the ONLY accepted green. `cct:code-reviewer` must have approved this
@@ -278,7 +279,7 @@ Every spawn states: **Goal** (1-2 sentences), **Constraints**, **Acceptance crit
 
 **Agent budget:** one agent has about 120 tool calls. Split a large docs restructure into tasks of at most ~80 tool calls each, one file group per task.
 
-**Plan files are optional** — write one in `docs/plans/` when work spans sessions or several workstreams need a shared reference.
+**Plan files are optional** — write one in `docs/plans/` when work spans sessions or workstreams.
 
 T3 and T4: the plan is challenged (`challenge` skill) before coding starts; at T4 the architect runs it as part of its design review.
 

@@ -4,9 +4,9 @@
 
 - **Goal:** projects that stay in order and follow the user's goal (B-48).
 - **Done:** v7.4.0 (B-43) and v7.5.0 (B-44, B-47), released and installed on the Linux server. Open there: the first live merge by an agent and the first live `/goal`.
-- **Current step:** v7.7.0, data and short texts (B-46), on its own branch. Design: `docs/plans/2026-12-27-data-design.md`.
-- **Next step:** the user tries the goal and the merge consent live, then the Windows tests.
-- **Waits for the user:** ten untracked notes from October in the server's checkout; the self-review items of 2026-12-18 (ten) and 2026-12-21 (eight).
+- **Current step:** the user tries the goal and the merge consent live. The self-review for v7.4.0 to v7.7.0 is written.
+- **Next step:** the Windows tests, then the installation on the PC.
+- **Waits for the user:** the data folder of this project and the inventory of both machines; ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
 
 ## Backlog
 
@@ -16,8 +16,7 @@
 
 - B-48 [p1] [2026-12-26] Goal: projects that stay in order and follow the user's goal
   Text: projects that stay in order and work towards the user's goal, in four small releases: `docs/plans/2026-12-26-order-and-goal-plan.md`.
-- B-46 [p2] [in progress] [2026-12-27] Data and short texts (v7.7.0): one data folder per project with an index, an inventory per machine, length limits for reports, pull requests and documents
-  Helps: it keeps data and texts in order, and short.
+- B-55 [p2] An archive for data (v7.8.0): one place per machine, for example a NAS; moved data stays in the index; a line when the drive gets full
 - B-21 [p4] sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 [p4] Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
 - B-29 [p4] Plugin `bin/` folder: `claude plugin validate` (Claude Code 2.1.336 and later) warns that claude.ai refuses a plugin with files in `bin/`, and `--strict` fails on it; cct ships `bin/cct-gate`. Terminal sessions load the plugin unchanged. Decide before any publication on claude.ai; `--strict` also fails on the missing marketplace description and on the root `CLAUDE.md` (measured 2026-12-11 on 2.1.345)
@@ -31,6 +30,10 @@
 - B-39 [p4] `now-brief` is not enforced in Codex: the SessionStart source after a compaction is unmeasured there (only `startup` was seen). Measure it in a live Codex session, then turn its line in `scripts/lib/codex-guards.txt` into `applies` with a same-verdict test row, or write down why it stays off
 - B-40 [p4] `enforce-delegation` compares a path with the repo root case-sensitively (only the drive letter of an `apply_patch` path is folded), so on a case-insensitive filesystem a path in another letter case counts as outside the repo and passes. Fold only where the filesystem does
 - B-42 [p4] Moving the Codex plugins to a new release is not documented: `codex-setup.py` does not replace an existing `dagonet` marketplace entry, so a changed source needs `codex plugin marketplace remove dagonet` before the setup (done by hand on the Linux server, 2026-12-23; the cached plugins survived the removal). Measure whether `codex plugin marketplace add` accepts a `#v<version>` pin, then write the recipe or let the setup do it
+- B-49 [p4] Shorten `skills/sync-template/SKILL.md` (257 KB, 230 lines over 400 characters). It steers a dangerous process, so it is a piece of work of its own, with a real sync as its test. Its number in consistency check 91 goes down with it
+- B-50 [p4] The templates do not pre-approve `cct-clean` and `cct-data`, so Claude may ask before it runs them. Whether `cct-clean --do` and `cct-data --clean` may run without a question is the user's decision (found in the v7.6.0 review)
+- B-51 [p4] `bash <path>/cct-clean` is refused by `backlog-item-check`, which reads the script and finds the words for listing merged pull requests. Started by its name it runs (found 2026-12-27)
+- B-54 [p4] `enforce-agent-contract` lets a bold `**Gate:**` with nothing behind it pass (review of B-53)
 - B-8 [p5] (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 [p5] (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 [p5] (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
@@ -39,6 +42,9 @@
 
 ### Done
 
+- B-53 `enforce-agent-contract` accepts concerns below the word `Concerns:`, as the agent files ask for them (v7.7.0)
+- B-52 This repository runs `enforce-agent-contract` and `goal-note`, so that an approving review is recorded and a typed `/goal` reaches the backlog here; check 92 names project hooks it leaves out (v7.7.0)
+- B-46 Data and short texts: one data folder per project with `cct-data`, an inventory per machine, length limits for answers, pull requests and documents (v7.7.0)
 - B-45 Order in the project: one line at session start and `cct-clean` for finished branches and worktrees; a docs answer in every pull request; readable documents, 42 old plans removed (v7.6.0)
 - B-47 `no-push-main` also refuses the GitHub MCP tools that write to a protected branch directly (push_files, create_or_update_file, delete_file) (v7.5.0)
 - B-44 Backlog that follows the goal: `/goal` creates and sorts the items; one set of rules for the project file, GitHub issues and open-brain; one line at session start; a pull request names its item in all three places (v7.5.0)

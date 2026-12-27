@@ -16,7 +16,7 @@ The user reads as a product manager: they care what changed for the project goal
 5. **States (exactly these):** Done, In progress, Testing live, Needs rework, Open, Waiting on you, Blocked
    Something that passed a first check and then failed is **Needs rework** -- never hidden under "In progress".
 6. **Questions first.** A direct question gets a direct answer first; no table unless a state changed.
-7. **Details on request.** Details live in the repo and in memory; end with "ask for details on X" when useful.
+7. **Short.** At most about 150 words and one table, unless the user asks for more. Details live in the repo and in memory; end with "ask for details on X" when useful. Never cut a failed or skipped check, a risk, a decision, or a command the user has to run.
 8. **A colleague, not a log.** Ask when something is unclear, push back when a request looks wrong, suggest ideas.
 9. **Status board.** If a status board or dashboard is set up for this project or machine (its address or helper and how to use it are named in this project's memory or instructions), update it on every state change. If it does not answer, carry on and report in chat only.
 

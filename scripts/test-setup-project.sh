@@ -184,7 +184,7 @@ fi
 
 # --- the autoMode snippet is GENERIC and USER-scoped (v3.0.3, item 23) -----
 #
-# `permissions.autoMode.environment` applies to every project on the machine.
+# `autoMode.environment` applies to every project on the machine.
 # A snippet naming ONE repository as THE trusted repo makes the classifier read
 # every other repo as outside the trust boundary: 58 denials across 11 sessions
 # were measured, 50 of them in one consumer whose commands began with a
@@ -213,6 +213,22 @@ else
 fi
 # The paired negative: the singular, path-naming form must be gone. Without it
 # the row above would pass while the defective line was still printed too.
+expect "sh snippet names the key's real place, top-level autoMode" "0 1" \
+  "$(grep -c 'permissions.autoMode' "$TMPROOT/automode.out") $(grep -c 'in autoMode.environment in' "$TMPROOT/automode.out")"
+
+# v7.7.0: nothing may be half done. Without node the manifest cannot be written; without --target-path in the toolkit
+# checkout the target would be the toolkit itself.
+SELF_OUT=$(bash "$ROOT/setup-project.sh" --variant general --project-name Self --dry-run 2>&1); SELF_RC=$?
+expect "sh: the toolkit itself as target is refused" "1 yes" \
+  "$SELF_RC $(printf '%s' "$SELF_OUT" | grep -q -- '--target-path' && echo yes || echo no)"
+if [ "$(uname -s)" = Linux ] && [ -x /usr/bin/node ] || ! [ -x /usr/bin/bash ]; then
+  NN="$TMPROOT/no-node"; mkdir -p "$NN/bin"; ln -s /usr/bin/* "$NN/bin/" 2>/dev/null; rm -f "$NN/bin/node" "$NN/bin/nodejs"
+  NN_OUT=$(PATH="$NN/bin" bash "$ROOT/setup-project.sh" --variant general --project-name NoNode --target-path "$NN/project" 2>&1); NN_RC=$?
+  expect "sh: without node: refused before anything is written" "1 yes no" \
+    "$NN_RC $(printf '%s' "$NN_OUT" | grep -q 'node is not on PATH' && echo yes || echo no) $([ -e "$NN/project" ] && echo yes || echo no)"
+else
+  skip "sh: without node: refused before anything is written" "needs Linux tools in /usr/bin" 1
+fi
 expect "sh snippet names no single repo as THE trusted repo" 0 \
   "$(grep -cF -- '**Trusted repo**:' "$TMPROOT/automode.out")"
 
@@ -1149,6 +1165,15 @@ if [ -n "$PSBIN" ] && [ -f "$ROOT/setup-project.ps1" ]; then
     "$(derived_value_only "$(derived_line "$PSDGDIR/rust-override" 'Gate')")"
 else
   skip "setup-project.ps1 default Gate rows" "no PowerShell on this host" 5
+fi
+
+# v7.7.0: the same refusal in the PowerShell script.
+if [ -n "$PSBIN" ]; then
+  SELF_OUT=$("$PSBIN" -NoProfile -ExecutionPolicy Bypass -File "$ROOT/setup-project.ps1" -Variant general -ProjectName Self -DryRun 2>&1); SELF_RC=$?
+  expect "ps1: the toolkit itself as target is refused" "1 yes" \
+    "$SELF_RC $(printf '%s' "$SELF_OUT" | grep -q -- '-TargetPath' && echo yes || echo no)"
+else
+  skip "ps1: the toolkit itself as target is refused" "no PowerShell on this host" 1
 fi
 
 echo "----------------------------------------------------------------"
