@@ -1,150 +1,88 @@
-[Back to README](../README.md)
-
 # Getting Started
 
-The toolkit is a template repository and the Claude Code plugin `cct@dagonet`: the plugin brings the agents, skills, report style and enforcement hooks to every session on your machine, and `setup-project` copies the per-project files (instructions, workflow, rules, MCP permissions, the plugin-off guard, the pre-push hook) into your project and records them in a manifest so `/cct:sync-template` can update them later. It ships no application code. This guide covers everything you need before running the setup script — prerequisites, optional dependencies, and adoption tiers — so you can decide how much of the setup to use.
+[Back to README](../README.md)
 
-## Core Prerequisites (All Templates)
+What you need, and how much of it you want. After this page: [set up a project](setup.md).
 
-| Dependency | Min Version | Purpose |
+The toolkit has two parts, and you can start with the first alone:
+
+```mermaid
+flowchart LR
+  A["Plugin cct<br/>once per machine"] --> B["Project template<br/>once per project"]
+  B --> C["Extras:<br/>language plugin, optional plugins,<br/>MCP servers"]
+```
+
+- **The plugin `cct`** gives every session agents, skills, guards and a report style.
+- **The template** gives a project its instructions, its build gate and the guards that need them.
+
+## Three steps up
+
+### 1. Minimum
+
+1. Install Claude Code, Git and [a JSON reader for the hooks](#what-you-need).
+2. In Claude Code, type this and restart the session:
+   ```
+   /plugin marketplace add dagonet/claude-code-toolkit#v7.5.0
+   /plugin install cct@dagonet
+   ```
+3. Clone this repository and [run the setup script](setup.md) for your project.
+
+You have the whole agent team, the workflow and the gate. A permission for an MCP server that you do not have does no harm.
+
+### 2. Recommended
+
+4. Install the GitHub CLI and sign in: `gh auth login`.
+5. Turn on the official **github** plugin and set `GITHUB_PERSONAL_ACCESS_TOKEN`. The toolkit's own agents need Docker's gateway for their GitHub tools ([why](../mcp-servers/HOWTO.md#official-github-plugin)).
+6. Install the plugin of your language, for example `/plugin install dotnet-tools@dagonet`. It brings a coder agent.
+7. Install the `superpowers` plugin. The rules name its skills, for example for debugging and for writing tests first.
+
+### 3. Everything
+
+8. Install `template-sync-tools`, so that `/cct:sync-template` can [update the project](template-sync.md) later.
+9. Take the [optional plugins](../README.md#optional-plugins) you want: `cct-guards`, `cct-learning`, `cct-helpers`, `cct-jev`.
+10. Add [MCP servers](#mcp-servers) you have a use for.
+11. Set up your own `~/.claude`: [`user-level-reference/README.md`](../user-level-reference/README.md). If you have a `settings.json`, merge it, do not overwrite it.
+
+## What you need
+
+| | Version | Why |
 |---|---|---|
-| **Claude Code CLI** | Latest | `npm install -g @anthropic-ai/claude-code` |
-| **The cct plugin** | this release | `/plugin marketplace add dagonet/claude-code-toolkit#v7.5.0`, then `/plugin install cct@dagonet`, then restart the session. **Required:** a synced project refuses every tool call until the plugin is active. Upgrading from v4.x: see [Install in the README](../README.md#install) |
-| **A JSON parser for the hooks** | `node` 18+, `python3` 3.8+ or `jq` 1.6+ | The enforcement hooks parse their stdin payload with the first one they find. Native Claude Code installs do **not** ship `node`, so on those boxes make sure `python3` or `jq` is on PATH — with none of the three, every shell command and file read is refused in every repo (the git gates and `deny-secret-reads` fail closed). `node` unlocks the full set: `read-size-gate` and `bash-output-guard` (if `cct-guards` is installed), `enforce-delegation`, `enforce-agent-contract` and the retro hooks (if `cct-learning` is installed) are node-only. |
-| **Git** | Any recent | Version control |
-| **GitHub CLI (`gh`)** | Latest | GitHub integration (must be authenticated via `gh auth login`) |
-| **PowerShell** | 5.1+ | `setup-project.ps1` — Windows only |
-| **Bash** | Any recent | `setup-project.sh` — Linux/macOS only |
+| Claude Code | latest | `npm install -g @anthropic-ai/claude-code` |
+| Git | recent | |
+| `node` 18, `python3` 3.8 or `jq` 1.6, or later | one of them | the hooks read their input with it |
+| GitHub CLI `gh` | latest | pull requests and issues |
+| Bash 4 with `node`, or PowerShell 5.1 | | the setup script. macOS ships Bash 3.2: install a newer one |
 
-> **Cross-platform note**: The setup script has two variants. Windows users run `setup-project.ps1` (PowerShell). Linux/macOS users run `setup-project.sh` (Bash). Both produce identical output.
+- **Without any JSON reader** every shell command and file read is refused, in every repository.
+- **Without `node`** these hooks do nothing: `enforce-delegation`, `enforce-agent-contract`, and in optional plugins `read-size-gate`, `bash-output-guard`, `retro-ledger` and `retro-brief`. A native installation of Claude Code does not bring `node`.
+- **A toolkit project refuses every tool call** while the plugin is not active.
 
-## Template-Specific Dependencies
+### Per variant
 
-Choose the template that matches your project's tech stack. Each may require additional tooling beyond the core prerequisites.
-
-| Template | Additional Dependencies |
+| Variant | In addition |
 |---|---|
-| **General** | None beyond core |
-| **Dotnet** | .NET SDK 8.0+ |
-| **Dotnet-MAUI** | .NET SDK 8.0+ with MAUI workload, Docker Desktop (if using SQLite MCP) |
-| **Rust-Tauri** | Rust toolchain via rustup (cargo, rustc, rustfmt, clippy), Tauri CLI |
-| **Java** | JDK 17+ (or 21+), Maven 3.9+ or Gradle 8+ |
-| **Python** | Python 3.10+, pip/poetry/uv |
+| `general` | nothing |
+| `dotnet` | .NET SDK 8 or later |
+| `dotnet-maui` | the same with the MAUI workload |
+| `rust-tauri` | Rust with cargo, rustfmt and clippy; the Tauri CLI; Node |
+| `java` | JDK 17 or 21; Maven 3.9 or Gradle 8 |
+| `python` | Python 3.11 or later; pip, Poetry or uv |
 
-## MCP Servers
+## MCP servers
 
-All templates pre-permit the full set of MCP servers in `settings.json`. Servers are registered at **two scopes** (see `docs/architecture.md` → MCP Layering):
+All of them are optional. Builds, tests, `git` and `gh` run in the shell, and the gate needs no MCP server.
 
-- **User-level** (`~/.claude.json`, top-level `mcpServers` — or just `claude mcp add --scope user`): universal tools loaded in every session.
-- **Project-level** (`<project-root>/.mcp.json`): language/framework tools loaded only in repos that register them. Generated per-variant by `setup-project.{sh,ps1}` — see `docs/templates.md` for the matrix.
-
-> These are the only two locations Claude Code reads. `~/.claude/.mcp.json` is not a thing, `<project>/.claude/.mcp.json` is not read either, and an `mcpServers` key inside `settings.json` is silently ignored. See `docs/architecture.md` → *MCP Layering*.
-
-If a server is not registered in the active scope, the permission is a harmless no-op.
-
-### User-Level Servers
-
-Since v6.1 these are plugins of the `dagonet` marketplace: `claude plugin install <name>@dagonet` (needs `uv`; README *MCP server plugins*); no clone needed.
-
-#### Custom Python servers from [`mcp-dev-servers`](https://github.com/dagonet/mcp-dev-servers)
-
-| Server | Tools | Requires |
+| Server | For | How to get it |
 |---|---|---|
-| **git-tools** | 34 git operations | Python 3.11+, GitPython — **optional**: nothing in the toolkit requires it, and git work routed through it bypasses the three git gates, which key on `Bash`/`PowerShell` commands |
-| **github-tools** | 17 (releases, workflows, PR hygiene) | Python 3.11+, `gh` CLI |
-| **python-tools** | 7 (wheel/sdist inspect, pytest, ruff, uv build, coverage) | Python 3.11+, `uv`, `pytest`, `ruff`, `coverage` |
-| **ollama-tools** | 6 (local LLM, project mapping) | Python 3.11+, Ollama |
+| GitHub, official | pull requests, issues | the official plugin; needs a token |
+| `template-sync-tools` | `/cct:sync-template` | `bash server/install.sh` or `server\install.ps1` in this repository, then an entry in `~/.claude.json` |
+| `github-tools`, `ollama-tools` | releases and workflows; local models | [plugins](../README.md#mcp-server-plugins), need `uv` |
+| `dotnet-tools`, `rust-tools`, `python-tools` | build and test results in short form | plugins; setup turns the first two on for the project |
+| `git-tools` | git as MCP tools | plugin. It bypasses the git guards, so leave it out if in doubt |
+| `windows-mcp` | tests of desktop apps | setup writes it for `dotnet-maui` and `rust-tauri`; needs `uvx` |
+| `sqlite` | looking into a database | setup writes it with `--sqlite-db-path` |
+| Context7, Playwright | documentation of libraries; a browser | plugins of Claude Code |
+| SearXNG, Open Brain | own search; memory across sessions | your own installation |
 
-#### `template-sync-tools` (ships with this toolkit, not `mcp-dev-servers`)
-
-This server lives in `server/` in **this** repo — it is not part of the `mcp-dev-servers` clone above, so it needs no fork/clone of that private repo and no `--mcp-dev-servers-path`.
-
-| Server | Tools | Installed by | Requires |
-|---|---|---|---|
-| **template-sync-tools** | 10 (manifest load/migrate, status, diff, apply, finalize, verify, placeholders, cross-variant) | `bash server/install.sh` (Linux/macOS) or `server\install.ps1` (Windows), run from a `claude-code-toolkit` checkout | Python 3.11+, Git |
-
-The install script creates `server/.venv` and prints the console-script exe path. `setup-project.{sh,ps1}` prints a `template-sync-tools` snippet for `~/.claude.json` and does not write it; add the entry to `~/.claude.json` yourself, pointing it at the printed path. See [`mcp-servers/HOWTO.md`](../mcp-servers/HOWTO.md) → *Template Sync Tools* for the full install / re-register / restart migration, including moving off an older `mcp-dev-servers`-hosted registration.
-
-#### Official / third-party user-level servers
-
-| Server | Source | Required? |
-|---|---|---|
-| **GitHub (official plugin)** | `@claude-plugins-official` → hosted at `api.githubcopilot.com/mcp` | Strongly recommended (40+ tools). Requires `GITHUB_PERSONAL_ACCESS_TOKEN` env var. |
-| **Context7** | Claude Code plugin | Optional (library doc lookup) |
-| **Playwright** | Claude Code plugin | Optional (browser automation) |
-| **Context Mode** | Claude Code plugin | Optional (context window optimization) |
-| **SearXNG** | Self-hosted | Optional (privacy-focused search) |
-| **Open Brain** | Third-party | Optional (persistent memory) |
-
-### Project-Level Servers
-
-`windows-mcp` and `sqlite` are written to `<project-root>/.mcp.json` by setup; `dotnet-tools` and `rust-tools` are plugins, enabled per clone. Only load in repos that actually need them.
-
-| Server | Used by variants | Tools | Requires |
-|---|---|---|---|
-| **dotnet-tools** | dotnet, dotnet-maui | 19 (.NET build/test/NuGet/EF) | `uv` and the .NET SDK; `claude plugin install dotnet-tools@dagonet` |
-| **rust-tools** | rust-tauri | 4 (cargo build/test/clippy) | `uv` and the Rust toolchain; `claude plugin install rust-tools@dagonet` |
-| **windows-mcp** | dotnet-maui, rust-tauri | desktop automation | `uvx` on PATH (auto-installs `windows-mcp` package) |
-| **sqlite** | any (opt-in) | DB inspection | `--sqlite-db-path` flag at setup time |
-| **godot-tools** | any (opt-in) | Godot 4.x integration | Node.js, Godot 4.x |
-
-### Without MCP Servers
-
-Agents have **Bash fallbacks** for the build-tool servers: `dotnet-tools:dotnet-coder` (if `dotnet-tools` is installed) falls back to `dotnet build` / `dotnet test`, `rust-tools:rust-coder` to `cargo build` / `cargo test`; `java-tools:java-coder` and `python-tools:python-coder` use Bash `mvn` / `gradle` and `pytest` / `ruff` directly by design (the templates register no Java or Python MCP tools). Git and `gh` are native CLI calls in every variant — the hooks parse and gate them, so no git MCP server is involved — and the build/test gate is `cct-gate`, which needs no MCP server at all. Unregistered servers produce harmless permission warnings in `settings.json`.
-
-See [MCP Server Installation Guide](../mcp-servers/HOWTO.md) for detailed setup instructions.
-
-## Superpowers Skills (Plugin Dependency)
-
-The repo references the `superpowers:*` skills (brainstorming, TDD, debugging, etc.). These are a **separate Claude Code plugin** installed at user-level. New users must either install the superpowers plugin or remove `superpowers:` skill references from agents and CLAUDE.md files.
-
-## Adoption Tiers
-
-You do not need everything installed to get value. Pick the tier that matches your needs.
-
-### Tier 1 -- Bare Minimum
-
-1. Install Claude Code CLI, Git, and one JSON parser for the hooks (`node`, `python3` or `jq` — `node` covers all of them)
-2. Install the cct plugin (`/plugin marketplace add dagonet/claude-code-toolkit#v7.5.0`, then `/plugin install cct@dagonet`) and restart the session
-3. Clone this repo and run the setup script targeting your project:
-   - **Windows**: `setup-project.ps1`
-   - **Linux/macOS**: `setup-project.sh`
-4. Ignore MCP permission warnings in `settings.json`
-
-This gives you the full agent team, workflow, and session bootstrap -- just without MCP tool acceleration, and without the optional plugins (v7.0.0 and later): the cost guards (`cct-guards`), the learning loop (`cct-learning`), the helper skills (`cct-helpers`) and Jev routing (`cct-jev`), each installed by name, e.g. `/plugin install cct-guards@dagonet`. See the README's *Optional plugins*.
-
-> **Adopting `user-level-reference/settings.json`: merge, do not overwrite.** Your own
-> `~/.claude/settings.json` carries personal keys the reference does not know about
-> (`advisorModel`, `autoCompact*`, `contextCompactionThreshold`, `statusLine`, your model
-> pins). Copy in only the `permissions.deny` entries, keeping everything else: a short Python
-> script that loads both files as JSON, unions `permissions.deny` and writes your file back.
-> The hooks, agents and skills are not copied by hand: they come from the cct plugin (step 2 above).
-
-### Tier 2 -- Recommended
-
-Everything in Tier 1, plus:
-
-5. Install GitHub CLI and authenticate (`gh auth login`)
-6. Enable the official **github** plugin at user-level and set `GITHUB_PERSONAL_ACCESS_TOKEN`
-7. Install the language SDK for your chosen template (.NET / Rust / Java / Python), and the language plugin if you want its coder agent (`/plugin install dotnet-tools@dagonet`; `python-tools`, `rust-tools` and `java-tools` likewise)
-
-This adds GitHub integration and language-specific build/test support.
-
-### Tier 3 -- Full Experience
-
-Everything in Tier 2, plus:
-
-8. Install the toolkit's own `template-sync-tools` server, once per `claude-code-toolkit` checkout: `bash server/install.sh` (Linux/macOS) or `server\install.ps1` (Windows) — see *`template-sync-tools` (ships with this toolkit, not `mcp-dev-servers`)* above for registration details
-9. Install the `dotnet-tools` / `rust-tools` plugin; setup enables it for the clone when it is installed
-10. Install Ollama + models for local LLM processing
-11. Install the superpowers plugin
-12. Install `uvx` (for windows-mcp auto-config on dotnet-maui/rust-tauri), Open Brain, SearXNG as desired
-
-This unlocks every MCP tool, skill, and automation the templates reference.
-
-## Next Steps
-
-Once you have the prerequisites for your chosen tier, proceed to the setup guide for your platform:
-
-- [Setup walkthrough (Windows + Linux/macOS)](setup.md)
-- **Comparing templates**: [templates.md](templates.md)
+- **Installation in detail:** [`mcp-servers/HOWTO.md`](../mcp-servers/HOWTO.md).
+- **Where a server is registered:** [MCP layering](architecture.md#mcp-layering). A wrong place is ignored without a word.

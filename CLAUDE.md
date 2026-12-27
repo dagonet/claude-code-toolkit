@@ -1,33 +1,59 @@
 # claude-code-toolkit
 
-Template repo for bootstrapping projects with Claude Code config. It ships no application code — the deliverable is the config itself.
+The source of the plugin `cct`, of six project templates and of their setup. No application code: the configuration is the product.
 
 ## Layout
 
-- `templates/<variant>/` — six variants: `general`, `dotnet`, `dotnet-maui`, `rust-tauri`, `java`, `python`. Each carries `CLAUDE.md`, `AGENT_TEAM.md`, `PROJECT_CONTEXT.md`, `PROJECT_STATE.md`, `gitignore`, `.claude/{settings.json,project-instructions.md,rules/}`.
-- `user-level-reference/` — the copyable source for `~/.claude/` (CLAUDE.md, settings.json). Since v5.0 the agents, skills, output style and hooks ship in the cct plugin, whose root is the repo root: `agents/`, `skills/`, `output-styles/`, `hooks/hooks.json`; since v7.0.0 the optional plugins (`cct-guards`, `cct-learning`, `cct-helpers`, `cct-jev`, the language and MCP server plugins) live under `plugins/<name>/`.
-- `hooks/` — the canonical enforcement hooks, referenced by both template settings and agent frontmatter.
-- `scripts/` — verification and propagation tooling. `setup-project.sh` / `.ps1` bootstrap a project.
-- `docs/plans/` — plans are committed markdown here, not ephemeral plan-mode files.
+- `templates/<variant>/`: `general`, `dotnet`, `dotnet-maui`, `rust-tauri`, `java`, `python`.
+- `agents/`, `skills/`, `output-styles/`, `hooks/`, `bin/`: the plugin `cct`. **Its root is the root of this repository.**
+- `plugins/<name>/`: the optional plugins.
+- `user-level-reference/`: the source for `~/.claude/`.
+- `server/`: the MCP server behind `/cct:sync-template`.
+- `scripts/`: checks, tests, installer. `setup-project.sh` and `.ps1` set up a project.
+- `docs/plans/`: plans are committed files here, never only in plan mode.
+
+More: `docs/architecture.md`. Writing about the toolkit: short sentences, no line over 400 characters (check 91).
 
 ## Gate
 
-`bash scripts/verify-template-consistency.sh`, `bash scripts/test-hooks.sh`, and `bash scripts/test-server.sh` are the gate. All three must be green before a commit is claimed done. The gate command list is **three** since v4.0: `scripts/test-setup-project.sh` (bootstrap fixtures) is still **invoked from** `verify-template-consistency.sh` as check 27, and `scripts/test-server.sh` — the template-sync server's pytest suite in `server/tests`, run with the venv `bash server/install.sh` creates — is the third command, run at merge time by `run-gate.sh` and **not** on the per-commit `**Test**` path, which would double it. A missing venv fails that command loudly (`bash server/install.sh` once per checkout); it never skips. `scripts/verify-user-level-drift.sh` checks the live `~/.claude/` against a release: the rendered `CLAUDE.md` equal, `cct@dagonet` installed and enabled at that release's `VERSION`, no path from `scripts/lib/v4-user-leftovers.txt` present, `autoMode.environment` in `settings.json` equal to the reference, and `hooks/verify-hooks.sh --report` clean against the live HOME (no stale v4 registration); the reference leads, the live copy follows per the CHANGELOG's downstream-migration section. **A release is not done until that script reports 0 drift** — it is the delivery probe, replacing "remember to re-copy `SKILL.md`" with something that executes.
+All three must be green before a commit counts as done:
 
-`scripts/test-hooks-parser-matrix.sh` runs `test-hooks.sh` in all three parser configurations (node, python3-only, jq-only) and **asserts the restricted runs skip a non-zero, in-band number of assertions** — a restricted configuration reporting zero skips is proof the restriction did not apply, not proof of improvement. Run it before a release, and after anything touching `hooks/lib/json.sh` or a hook that embeds a node program. It is deliberately **NOT** in the three-command gate list: three full suite runs take about 10 minutes with `TEST_HOOKS_JOBS=10` (90 and more one after the other), too much for every merge. Never re-derive the procedure by hand — the hand-run version was performed wrongly and the wrong result looked right.
+1. `bash scripts/verify-template-consistency.sh` (also runs the setup tests, check 27)
+2. `bash scripts/test-hooks.sh`
+3. `bash scripts/test-server.sh`. It needs `bash server/install.sh` once per checkout, and fails without it
 
-Since v2.2.6 this repo gates ITSELF for real: v2.2.5 added the root `PROJECT_CONTEXT.md` the gates **read**, and v2.2.6 added the root `.claude/settings.json` that **registers** them — without both, `pre-commit-test.sh` and `gate-before-merge.sh` are registered nowhere and run on no commit, with every consistency assertion green — a census over config cannot see whether the config is REGISTERED. Do not reach for a clock to check this: a PreToolUse hook completes before the Bash tool runs the command, so a timer started inside the command cannot observe it. Read the registration, or observe a side effect that outlives the hook. `.claude/settings.json` is a tracked file under `/.claude/`, and so is the repo-local `.claude/skills/self-review/`; the root `.gitignore` re-includes them with `/.claude/*` + `!/.claude/settings.json` + `!/.claude/skills/` (narrowed to `/.claude/skills/self-review/`), because git never descends into an excluded *directory*. The split: `**Test**` (the consistency script alone, 58-117s measured) runs on every commit via `hooks/pre-commit-test.sh`, and `**Gate**` (consistency + `test-hooks.sh` + `test-server.sh`; the parallel `test-hooks.sh` measured at 264s on 16 processors, about 29 minutes serial) is what `hooks/run-gate.sh` runs (with `test-hooks.sh` in ten parallel parts on a machine with ten or more processors, `docs/verification.md`) to write the gate artifact — since v4.0.1, `<common git dir>/gate/last-pass.<sha>.json` (inside `.git`, shared by every worktree, never a working-tree object; see `gc_gate_dir` in `hooks/lib/git-cmd.sh`) — for `hooks/gate-before-merge.sh`. The split is deliberate — one command for both would put several more minutes on every commit. One consequence to keep in mind when touching the suite: `test-hooks.sh` now runs as a CHILD of `run-gate.sh`, which exports `RUN_GATE_ACTIVE=1`, so the suite unsets it — left inherited, it trips the recursion guard in every fixture that nests `run-gate.sh`, and those fixtures skip instead of running. The suite must not answer differently depending on who invoked it. (The CHANGELOG holds the assertion and skip counts; this file deliberately names none, so there is only one place for them to drift out of.)
+- **At each commit** `hooks/pre-commit-test.sh` runs `**Test**`: only the first script.
+- **Before a merge** `bash hooks/run-gate.sh` runs `**Gate**`: all three. It leaves its result in `<common git dir>/gate/`, where `hooks/gate-before-merge.sh` looks for it. Do not make one command of both.
+- **This repository guards itself:** the root `PROJECT_CONTEXT.md` holds the commands, the root `.claude/settings.json` registers the hooks. Without either one the gates do nothing. The consistency script checks both.
+- **Is a gate active?** Read the registration, or look for something the hook leaves behind. Do not measure time: a hook ends before the command starts.
+- **`.claude/` is ignored** except `settings.json` and `skills/self-review/`. A new tracked file there needs its own line in `.gitignore`.
+- **`test-hooks.sh` clears `RUN_GATE_ACTIVE`,** which `run-gate.sh` exports. Keep it so: the suite must give the same answer whoever starts it.
+- **Counts of tests and skips** stand only in the CHANGELOG.
 
-**Self-reference risk, and the escape hatch.** The gates now enforce against the repository that defines them, so a bug in `hooks/pre-commit-test.sh` can block the very commit that fixes `hooks/pre-commit-test.sh`, and the same holds for `hooks/lib/json.sh`, `hooks/lib/git-cmd.sh` and `scripts/verify-template-consistency.sh`. **Read the block message first** — it is far more often a real red gate than a broken hook. When it genuinely is the hook, the documented escape is the pre-existing kill switch: create `.claude/git-guard-off` under the process cwd, make the one fix, delete it again. Never leave it in place, and never commit it.
+### Around a release
+
+- **`bash scripts/test-hooks-parser-matrix.sh`**, also after a change in `hooks/lib/json.sh` or in a hook with a node program. It runs the suite with node, with python3 only and with jq only, and takes about 12 minutes with `TEST_HOOKS_JOBS=10` (alone about 90), so it is not part of the gate. Never do these runs by hand. A restricted run without skips proves that the restriction did not work.
+- **After the release, `bash scripts/verify-user-level-drift.sh`** compares `~/.claude/` with it. The reference leads, the live copy follows by the CHANGELOG's migration steps. **A release is not done until it reports 0 drift.**
+
+### When a hook blocks its own repair
+
+A bug in `pre-commit-test.sh`, `hooks/lib/json.sh`, `hooks/lib/git-cmd.sh` or the consistency script can block the commit that repairs it.
+
+1. **Read the message first.** Most often the gate is really red.
+2. If it is the hook: create `.claude/git-guard-off` in the current folder, make this one repair, delete the file.
+3. Never leave it there, never commit it.
 
 ## Invariants
 
-- `AGENT_TEAM.md` and `.claude/settings.json` are **byte-identical across all six variants**. `verify-template-consistency.sh` asserts this — edit `templates/general/` first, then `cp` to the other variants.
-- `.claude-plugin/plugin.json` `version` equals `VERSION` (check 72); without the bump, machines receive no update.
-- The plugin root is the repo root, so a root `.mcp.json`, `settings.json`, `commands/` or `.lsp.json` would load machine-wide in every project; none is tracked.
-- Plugin `agents/*.md` must not carry project-only frontmatter `hooks:` (check 75) — they would fail closed in repos without a `hooks/` directory.
-- Every file is **LF**. `scripts/template_propagate_to_variants` can emit CRLF — normalize afterwards.
-- Never rewrite a file containing non-ASCII through PowerShell `Get-Content`/`WriteAllText` (PS 5.1 mojibakes UTF-8). Use Bash or the Edit tool.
-- **Every release adds a measured column to the always-loaded context table** in `docs/architecture.md` (*Context Budget*): `wc -c` on the shipped files at that release, in two subtotals — **harness-injected at session start** (variant `CLAUDE.md` + unscoped `.claude/rules/project.md` + the `.claude/project-instructions.md` seed + the user-level `CLAUDE.md` + the `pm-report` style; the file set check 35 caps) and **at the end of bootstrap** (+ `PROJECT_CONTEXT.md`, which the model reads on instruction) — plus the per-variant row and one line under "What moved". The table keeps **the last four releases**: the oldest column, its line and the per-variant figures that the new row replaces move unchanged to `docs/history.md`, which holds all older ones. Never carry a figure forward arithmetically, and never present an older column as the current state.
-- **Every release runs `/self-review`** (the repo-local skill in `.claude/skills/self-review/`) and ships its `docs/self-review/<date>.md` in the release PR; nothing in the report is applied without the user's approval of that item.
-- This file carries the literal `context-mode` deliberately — in this bullet. That plugin's MCP launcher (`start.mjs`) appends its 63-line routing block to `<project>/CLAUDE.md` on **every server spawn** unless the file already contains that substring, and the substring is its only idempotency guard. Check 37 asserts the sentinel in all six variants **and here**, and re-measures the guard predicate in the installed plugin so a change there goes red rather than silent. Removing the word re-arms the injection.
+- **The same in all six variants, byte for byte:** `AGENT_TEAM.md` and `.claude/settings.json`. Edit `templates/general/`, then `cp` to the others.
+- **`VERSION` equals `version` in `.claude-plugin/plugin.json`** (check 72). Without the new number no machine gets the update.
+- **Never track a root `.mcp.json`, `settings.json`, `commands/` or `.lsp.json`:** the plugin would load it in every project.
+- **No `hooks:` in the head of `agents/*.md`** (check 75): it would block in repositories without a `hooks/` folder.
+- **LF only.** `template_propagate_to_variants` can write CRLF: normalize afterwards.
+- **Never rewrite a file with non-ASCII characters through PowerShell** `Get-Content` or `WriteAllText`: 5.1 breaks UTF-8. Use Bash or the Edit tool.
+- **`context-mode`:** this word must stay in this file and in every variant's `CLAUDE.md` (check 37). That plugin adds 63 lines to a `CLAUDE.md` without it, at every start of its server.
+
+## Every release
+
+- **Measure the always-loaded files** and add a column to the table in `docs/architecture.md` → *Context Budget*, and only there. What counts and how: `architecture.md` → *How it is measured*. Use `wc -c` at the release's commit; never carry a number forward or calculate it, never show an old column as today's.
+- **Run `/self-review`** and ship its report, `docs/self-review/<date>.md`, in the release's pull request. Apply nothing from it without the user's approval of that item.
