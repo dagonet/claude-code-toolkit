@@ -5940,7 +5940,6 @@ echo
 note "Check 91: documents hold no more lines over 400 characters than their fixed number (0 for a file not listed)"
 C91_CAPS='
 7 .claude/skills/self-review/SKILL.md
-1 PROJECT_CONTEXT.md
 7 PROJECT_STATE.md
 1 README.md
 2 agents/coder.md
