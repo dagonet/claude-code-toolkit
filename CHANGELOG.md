@@ -20,8 +20,12 @@ Minor. Large data can move to a NAS or a second drive and come back. Backlog ite
 ### Known gaps
 - An archive is not a backup: after the move it holds the only copy.
 - The comparison may read a file from this machine's memory instead of the NAS's disk.
+- What is written into an entry in the last moment, between the final check and the removal of the original, is lost.
+- After a hard kill the lock may have to be removed by hand; on macOS and Windows always. The message names it.
+- Two cloned machines with the same name and the same machine id are not told apart.
 - Links, special files and repositories are refused. Hard links become separate files, extended attributes are not kept.
 - A running program that uses an entry is seen on Linux only.
+- A NAS that changes times later, or adds files of its own to the copy, stops every move. Nothing is lost, but the archive cannot be used there.
 - Not tried on a real NAS yet, nor on Windows or macOS.
 
 ### Downstream migration

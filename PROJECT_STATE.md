@@ -4,8 +4,8 @@
 
 - **Goal:** the data archive (v7.8.0), up to the point where only the user can go on (B-56).
 - **Done:** v7.4.0 to v7.7.0, released and installed on the Linux server. Merge consent is on there since 2026-12-27.
-- **Current step:** the code of the archive is being corrected after its second safety review. The Windows tests of v7.7.0 ended with 3 failures of 8,860 (B-60).
-- **Next step:** the pull request of v7.8.0; then release, installation and a trial with the NAS.
+- **Current step:** the pull request of v7.8.0 waits for the user's merge. The Windows tests of v7.7.0 ended with 3 failures of 8,860 (B-60).
+- **Next step:** release and installation of v7.8.0, then a trial with the NAS.
 - **Waits for the user:** the paths of the NAS for a trial; the inventory of both machines and the data folders (B-58); ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
 
 ## Backlog
@@ -35,7 +35,8 @@
 - B-54 [p4] `enforce-agent-contract` lets a bold `**Gate:**` with nothing behind it pass (review of B-53)
 - B-57 [p4] A goal's text is one line by rule, so in this repository a long goal counts as a wall of text in check 91 (found 2026-12-27)
 - B-58 [p4] [waiting] [2026-12-27] Left of the goal B-48: look at the inventory of both machines with the user, and give each active project its data folder
-- B-59 [p4] Archive of `cct-data`, small things from its second safety review: some interrupts print nothing (58 of 1,582); a full copy left in the archive is not in the report; inodes that change on a network drive are untested (found 2026-12-27)
+- B-59 [p4] Archive of `cct-data`, what its safety reviews left, no data at risk: with a full home drive the clean-up fails and a message is wrong (a tested one-line fix is in the review: compare without a scratch file)
+- B-62 [p4] Archive, more of the same: one refused attribute costs the dates of all files; a read error removes the unfinished copy; two locks can look alike without a machine id; some interrupts print nothing; a leftover full copy is not in the report
 - B-60 [p3] The line at session start (`order-brief`) takes a fixed 3.5 s on the idle PC, whatever the project; two rows with a time limit fail there. 42 process starts at 18 ms explain only a part: trace it with times first. A third row, `cct-clean: git refuses`, expects `/tmp/...` where git on Windows prints `C:/Users/...` (v7.7.0, 2026-12-27)
 - B-61 [p4] The drift check does not say that `permissions.deny` lacks entries of the reference: on the PC the five names of the `git-tools` plugin's writing tools were missing, only the old names were denied (seen at the installation of v7.7.0, 2026-12-27)
 - B-8 [p5] (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes

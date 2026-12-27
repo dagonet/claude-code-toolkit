@@ -189,14 +189,16 @@ A step that fails stops the move, and the original stays. Most messages say what
 | `the archive is not connected` | the folder or its marker file `.cct-archive` is missing. An empty mount point looks like that | connect the drive; never create the marker by hand |
 | `in the archive, which is not connected` | the entries are there, nobody can look now | nothing |
 | `marked as archived, but also here` | the move was killed before the original was gone | delete the one here only if every file in it is the same in the archive. If not, the one here may be newer: keep it |
-| `unfinished copies` | a move broke off; the part is named `.part-...` | run the same command again, it goes on; or delete the part |
-| `only that machine brings it back` | another machine archived the entry | read it in the archive, or fetch it there |
+| `unfinished copies` | a run was killed while copying; the part is named `.part-...`, here or in the archive | run the command again, it starts a fresh copy. Delete the part only when the entry itself is there, complete, and no run is at work |
+| `only that machine brings it back` | another machine archived the entry | read it in the archive, or fetch it there. After a renaming of this machine: change the cell that the message names |
 | `it holds a link or a special file` | a NAS often cannot store these | pack the entry into one file first |
-| `the archive's index is locked` | another machine writes it, or broke off while writing | wait; if nothing runs there, remove the folder it names |
+| `another run is at work` | a run on the machine it names, or a killed one that left its lock | wait. Only when no run and no copy works there any more, remove the folder it names |
+| `once more, without times and rights` | a NAS may refuse them; the contents are compared all the same | nothing; to keep them, pack the entry into one file first |
 | `an archive is set already` | the new folder has another marker | copy the whole old archive, marker included; or remove `~/cct-data/archive-place` when nothing is archived |
 
 - **The archive explains itself:** `<archive>/<project>/INDEX.md` has each row, with the machine that moved the entry.
-- **It takes time:** each file is read twice. Large entries can run in the background.
+- **It takes time:** each file is read twice. Large entries can run in the background. A move that broke off starts from the beginning.
+- **Do not write into an entry while it moves.** A change is noticed and stops the move, except in the last moment before the original goes.
 - **Known limit:** the comparison may read a file from this machine's memory instead of the NAS's disk.
 
 ### Refusals of the item check
