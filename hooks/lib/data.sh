@@ -260,7 +260,7 @@ dd_report() {
     DD_ROWS=$(dd_rows) || { echo "INDEX.md cannot be read, or has no table with the columns what and keep until"; return 1; }
   elif _dd_there "$DD_REAL/tmp"; then
     echo "no INDEX.md, but a tmp/: the folder may belong to something else, so nothing in it will be removed. For another folder set **Data folder** in PROJECT_CONTEXT.md"
-  elif [ -n "$DD_SET" ]; then # an empty mount point looks like this
+  elif [ -n "$DD_SET" ] && [ -z "$(ls -A "$DD_REAL")" ]; then # an empty mount point looks like this
     echo "no INDEX.md. Is the drive of this folder connected? For a new folder: cct-data --init"
     return 0
   else

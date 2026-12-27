@@ -18,7 +18,7 @@ flowchart LR
 
 ## 1. One archive place per machine
 - `cct-data --archive-to <folder>` sets it once, for all projects of this machine. The PC may use a drive letter and the server a mounted folder; both can mean the same NAS.
-- It must be on another drive. A later change is accepted only when the archived entries are in the new place.
+- It must be on another drive. A later change is accepted only when the marker of the old archive is in the new place; the entries themselves are not checked.
 - Each project gets `<folder>/<project>/`, with its own `INDEX.md`. The row of an entry goes along, with the name of the machine, so the archive explains itself, also after a new installation.
 - Another machine can read an entry there. Only the machine that archived it brings it back, so that no index goes wrong.
 - The command puts a small marker file there. **No marker, no move:** without it, a NAS that is not connected would look like an empty folder, and the data would land on the full drive again.

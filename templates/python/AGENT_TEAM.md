@@ -80,7 +80,7 @@ An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> m
 
 Always: review findings go in a PR review, test findings in a PR comment, and `PROJECT_STATE.md` `## Current Sprint` lists the sprint's items and PRs.
 
-**Data you need again, not for the repository** (exports, databases), goes into the data folder (`cct-data`), its row in `INDEX.md` at once; short-lived data into `tmp/`. `--archive` and `--fetch` need the user's yes per entry.
+**Data you need again, not for the repository** (exports, databases), goes into the data folder (`cct-data`), its row in `INDEX.md` at once; short-lived data into `tmp/`. Moving it away or back needs the user's yes per entry.
 
 ---
 

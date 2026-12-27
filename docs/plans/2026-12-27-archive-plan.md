@@ -73,7 +73,7 @@ Design: [`2026-12-27-archive-design.md`](2026-12-27-archive-design.md), approved
 **Tests** use a stand-in for `df`, because the suite has one drive. The breaks of the review focus are made with stand-ins for `cp`, `mv`, `rm`, `sync` and the checksum tool, each at the step it names. After every one: a row that says `archive` means a complete copy there, an empty cell means a complete entry here.
 
 ## Task 3: rules, documents, release
-- `AGENT_TEAM.md` in all six variants: an agent proposes entries and runs `--archive` or `--fetch` only after the user's yes for these entries, in the background when they are large. The size limit of the file may not go up.
+- `AGENT_TEAM.md` in all six variants: an agent proposes entries and runs `--archive` or `--fetch` only after the user's yes for these entries. The size limit of the file may not go up.
 - `README.md`, `docs/verification.md`, `docs/templates.md`, `docs/architecture.md`, `cct-data --help`: what is new, once each.
 - `CHANGELOG.md`, version 7.8.0, `PROJECT_STATE.md`. Known gap to name: the comparison may read a file from this machine's memory instead of the NAS's disk.
 - Full tests, whole-feature review, a real move between two drives of this server (`/dev/shm` and the disk). The NAS itself is tried with the user.

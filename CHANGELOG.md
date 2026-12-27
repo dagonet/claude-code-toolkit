@@ -9,9 +9,9 @@ Minor. Large data can move to a NAS or a second drive and come back. Backlog ite
 ### Added
 - **`cct-data --archive-to <folder>`:** the archive of this machine, one for all projects, on another drive. A marker file in it tells a connected NAS from an empty mount point.
 - **`cct-data --archive <entry>` and `--fetch <entry>`:** copy, compare every file by SHA-256, note the new place in the index, and only then remove the original. [What it says, and what to do](docs/verification.md#the-archive-of-cct-data-v780).
-- **`INDEX.md`** knows a column `where`. Archived entries are listed, never called missing. Old indexes stay valid.
+- **`INDEX.md`** knows a column `where`. Archived entries are listed, and not called missing while the archive is not connected. Old indexes stay valid.
 - **`cct-data`** shows the free space and the five largest entries.
-- **At session start** the line `data:` says when less than a tenth of the drive is free, at most 100 GB.
+- **At session start,** in a project with a data folder, the line `data:` says when less than a tenth of that folder's drive is free, at most 100 GB.
 
 ### Changed
 - **A set `**Data folder**` that is not there, or is empty,** makes `cct-data` ask for its drive. Before, it offered a new folder.

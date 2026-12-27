@@ -15989,6 +15989,9 @@ expect "data: largest: no scratch folder stays" "yes 0" "$(da_has 'largest entri
 # a set folder that is not there, or is an empty mount point
 mkdir -p "$DA/mount point"; da_ctx "$DA/mount point"; dad
 expect "data: set folder, empty: asks for its drive" "0 yes no no" "$DA_RC $(da_has 'no INDEX.md. Is the drive of this folder connected? For a new folder: cct-data --init') $(da_has 'writes one') $(da_has 'nothing to note')"
+# connected and in use, only without an index: listed as with the default folder
+: > "$DA/mount point/one.db"; : > "$DA/mount point/.two"; dad
+expect "data: set folder with files, no INDEX.md: listed, no question about its drive" "0 yes yes yes yes no" "$DA_RC $(da_has 'no INDEX.md: cct-data --init writes one') $(da_has 'not in INDEX.md') $(da_has '  one.db') $(da_has '  .two') $(da_has 'connected?')"
 da_ctx "$DA/unmounted/data"
 da_gone="the data folder $DA/unmounted/data is not there. Is its drive connected? For a new folder: cct-data --init"
 dad

@@ -169,7 +169,7 @@ Data that you need again but that is not for the repository (exports, databases,
 | `cct-data --archive <entry>` | copies it there, compares every file, and only then removes it here |
 | `cct-data --fetch <entry>` | brings it back the same way |
 
-- **The drive gets full?** A line at session start says so. Nothing moves by itself, and an agent asks you first.
+- **The drive gets full?** In a project with a data folder, a line at session start says so for that folder's drive. Nothing moves by itself, and an agent asks you first.
 - **An archive is not a backup:** after the move it holds the only copy.
 
 Another folder: `**Data folder**` in `PROJECT_CONTEXT.md`. [What stays, and why](docs/verification.md#cct-data-v770).

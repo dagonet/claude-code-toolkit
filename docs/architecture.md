@@ -283,7 +283,7 @@ General variant, in bytes. The newest column is bold.
 | **harness-injected at session start** | 18,177 | 18,177 | 18,325 | **18,325** | always |
 | `PROJECT_CONTEXT.md` | 5,331 | 5,331 | 5,331 | **5,331** | Claude reads it at the start |
 | **at the end of bootstrap** | 23,508 | 23,508 | 23,656 | **23,656** | |
-| `AGENT_TEAM.md` | 20,477 | 20,434 | 20,460 | **20,479** | on demand |
+| `AGENT_TEAM.md` | 20,477 | 20,434 | 20,460 | **20,477** | on demand |
 | `VERIFICATION_PLAYBOOK.md` | 2,519 | 2,519 | 2,519 | **2,519** | on demand |
 | skills in `cct` (with all optional plugins) | 4 (10) | 4 (10) | 4 (10) | **4 (10)** | on demand |
 | agents in `cct` (with the language plugins) | 6 (10) | 6 (10) | 6 (10) | **6 (10)** | when started, in their own context |
