@@ -16454,6 +16454,9 @@ expect "data: break: fetch: taken back: the next run finishes" "0 safe yes no" "
 arc_there; arc_at_mark "[ -e \"\$fired\" ] || echo late >> '$ARW/set/a'; : > \"\$fired\""; echo late >> "$AR/ref/set/a"; ar --fetch set
 expect "data: break: fetch: the archive's copy changes at the end: it counts again, with its row" "1 safe no yes yes" \
   "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(da_there "$ARW/set") $(da_there "$DA_D/.part-set")"
+arc_there; arc_at_sync 3 "rm -r '$DA_D/set'"; ar --fetch set
+expect "data: break: fetch: what came back is gone again at the end: the archive's copy counts, with its row" "1 safe no yes yes" \
+  "$DA_RC $(arc_safe set) $(da_there "$DA_D/set") $(da_has 'The original counts') $(arc_row set "$ARW/INDEX.md" && echo yes)"
 arc_there; arc_at_mark ": > \"\$fired\"; rm -f '$NAS/.cct-archive'"; ar --fetch set
 expect "data: break: fetch: the archive goes after the mark: the entry here counts, the copy there is named" "1 safe yes yes yes" \
   "$DA_RC $(arc_safe set) $(da_has 'The entry here counts') $(da_there "$DA_D/set") $(da_has "$ar_nasreal/set")"

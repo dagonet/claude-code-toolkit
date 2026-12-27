@@ -579,7 +579,7 @@ _dda_sure() { # the original and its copy are as compared, and nothing holds the
 # original counts again: first INDEX.md says so, then the copy becomes a part again, but only as this run compared it.
 _dda_undo() {
   local not=
-  if [ $DDA_OP = del ] && _dda_is set "$DDA_INDEX" && ! { _dda_on && _dd_there "$DDA_SRC" && _dda_compared "$DDA_FINAL"; }; then
+  if [ $DDA_OP = del ] && _dda_is set "$DDA_INDEX" && _dd_there "$DDA_FINAL" && ! { _dda_on && _dd_there "$DDA_SRC" && _dda_compared "$DDA_FINAL"; }; then
     # brought back and marked already, and now the archive is gone or the entry is in use here
     _dda_no "$1. The entry here counts: $(dd_safe "$DDA_FINAL"). Compare the archive's copy $(dd_safe "$DDA_SRC") with it, then remove that copy and its row"
     return
@@ -589,7 +589,7 @@ _dda_undo() {
     if ! _dda_put set; then not="in INDEX.md the cell where of this entry must be empty"
     elif ! _dda_on || ! _dda_put del; then not="the row of this entry in the archive's INDEX.md must go"; fi
   elif ! _dda_is set "$DDA_INDEX"; then
-    _dda_put add && _dda_put set || not="in INDEX.md the cell where of this entry must be archive, and the archive's INDEX.md needs its row"
+    _dda_on && _dda_put add && _dda_put set || not="in INDEX.md the cell where of this entry must be archive, and the archive's INDEX.md needs its row"
   fi
   [ -n "$not" ] || _dd_there "$DDA_PART" || ! _dda_compared "$DDA_FINAL" || _dda_rename "$DDA_FINAL" "$DDA_PART"
   if _dd_there "$DDA_SRC"; then _dda_no "$1. The original counts, nothing of it was removed: $(dd_safe "$DDA_SRC")"
@@ -635,7 +635,7 @@ _dda_free_name() { # <name> <its place in the archive>: nothing there has it, in
   fi
   _dd_there "$DDA_T/INDEX.md" || return 0
   [ -f "$DDA_T/INDEX.md" ] && [ ! -L "$DDA_T/INDEX.md" ] && rows=$(dd_rows "$DDA_T/INDEX.md") ||
-    { _dda_no "the archive's INDEX.md cannot be read"; return 1; }
+    { _dda_no "the archive's INDEX.md cannot be read, or has no table with the columns what and keep until: $(dd_safe "$DDA_T")"; return 1; }
   ( shopt -s nocasematch
     while IFS= read -r n; do
       [[ ${n%%$'\t'*} != "$1" ]] || { _dda_no "the archive's index has a row $(dd_safe "$1") already, without an entry. The entry here counts; if a run broke off, remove that row"; exit 1; }
@@ -648,7 +648,7 @@ EOF
 _dda_fetch() {
   local name=$1
   _dda_start "$name" || return 1
-  _dda_archived "$DDA_WAS" || { _dda_no "INDEX.md does not say that it is in the archive"; return 1; }
+  _dda_archived "$DDA_WAS" || { _dda_no "INDEX.md does not say that it is in the archive, so the entry here counts. If a run broke off and a copy is left there: compare, then remove that copy and its row"; return 1; }
   _dda_connect || return 1
   DDA_SRC=$DDA_T/$name DDA_PART=$DD_REAL/.part-$name DDA_FINAL=$DD_REAL/$name
   if [ -d "$DDA_T" ]; then DDA_ALOCK=$DDA_T/.archiving; _dda_lock "$DDA_ALOCK" || return 1; fi
