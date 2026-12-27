@@ -125,6 +125,7 @@ command -v gc_current_branch >/dev/null 2>&1 || { echo "BLOCKED: backlog-item-ch
 # BIC_DOCS holds the missing docs line of a create (see bic_docs_check), so that one refusal names both.
 # BIC_WHY follows every refusal while it is set (see bic_issue_create).
 BIC_DOCS=""; BIC_WHY=""
+BIC_NOTE=""   # what a create that passes says to the agent (bic_notes)
 bic_refuse() {
   printf 'BLOCKED: backlog-item-check: %s%s%s\n' "$1" "${BIC_WHY:+ $BIC_WHY}" "${BIC_DOCS:+ Also: $BIC_DOCS}" >&2
   exit 2
@@ -344,7 +345,16 @@ bic_issue_merge() {
 # bic_unread <create|merge>: brain mode, the backlog cannot be read. A merge waits; a create passes with one note.
 bic_unread() {
   [ "$1" != merge ] || bic_refuse "cannot read the open-brain backlog, so a merge waits: check \`brain task list\` and try again, or the user merges."
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"backlog-item-check: cannot read the open-brain backlog, so the item of this pull request was not checked."}}\n'
+  BIC_NOTE=" cannot read the open-brain backlog, so the item of this pull request was not checked."
+}
+
+# bic_notes <body>: after a create has passed, one line for the agent when there is something to say. Plain ASCII without
+# quotes, so that it needs no JSON escaping.
+bic_notes() {
+  local n
+  n=$(printf '%s' "$1" | wc -w); n=$((n))
+  [ "$n" -le 300 ] || BIC_NOTE="$BIC_NOTE this pull request's text has $n words, and the rule is at most about 200. Shorten it when it is open, but keep failed or skipped checks, risks and decisions."
+  [ -z "$BIC_NOTE" ] || printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"backlog-item-check:%s"}}\n' "$BIC_NOTE"
 }
 
 # bic_brain <create|merge>: brain mode, after bic_refs.
@@ -562,6 +572,7 @@ if [ "$bic_op" = shell ]; then
   [ -f "$bic_bfile" ] && [ -r "$bic_bfile" ] || bic_refuse "cannot read the body file '$bic_bfile': write the PR body to a file and pass its path to --body-file."
   bic_body=$(head -c 65536 "$bic_bfile")
   bic_judge create "$BIC_BASE" "$BIC_HEAD" "$bic_body"
+  bic_notes "$bic_body"
   exit 0
 fi
 
@@ -575,5 +586,7 @@ if [ "$bic_op" = merge ]; then
 fi
 json_fields "$GC_JSON" tool_input.head tool_input.base tool_input.body
 [ "$?" = 0 ] || bic_refuse "the tool input did not parse: cannot read the PR's head, base and body."
-bic_judge "$bic_op" "${JF[1]}" "${JF[0]}" "${JF[2]}"
+bic_body=${JF[2]}
+bic_judge "$bic_op" "${JF[1]}" "${JF[0]}" "$bic_body"
+bic_notes "$bic_body"
 exit 0

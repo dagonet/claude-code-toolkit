@@ -80,6 +80,8 @@ An **independent pipeline** per task: `Developer -> Code Reviewer -> Tester -> m
 
 In every mode: review findings go in a PR review, test findings in a PR comment, and `PROJECT_STATE.md` `## Current Sprint` lists the sprint's items and PRs.
 
+**Files that are not code** go into the data folder (`cct-data`), with a row in its `INDEX.md`; short-lived ones into its `tmp/`.
+
 ---
 
 ## Backlog
@@ -216,7 +218,7 @@ Context: the GitHub issue. Workflow: implement -> commit -> gate -> push -> crea
 
 ### Setup
 
-Prefer `isolation: worktree` in the agent's frontmatter (or on the Agent call) and let Claude Code create/attach the worktree — the PO does not run `git worktree add` by hand; a worktree the PO made is one the harness doesn't know it owns.
+Prefer `isolation: worktree` in the agent's frontmatter (or on the Agent call) and let Claude Code create/attach the worktree — the PO does not run `git worktree add` by hand.
 
 Fallback only (a developer agent creating its own):
 
@@ -230,7 +232,7 @@ See `PROJECT_CONTEXT.md` for the worktree base path.
 ### Rules
 
 - Each developer works **only** in its assigned worktree.
-- Max parallel workstreams as specified in `PROJECT_CONTEXT.md`. Architect **must** flag scope conflicts before parallel work begins.
+- Max parallel workstreams: `PROJECT_CONTEXT.md`. Architect **must** flag scope conflicts before parallel work begins.
 - `isolation: worktree` cuts from **`origin/main`**, not local `main` or the session branch — a worktree coder lags until an unlanded session PR lands. PO check: `git rev-list --count <base>..<session-branch>` = 0, and `git cat-file -e <base>:<path>` succeeds for every file the brief names. Untracked files are never in the worktree — hand the coder an absolute path.
 - A coder with `isolation: worktree` works where the harness puts it (`<repo>/.claude/worktrees/agent-<id>`), not in a folder the brief names. That worktree holds the coder's branch until it is removed: remove the worktree before checking that branch out elsewhere. The harness removes an unchanged one itself.
 
@@ -238,7 +240,7 @@ See `PROJECT_CONTEXT.md` for the worktree base path.
 - never points `git -C` or `cd` at the shared checkout;
 - creates another worktree from its own worktree, `git worktree add <abs path> -b <branch>`, not via `-C`; to gate a worktree, pass its path to `cct-gate`.
 
-**Background jobs outlive the agent that spawned them.** Clean up in the agent's OWN final turn, or hand it to a NAMED successor. A successor that finds a resource already released says so. If the kill is denied, report the pid and command line; never assume the job stopped.
+**Background jobs outlive the agent that spawned them.** Clean up in the agent's OWN final turn, or hand it to a NAMED successor. If the kill is denied, report the pid and command line; never assume the job stopped.
 
 ---
 
@@ -253,7 +255,7 @@ With merge consent (the user types `/cct:merges on`), the developer merges after
 2. Conflicts: resolve (prefer both changes), reformat, rebuild+retest (0 errors,
    0 new failures), commit the resolution, force-push. >10 files or >100 lines:
    message the PO to (a) guide, (b) defer, or (c) re-spawn architect.
-3. Open the PR: change a document, or add `Docs: none, <reason>` to its text.
+3. Open the PR (at most 200 words): change a document, or add `Docs: none, <reason>` to its text.
    Check CI with gh_workflow_list; fix failures.
 4. Gate the rebased head: `cct-gate` (or `cct-gate <absolute worktree path>`); its
    artifact (< 60 min) is the ONLY accepted green. `cct:code-reviewer` must have approved this

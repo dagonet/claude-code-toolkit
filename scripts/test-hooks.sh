@@ -14418,6 +14418,20 @@ check_msg "backlog-item-check: docs: no item and no docs line: the docs line is 
 check_msg "backlog-item-check: docs: the docs line does not replace the item" "$BIC_HOOK" 2 "$(bic_docs 'Docs: none, tests only')" '### Done'
 check_nomsg "backlog-item-check: docs: with the docs line the refusal names the item only" "$BIC_HOOK" 2 "$(bic_docs 'Docs: none, tests only')" 'changes no document'
 
+# v7.7.0: a text over 300 words gets a note, never a refusal
+bic_words() { printf 'Item: none\n\nDocs: none, tests only\n\n'; awk -v n="$1" 'BEGIN { for (i = 7; i <= n; i++) printf "w%s", i % 12 ? " " : "\n" }'; }   # <words in all>
+bic_note() { printf '%s' "$1" | bash "$BIC_HOOK" 2>/dev/null; }   # <payload>
+BIC_DR=$(bic_mk bic-docs5 "\`github-issues\`" full originhead)
+expect "backlog-item-check: text: 300 words: no note" "0 " "$(bic_t=$(bic_note "$(bic_docs "$(bic_words 300)")"); echo "$? $bic_t")"
+bic_t=$(bic_note "$(bic_docs "$(bic_words 301)")"); bic_rc=$?
+expect "backlog-item-check: text: 301 words: passes with one line of note" "0 1 yes" \
+  "$bic_rc $(printf '%s\n' "$bic_t" | grep -c .) $(case $bic_t in *'"hookEventName":"PreToolUse","additionalContext":"backlog-item-check: '*'has 301 words'*) echo yes ;; *) echo "$bic_t" ;; esac)"
+bic_words 301 > "$TMPROOT/bic-long.md"
+bic_t=$(bic_note "$(mkjson Bash "gh pr create --base main --title t --body-file $TMPROOT/bic-long.md" "$BIC_DR")")
+expect "backlog-item-check: text: gh form, 301 words: the note" yes "$(case $bic_t in *'has 301 words'*) echo yes ;; *) echo "$bic_t" ;; esac)"
+expect "backlog-item-check: text: a refused creation carries no note" "2 " \
+  "$(bic_t=$(bic_note "$(bic_docs "$(bic_words 301 | sed 's/^Item: none$/Item: x y/')")"); echo "$? $bic_t")"
+
 # what is a document: one commit on a fresh branch per path
 BIC_DR=$(bic_mk bic-docs3 "\`plan-files\`" full originhead)
 mkdir -p "$BIC_DR/docs" "$BIC_DR/sub/docs" "$BIC_DR/src"
@@ -15157,6 +15171,8 @@ check_msg "bi: brain merge, backlog unreadable: refused with the reason" "$BIC_H
 check_nomsg "bi: brain create, backlog unreadable: passes" "$BIC_HOOK" 0 "$(bic_create "$BI_R" feat main -)" "BLOCKED"
 BI_OUT=$(printf '%s' "$(bic_create "$BI_R" feat main -)" | bash "$BIC_HOOK" 2>/dev/null)
 expect "bi: that create carries one line of note" "1 yes" "$(printf '%s\n' "$BI_OUT" | grep -c .) $(case $BI_OUT in *'"additionalContext":"backlog-item-check: cannot read the open-brain backlog'*) echo yes ;; *) echo no ;; esac)"
+BI_OUT=$(printf '%s' "$(bic_create "$BI_R" feat main "$(bic_words 301)")" | bash "$BIC_HOOK" 2>/dev/null)
+expect "bi: backlog unreadable and a long text: both in one note" "1 yes" "$(printf '%s\n' "$BI_OUT" | grep -c .) $(case $BI_OUT in *'cannot read the open-brain backlog'*'has 301 words'*) echo yes ;; *) echo "$BI_OUT" ;; esac)"
 # the Bash route: the guard runs inside the dispatcher, which passes the one note on
 printf 'x\n' > "$MC_GH/body.md"
 printf '{}\n' > "$BI_R/.claude-manifest"; mkdir -p "$BI_R/.claude"; mv "$BI_R/.claude-manifest" "$BI_R/.claude/template-manifest.json"
