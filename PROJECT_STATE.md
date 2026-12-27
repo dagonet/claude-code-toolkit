@@ -4,7 +4,7 @@
 
 - **Goal:** the data archive (v7.8.0), up to the point where only the user can go on (B-56).
 - **Done:** v7.4.0 to v7.7.0, released and installed on the Linux server. Merge consent is on there since 2026-12-27.
-- **Current step:** the code of the archive is being corrected after its second safety review; two decisions wait for the user (model, and whether a broken-off move starts over). The Windows tests of v7.7.0 run on the PC.
+- **Current step:** the code of the archive is being corrected after its second safety review. The Windows tests of v7.7.0 run on the PC.
 - **Next step:** the pull request of v7.8.0; then release, installation and a trial with the NAS.
 - **Waits for the user:** the paths of the NAS for a trial; the inventory of both machines and the data folders (B-58); ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
 

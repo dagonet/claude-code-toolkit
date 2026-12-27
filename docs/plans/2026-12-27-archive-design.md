@@ -37,7 +37,7 @@ flowchart LR
 
 - **It refuses** when the entry has no row in the index, a program uses it, it changed during the copy, the target has too little space, or the name exists there already. Nothing is ever overwritten.
 - **It also refuses** an entry with links or a git repository in it, because a NAS often cannot store them faithfully.
-- **Broken off?** The original is still there. The next call goes on with what was copied and compares everything again.
+- **Broken off?** The original is still there, and the next call starts with a fresh copy. Decided by the user on 2026-12-27 after the safety review: two runs must never share an unfinished copy.
 - **Large data takes time:** it is read twice, so 150 GB over a gigabit network take about an hour. It can run in the background.
 - **Who decides:** an agent proposes entries and runs the command only after your yes for these entries.
 - Data in the archive can also be read there directly, without fetching it.
