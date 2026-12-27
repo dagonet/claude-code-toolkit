@@ -5975,7 +5975,6 @@ C91_CAPS='
 1 templates/rust-tauri/.claude/project-instructions.md
 3 templates/rust-tauri/PROJECT_CONTEXT.md
 1 user-level-reference/CLAUDE.md
-6 user-level-reference/README.md
 '
 c91_eval() { # <root> <caps: "number path" pairs>; paths on stdin -> "OVER|UNDER <path> <count> <cap>" lines, then "FILES <read>"
   ( cd "$1" && grep '\.md$' | grep -vE '^(docs/plans/|docs/self-review/|docs/history\.md$|CHANGELOG\.md$)' \
