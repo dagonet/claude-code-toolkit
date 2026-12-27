@@ -1,6 +1,6 @@
 # An archive for data (B-55, v7.8.0): build plan
 
-Design: [`2026-12-27-archive-design.md`](2026-12-27-archive-design.md), approved by the user on 2026-12-27. The NAS has mirrored disks; the PC and the server should both reach it. Tasks run one after the other on `feat/archive`, each with its own review.
+Design: [`2026-12-27-archive-design.md`](2026-12-27-archive-design.md), approved by the user on 2026-12-27. The NAS has mirrored disks; the PC and the server should both reach it. Tasks 1 and 2 may overlap, because the moving gets its own file. Each task has its own review.
 
 ## Rules for every task
 - KISS. In doubt nothing is moved and nothing is removed.
@@ -42,10 +42,10 @@ Design: [`2026-12-27-archive-design.md`](2026-12-27-archive-design.md), approved
 3. The entry holds no symlink, no special file, no repository, nothing mounted, nothing unreadable, and no running program uses it. The checks of `_dd_look` for this become one function that both use.
 4. `<place>/<DD_NAME>/<entry>` does not exist, in no letter case, and the archive's index has no such row. The target has the entry's size plus 5 % free.
 5. Note path, size, mtime and ctime of everything in the entry.
-6. Copy with times to `<place>/<DD_NAME>/.part-<machine>-<entry>`. What an earlier run left there is used again.
+6. Copy with times to `<place>/<DD_NAME>/.part-<machine>-<entry>`. What an earlier run left there is used again. A file broken off in the middle is found by the comparison. Then `sync`.
 7. Compare: the same folders, the same files, the same SHA-256 (`sha256sum`, else `shasum -a 256`; neither: refuse). Files that differ are copied once more and compared again; then it gives up and names them.
 8. The note of step 5 is still true, and the place is still reachable.
-9. Rename the part to its name. Write the row into the archive's `INDEX.md`, with the machine's name (`uname -n`).
+9. Rename the part to its name. Write the row into the archive's `INDEX.md`, with the machine's name (`uname -n`). Two machines may write it at the same time: a lock folder beside it, held only for this write; still taken after 10 seconds: stop, and name the machine that holds it.
 10. Set `where` to `archive` in the local index, through a new file and a rename. Only this cell changes; a missing column is added to the table. Read it back.
 11. Only now remove the original, in a subshell that entered the data folder and checked where it is. What cannot be removed is named, exit 1.
 
