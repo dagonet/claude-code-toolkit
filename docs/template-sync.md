@@ -323,10 +323,13 @@ If a part changed, or cannot be determined (`absent`), the refusal names it, and
 
 `/cct-helpers:contribute-upstream`, if `cct-helpers` is installed:
 
-1. It lists the files of the template that you changed (`LOCAL_EDITED`), without `PROJECT_CONTEXT.md`.
+1. It lists the files of the template that you changed, without `PROJECT_CONTEXT.md`.
 2. It shows each difference. You say: good for all projects, or only for this one.
 3. It turns your values back into placeholders.
 4. It checks whether the file is the same in all variants, and updates them together.
 5. It stages the changes in the toolkit checkout. You review and commit.
 
-The reminder in `/cct-helpers:commit` that a sync is due looks for the status names of manifest v2. With a manifest v4 it stays silent.
+**Known gap with a manifest v3 or v4:**
+
+- Step 1 looks for the field `locally_modified`, which only a manifest v2 has. If it finds nothing, name the files yourself: those with status `LOCAL_EDITED`.
+- The reminder in `/cct-helpers:commit` that a sync is due looks for v2 status names and stays silent.

@@ -166,7 +166,7 @@ There are more events. The settings schema is the full list: a wrong name fails 
 
 ### Measured stdin fields
 
-Every hook gets JSON on stdin with `session_id`, `transcript_path`, `cwd` and `hook_event_name`. In addition:
+Every hook gets JSON on stdin with `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `prompt_id` and `permission_mode`. In addition:
 
 | Event | Fields |
 |---|---|

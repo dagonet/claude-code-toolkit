@@ -96,7 +96,7 @@ The same command without `--dry-run`. If the exit code is not 0, stop and show t
 4. Show the user the `autoMode.environment` lines that the script printed. They belong into the user's own `~/.claude/settings.json`, as the top-level key `autoMode`, never into the project.
 5. Suggest that the user runs the build once. Do not run it unasked.
 
-If a check fails, report it as it is. The remedy is the setup script with `--force`, which overwrites files; offer it.
+If a check fails, report it as it is. The remedy is the setup script with `--force`, which overwrites files and cannot be combined with `--wrap-existing-claude-md`; offer it.
 
 **No agents, skills or commands in the project?** That is right. They come from the plugin: [what is in a template](docs/templates.md#what-is-in-a-template).
 

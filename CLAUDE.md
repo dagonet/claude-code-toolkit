@@ -24,7 +24,7 @@ All three must be green before a commit counts as done:
 
 - **At each commit** `hooks/pre-commit-test.sh` runs `**Test**`: only the first script.
 - **Before a merge** `bash hooks/run-gate.sh` runs `**Gate**`: all three. It leaves its result in `<common git dir>/gate/`, where `hooks/gate-before-merge.sh` looks for it. Do not make one command of both.
-- **This repository guards itself:** the root `PROJECT_CONTEXT.md` holds the commands, the root `.claude/settings.json` registers the hooks. Without either one, the gates do nothing and all checks stay green.
+- **This repository guards itself:** the root `PROJECT_CONTEXT.md` holds the commands, the root `.claude/settings.json` registers the hooks. Without either one the gates do nothing. The consistency script checks both.
 - **Is a gate active?** Read the registration, or look for something the hook leaves behind. Do not measure time: a hook ends before the command starts.
 - **`.claude/` is ignored** except `settings.json` and `skills/self-review/`. A new tracked file there needs its own line in `.gitignore`.
 - **`test-hooks.sh` clears `RUN_GATE_ACTIVE`,** which `run-gate.sh` exports. Keep it so: the suite must give the same answer whoever starts it.

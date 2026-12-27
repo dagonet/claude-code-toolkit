@@ -69,7 +69,7 @@ PowerShell writes the same names as `-PascalCase`: `--dry-run` is `-DryRun`.
 | `--target-path <folder>` | the project, when you are not in it |
 | `--build-cmd`, `--test-cmd`, `--format-cmd`, `--lint-cmd`, `--gate-cmd` | set a command, for every variant. They win over what the variant derives |
 | `--default-branch <name>` | the trunk, when it is neither `main` nor `master`. Without it: the current branch of the project |
-| `--wrap-existing-claude-md` | moves your `CLAUDE.md` into `.claude/project-instructions.md` and writes the one of the template |
+| `--wrap-existing-claude-md` | moves your `CLAUDE.md` into `.claude/project-instructions.md` and writes the one of the template. Not together with `--force` |
 | `--force` | overwrites existing files |
 | `--sqlite-db-path <path>` | adds an MCP server for this database |
 | `--tech-stack`, `--log-path`, `--worktree-base`, `--maui-project`, `--test-project` | fill the [placeholder](templates.md#placeholder-reference) of that name |
