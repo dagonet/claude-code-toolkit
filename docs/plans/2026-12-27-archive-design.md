@@ -52,7 +52,7 @@ flowchart LR
 
 ## Consequences
 - **An archive is not a backup.** After the move the NAS holds the only copy. If it has no mirrored disks, a broken disk loses the data.
-- About 200 lines more in `cct-data`, and they delete originals. So the part gets its own review, and tests with a broken connection and a full target.
+- About 800 lines more in `cct-data`: 680 for the archive place and the moving, the rest for the report. They delete originals. So the part gets its own review, and tests with a broken connection and a full target.
 
 ## Considered and dropped
 - **Only a rule, moving by hand:** no code, but nobody compares the copy, and the index cannot tell "archived" from "lost".
