@@ -16221,6 +16221,8 @@ expect "data: two projects of one name: the archive holds the files of the first
 DA_PATH="$AR/df:$PATH" da_in "$DA/proj2" --archive set
 expect "data: two projects of one name, one after the other: refused, nothing overwritten" "1 yes other yes" \
   "$DA_RC $(da_has 'is there already') $(cat "$DA/data2/set/a") $(arc_eq set "$ARW/set" && echo yes)"
+arc_reset; arc_break mkdir "case \" \$* \" in *' $ar_nasreal ') : > \"\$fired\"; \"\$real\" \"\$@\" ;; esac; exec \"\$real\" \"\$@\""; ar --archive set
+expect "data: another run makes the project's folder at the same moment: that is no failure" "0 fired safe" "$DA_RC $(arc_fired) $(arc_safe set)"
 arc_reset; mkdir -p "$ARW/.part-$ar_box-x-set"; echo theirs > "$ARW/.part-$ar_box-x-set/a"; ar --archive set
 expect "data: a part of the machine '$ar_box-x' is not taken for one of this machine" "0 theirs" "$DA_RC $(cat "$ARW/.part-$ar_box-x-set/a")"
 

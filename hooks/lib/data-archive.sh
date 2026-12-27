@@ -612,7 +612,7 @@ _dda_archive() {
   _dda_fit "$DDA_SRC" || return 1
   # the checks above can take long: never make a folder where the archive is no longer connected, and never -p
   _dda_reach || { _dda_no "the archive is not connected any more; the original is untouched"; return 1; }
-  [ -d "$DDA_T" ] || mkdir -- "$DDA_T" || { _dda_no "the archive cannot be written"; return 1; }
+  [ -d "$DDA_T" ] || mkdir -- "$DDA_T" 2>/dev/null || [ -d "$DDA_T" ] || { _dda_no "the archive cannot be written"; return 1; }
   DDA_ALOCK=$DDA_T/.archiving
   _dda_lock "$DDA_ALOCK" || return 1
   DDA_PART=$DDA_T/.part-$DDA_M+$name DDA_FINAL=$DDA_T/$name
