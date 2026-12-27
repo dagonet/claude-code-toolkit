@@ -2,11 +2,11 @@
 
 ## Now
 
-- **Goal:** projects that stay in order and follow the user's goal (B-48).
-- **Done:** v7.4.0 (B-43) and v7.5.0 (B-44, B-47), released and installed on the Linux server. Open there: the first live merge by an agent and the first live `/goal`.
-- **Current step:** the user tries the goal and the merge consent live. The self-review for v7.4.0 to v7.7.0 is written.
-- **Next step:** the Windows tests, then the installation on the PC.
-- **Waits for the user:** the data folder of this project and the inventory of both machines; ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
+- **Goal:** the data archive (v7.8.0), up to the point where only the user can go on (B-56).
+- **Done:** v7.4.0 to v7.7.0, released and installed on the Linux server. Merge consent is on there since 2026-12-27.
+- **Current step:** the archive on `feat/archive`, in three parts, each with its own review. The Windows tests of v7.7.0 run on the PC.
+- **Next step:** the pull request of v7.8.0; after the Windows tests the installation of v7.7.0 on the PC.
+- **Waits for the user:** the paths of the NAS for a trial; the inventory of both machines and the data folders (B-58); ten untracked notes from October in the server's checkout; the open items 3 to 10 of the self-review of 2026-12-27, which also sorts the 18 older ones.
 
 ## Backlog
 
@@ -14,12 +14,13 @@
 
 ### Ranked
 
-- B-48 [p1] [2026-12-26] Goal: projects that stay in order and follow the user's goal
-  Text: projects that stay in order and work towards the user's goal, in four small releases: `docs/plans/2026-12-26-order-and-goal-plan.md`.
-- B-55 [p2] An archive for data (v7.8.0): one place per machine, for example a NAS; moved data stays in the index; a line when the drive gets full
+- B-56 [p1] [2026-12-27] Goal: the data archive (v7.8.0), ready for the user to merge
+  Text: Ship the data archive (v7.8.0) up to the point where only I can continue. Done when: 1. cct-data can move an entry to the archive and bring it back, comparing every file before the original is removed. 2. A full or disconnected target loses nothing, shown by tests. 3. A real move between two drives of this server and back gave identical files. 4. Every part and the whole are reviewed, and the full test run is green on this server. 5. The v7.8.0 pull request is open with short, true documents. 6. One small change to the documents only was merged by an agent. The merge of v7.8.0, the release, the installation and the NAS trial wait for me. Do not start other features; record new ideas in the backlog. Stop and ask if you need a decision from me.
+- B-55 [p2] [in progress] [2026-12-27] An archive for data (v7.8.0): one place per machine, for example a NAS; moved data stays in the index; a line when the drive gets full
+  Helps the goal: it is the archive itself, points 1 to 5. Point 6, a merge by an agent, is pull request 240 with this change of the backlog.
 - B-21 [p4] sync-template SKILL.md: a placeholder-sweep hit in a once-class file the project already held gets "Fill it or delete the line" and "NEVER edit a once-class file the project already holds" at the same time (seen in the v7.1.0 review; older than v7.1.0)
 - B-23 [p4] Retro counter: `BLOCKED_TEXT_RE` has no word boundary, so `UNBLOCKED: x` matches (seen while building B-7)
-- B-29 [p4] Plugin `bin/` folder: `claude plugin validate` (Claude Code 2.1.336 and later) warns that claude.ai refuses a plugin with files in `bin/`, and `--strict` fails on it; cct ships `bin/cct-gate`. Terminal sessions load the plugin unchanged. Decide before any publication on claude.ai; `--strict` also fails on the missing marketplace description and on the root `CLAUDE.md` (measured 2026-12-11 on 2.1.345)
+- B-29 [p4] Plugin `bin/` folder: `claude plugin validate` warns that claude.ai refuses a plugin with files in `bin/`, and `--strict` fails on it, on the missing marketplace description and on the root `CLAUDE.md` (measured 2026-12-11 on 2.1.345). Terminal sessions load the plugin unchanged. Decide before any publication on claude.ai
 - B-30 [p4] User-level `CLAUDE.md`: "If `cct-guards` is installed, `read-size-gate` caps a `Read` at 500 lines" leaves out that the hook is project-class and steps aside in a repo without `.claude/template-manifest.json` (measured 2026-12-11: a 600-line read in the toolkit checkout was not capped), and its `Sub-Agent Model Choice` sentence "otherwise it inherits the orchestrator's" is no longer what happens on a machine with the plugin (the spawn is refused)
 - B-31 [p4] Jev router in auto mode: like the model floor before B-28, it returns `updatedInput` with no decision, so under auto mode's server-side check every routed spawn is refused once and has to be sent again (121 such refusals on typed agents, 2026-11-03 to 2026-11-25); routing is off on both machines
 - B-32 [p4] Model floor wording that v7.2.0 left as it is: the `**Subagent default model**` comment in `templates/*/PROJECT_CONTEXT.md` still says a spawn "gets" that model (it is the model the refusal names; once-class and size-capped, so it needs a release that re-measures the column), and `AGENT_TEAM.md` line 58 names only general-purpose and the built-ins although an agent file with no `model:` or `model: inherit` is refused too (seen in the v7.2.0 whole-branch review)
@@ -34,14 +35,17 @@
 - B-50 [p4] The templates do not pre-approve `cct-clean` and `cct-data`, so Claude may ask before it runs them. Whether `cct-clean --do` and `cct-data --clean` may run without a question is the user's decision (found in the v7.6.0 review)
 - B-51 [p4] `bash <path>/cct-clean` is refused by `backlog-item-check`, which reads the script and finds the words for listing merged pull requests. Started by its name it runs (found 2026-12-27)
 - B-54 [p4] `enforce-agent-contract` lets a bold `**Gate:**` with nothing behind it pass (review of B-53)
+- B-57 [p4] A goal's text is one line by rule, so in this repository a long goal counts as a wall of text in check 91 (found 2026-12-27)
+- B-58 [p4] [waiting] [2026-12-27] Left of the goal B-48: look at the inventory of both machines with the user, and give each active project its data folder
 - B-8 [p5] (parked: with related work) Backlog guard edge cases: B-03 vs B-3, an open copy under an unlisted subsection counts as moved, a glob in the verb, a setsid gh child outlives `timeout 3`, the mawk title cap counts bytes
 - B-9 [p5] (parked: with related work) Contract notes: an indentation-trimmed contract passes with no note; the tester template line fires an empty note; one missing pin row
 - B-13 [p5] (parked: with related work) Windows suite counts 7412 assertions vs Linux 7413: one skip differs on Git Bash, not traced
 - B-14 [p5] (parked: with related work) Installer: no regression row for the marketplace-already-present path
-- B-20 [p5] (parked: with related work) Leftovers of B-10 and B-12, left open on purpose in v7.1.0: `jev_ctl.py status` prints "routing spawns in this checkout: no" in the toolkit checkout when `CLAUDE_PLUGIN_ROOT` is unset; a crashed session's marker after a `cct-jev` uninstall lets the model floor step aside with no router; the RETRO step in the template `CLAUDE.md` reads as always-on (a template change, which v7.1.0 avoids)
+- B-20 [p5] (parked: with related work) Leftovers of B-10 (plugin split) and B-12 (model ladder), left open on purpose in v7.1.0: `jev_ctl.py status` prints "routing spawns in this checkout: no" in the toolkit checkout when `CLAUDE_PLUGIN_ROOT` is unset; a crashed session's marker after a `cct-jev` uninstall lets the model floor step aside with no router; the RETRO step in the template `CLAUDE.md` reads as always-on (a template change, which v7.1.0 avoids)
 
 ### Done
 
+- B-48 [dropped] Goal: projects that stay in order and follow the user's goal: replaced by B-56. Its four releases v7.4.0 to v7.7.0 are out; what is left is B-58 (2026-12-27)
 - B-53 `enforce-agent-contract` accepts concerns below the word `Concerns:`, as the agent files ask for them (v7.7.0)
 - B-52 This repository runs `enforce-agent-contract` and `goal-note`, so that an approving review is recorded and a typed `/goal` reaches the backlog here; check 92 names project hooks it leaves out (v7.7.0)
 - B-46 Data and short texts: one data folder per project with `cct-data`, an inventory per machine, length limits for answers, pull requests and documents (v7.7.0)
@@ -61,15 +65,3 @@
 - B-18 Once-class lines: the sync offers the changed lines of a once-class file (`PROJECT_CONTEXT.md`) that the project still holds in their old form, adopt or skip (v7.1.0)
 - B-7 Retro counter: the question flag is reset after a typed user row; two-sided fixtures pin the rows (v7.1.0)
 - B-12 Model ladder: at fable, stop and tell the user; the Jev skill names the review floor difference; the other leftovers were already fixed or moved to B-20 (v7.1.0)
-- B-10 Plugin split: check 88 strips table lines only and prints one line per missing file; check 76 guards every plugin with skills; the other leftovers were already fixed or moved to B-20 (v7.1.0)
-- B-6 deny-hang-shapes: a quoted `sed -n` range rewrite and a literal `SEDN` word are refused in a cd chain (v7.0.1)
-- B-15 Backlog check: the refusal for a PR title word starting with `-` says to write "to" instead of "->"; the sync title reads `vX to vY` (v7.0.1)
-- B-16 sync-template SKILL.md: advice for a GitHub 5xx on PR creation after the push (v7.0.1)
-- B-11 sync-template SKILL.md: sample `Gates:` lines without a hook count, node-only hooks listed by plugin, every scanned kind listed (v7.0.1)
-- B-19 Backlog check: the base-shape refusal says the `Item: none` trailer must sit in the last paragraph of the commit message (MM-Agent report, 2026-11-27) (v7.0.1)
-- B-17 Gate artifact 24 h window expired during a ~1-day GitHub outage: closed without a change (re-run the gate; a longer window would weaken the merge check)
-- B-5 Docs consistent with v7.0.0 (README, AGENTS.md, docs/, MCP plugin setup)
-- B-1 v7.0.0 release (PR #221)
-- B-2 Model ladder (cheap-first model choice, step-up note) (PR #221)
-- B-3 Backlog discipline (PR #221)
-- B-4 Plugin split (slim core) (PR #221)
