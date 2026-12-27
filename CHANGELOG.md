@@ -42,11 +42,11 @@ Minor. Data gets one place per project, and texts get a length limit. Backlog it
 3. When a project has data: `cct-data --init`, move it there, and add its rows.
 
 ### Measured
-On 4857681, on the Linux server; the commit after it changes only documents.
-- **`scripts/test-hooks-parser-matrix.sh`, 766 s:** node 8846, 0, 6; python3 8272, 0, 520; jq 7987, 0, 803 (passed, failed, skipped).
+On 4c92a10, on the Linux server; the commit after it changes only documents.
+- **`scripts/test-hooks-parser-matrix.sh`, 778 s:** node 8857, 0, 6; python3 8273, 0, 530; jq 7988, 0, 813 (passed, failed, skipped).
 - **`scripts/test-server.sh`:** 664 passed, 9 skipped. **`scripts/verify-template-consistency.sh`:** ALL CHECKS PASSED.
-- **Reviews:** the command, the documents (two reviewers), then the whole. Each was sent back at least once; the last verdict on the whole is `Approved`.
-- **For real:** `cct-data` and `cct-data --inventory` on the server. `--clean` and `--init` ran only with a throwaway home folder.
+- **Reviews:** the command, the documents (two reviewers), the whole, then B-52 and B-53. Each was sent back at least once; the last verdicts on the whole and on the two fixes are `Approved`.
+- **For real:** `cct-data` and `cct-data --inventory` on the server. The changed contract check with four agents on Claude Code 2.1.358: 0 of 4 reports sent back, 4 of 4 with v7.5.0. `--clean` and `--init` ran only with a throwaway home folder.
 - **Not run:** Windows, macOS.
 - **Self-review:** one [report](docs/self-review/2026-12-27.md) for v7.4.0 to v7.7.0. Its items 1 and 2 are fixed here, the others wait for a decision.
 
