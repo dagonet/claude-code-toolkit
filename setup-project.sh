@@ -116,12 +116,21 @@ case "$VARIANT" in
 esac
 
 # --- Resolve paths ---
+if ! command -v node >/dev/null 2>&1; then
+    echo "Error: node is not on PATH; this script writes the template manifest with it. Nothing was changed." >&2
+    exit 1
+fi
 TEMPLATE_DIR="$SCRIPT_DIR/templates/$VARIANT"
 if [[ -d "$TARGET_PATH" ]]; then
     TARGET_DIR="$(cd "$TARGET_PATH" && pwd)"
 else
     mkdir -p "$TARGET_PATH"
     TARGET_DIR="$(cd "$TARGET_PATH" && pwd)"
+fi
+
+if [[ "$TARGET_DIR" -ef "$SCRIPT_DIR" ]]; then
+    echo "Error: the target is the toolkit itself. Name the project's folder with --target-path. Nothing was changed." >&2
+    exit 1
 fi
 
 if [[ ! -d "$TEMPLATE_DIR" ]]; then
@@ -891,7 +900,7 @@ add_manifest_entry() {
 
 # --- autoMode.environment snippet -------------------------------------------
 #
-# `permissions.autoMode` is User/managed scope only: a project cannot ship one,
+# `autoMode` is User/managed scope only: a project cannot ship one,
 # which is the right polarity (a hostile repo must not widen its own trust). So
 # the script cannot write this anywhere useful — it prints a line for the user
 # to paste into ~/.claude/settings.json, exactly like the legacy .mcp.json
@@ -919,7 +928,7 @@ print_automode_snippet() {
         echo "   read the entries from the toolkit repo before editing anything.)"
     fi
     echo ""
-    echo "  Verify these entries are present in permissions.autoMode.environment in"
+    echo "  Verify these entries are present in autoMode.environment in"
     echo "  ~/.claude/settings.json. Do NOT append per-project variants: a line naming"
     echo "  one repository as THE trusted repo makes every other repository on this"
     echo "  machine read as outside the trust boundary, and the classifier will then"

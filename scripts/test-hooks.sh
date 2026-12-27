@@ -12208,7 +12208,7 @@ if [ "$(uname -s)" = "Linux" ]; then
   dl_run() { HOME="$DL_H" bash "$ROOT/scripts/verify-user-level-drift.sh" --worktree 2>&1; }
   dl_rc() { HOME="$DL_H" bash "$ROOT/scripts/verify-user-level-drift.sh" --worktree >/dev/null 2>&1; echo $?; }
   dl_claude_drift() { printf '%s\n' "$1" | grep -c "DRIFT: $DL_H/.claude/CLAUDE.md differs"; }
-  dl_env_drift() { printf '%s\n' "$1" | grep -c "DRIFT: permissions.autoMode.environment"; }
+  dl_env_drift() { printf '%s\n' "$1" | grep -c "DRIFT: autoMode.environment"; }
   dl_plugins() { # <version> : the installed_plugins.json shape Claude Code 2.1.x writes
     printf '{\n  "version": 2,\n  "plugins": {\n    "cct@dagonet": [\n      {\n        "scope": "user",\n        "installPath": "%s",\n        "version": "%s"\n      }\n    ]\n  }\n}\n' \
       "$DL_H/.claude/plugins/cache/dagonet/cct/$1" "$1" > "$DL_H/.claude/plugins/installed_plugins.json"; }

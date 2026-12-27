@@ -799,7 +799,7 @@ function Write-BranchProtection {
 
 # --- autoMode.environment snippet ---
 #
-# permissions.autoMode is User/managed scope only: a project cannot ship one,
+# autoMode is User/managed scope only: a project cannot ship one,
 # which is the right polarity (a hostile repo must not widen its own trust). So
 # the script cannot write this anywhere useful -- it prints a line for the user
 # to paste into ~/.claude/settings.json, exactly like the legacy .mcp.json
@@ -839,7 +839,7 @@ function Write-AutoModeSnippet {
         Write-Host "   read the entries from the toolkit repo before editing anything.)"
     }
     Write-Host ""
-    Write-Host "  Verify these entries are present in permissions.autoMode.environment in"
+    Write-Host "  Verify these entries are present in autoMode.environment in"
     Write-Host "  ~/.claude/settings.json. Do NOT append per-project variants: a line naming"
     Write-Host "  one repository as THE trusted repo makes every other repository on this"
     Write-Host "  machine read as outside the trust boundary, and the classifier will then"

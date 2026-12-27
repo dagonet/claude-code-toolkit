@@ -41,7 +41,7 @@ If the user is not sure, show this table. Do not guess.
 | Question | Flag |
 |---|---|
 | Name of the project | `--project-name` |
-| Folder of the project. **Always pass it:** without it the script sets up the folder it runs in, which is this toolkit | `--target-path` |
+| Folder of the project. **Always pass it:** without it the script takes the folder it runs in, and it refuses this toolkit | `--target-path` |
 | Address of the repository, can come later | `--repo-url` |
 | Is there a `CLAUDE.md` to keep? | `--wrap-existing-claude-md` moves it into `.claude/project-instructions.md`. Without the flag it stays and the template's file is skipped |
 
