@@ -5947,7 +5947,6 @@ C91_CAPS='
 7 PROJECT_STATE.md
 1 README.md
 2 agents/coder.md
-6 docs/plugin-migration-windows.md
 4 plugins/cct-jev/skills/jev/SKILL.md
 2 plugins/dotnet-tools/agents/dotnet-coder.md
 2 plugins/java-tools/agents/java-coder.md
