@@ -634,6 +634,8 @@ EOF
 _dda_fetch() {
   local name=$1
   _dda_start "$name" || return 1
+  _dda_archived "$DDA_WAS" || _dda_taken "$DD_REAL" "$name" ||
+    { _dda_no "INDEX.md does not say that it is in the archive, but it is not here either. If the archive has it: write archive into its cell where, then fetch it"; return 1; }
   _dda_archived "$DDA_WAS" || { _dda_no "INDEX.md does not say that it is in the archive, so the entry here counts. If a run broke off and a copy is left there: remove that copy and its row only if every file there is the same here"; return 1; }
   _dda_connect || return 1
   DDA_SRC=$DDA_T/$name DDA_AS=.part-$name DDA_FINAL=$DD_REAL/$name

@@ -16550,7 +16550,10 @@ expect "data: fetch: INDEX.md: only this cell is cleared" same "$(cmp -s "$AR/wa
 ar --fetch one
 expect "data: fetch: one single file" "0 yes no" "$DA_RC $(arc_eq one "$DA_D/one" && echo yes) $(da_there "$ARW/one")"
 ar --fetch set
-expect "data: fetch refused: the row does not say archive" "1 yes" "$DA_RC $(da_has 'does not say')"
+expect "data: fetch refused: the row does not say archive" "1 yes yes" "$DA_RC $(da_has 'does not say') $(da_has 'the entry here counts')"
+arc_there; cp "$AR/index0" "$DA_D/INDEX.md"; ar --fetch set
+expect "data: fetch refused: the row does not say archive, and here is none: what to write, not that the one here counts" "1 yes no yes" \
+  "$DA_RC $(da_has 'write archive into its cell where') $(da_has 'the entry here counts') $(arc_eq set "$ARW/set" && echo yes)"
 arc_there; printf '#!/bin/sh\necho other-box\n' > "$AR/brk/uname"; chmod +x "$AR/brk/uname"
 fetch_refused "another machine archived it: who, and where to read it" "$(cd "$NAS" && pwd -P)/Widget/set"
 expect "data: fetch: the other machine's message names the archiver" yes "$(da_has 'only that machine' | grep yes)"
